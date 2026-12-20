@@ -4,7 +4,8 @@ Turn an old Android phone into a Stream Deck–style macro pad for your Windows 
 computer. The phone is only a touch surface; a Rust/Tauri agent on the computer holds the layout and
 runs the actions.
 
-Status: design. See [docs/roadmap.md](docs/roadmap.md) and the
+Status: phase 0–1 implemented (Android app → Windows agent pipeline with tap/hold and latency
+measurement); on-device hardware checks are still pending. See [docs/roadmap.md](docs/roadmap.md) and the
 [design](docs/superpowers/specs/2026-12-20-deckstudio-design.md).
 
 ## Development
@@ -22,7 +23,7 @@ pnpm tauri dev
 ```
 
 Checks (also run by the CI workflow): `pnpm lint`, `pnpm test`, `pnpm build`, `cargo fmt --check`,
-`cargo clippy --workspace -- -D warnings`, `cargo test --workspace`; on Android
+`cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace`; on Android
 `./gradlew test lint assembleDebug`.
 
 Notes on the agent:
