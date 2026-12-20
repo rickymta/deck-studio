@@ -64,7 +64,8 @@ impl AgentState {
     }
 
     /// How long an established session may stay silent before it is closed
-    /// (and its held keys released). Default 6 s.
+    /// (and its held keys released). Default 6 s. Only application-level messages
+    /// (e.g. `{"type":"ping"}`) reset it; WebSocket control ping/pong frames do not.
     #[must_use]
     pub fn with_idle_timeout(mut self, d: Duration) -> Self {
         self.idle_timeout = d;
@@ -124,7 +125,7 @@ async fn handle_socket(socket: WebSocket, state: AgentState) {
         std::future::ready(match serde_json::to_string(&m) {
             Ok(text) => Ok(Message::text(text)),
             Err(e) => {
-                // Cannot happen for our own types; skip the frame rather than panic.
+                // Cannot happen for our own types; returning Err from `sink.with` ends the session.
                 tracing::error!("failed to serialize server message: {e}");
                 Err(axum::Error::new(e))
             }

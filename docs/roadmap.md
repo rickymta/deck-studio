@@ -9,8 +9,10 @@ không có giai đoạn nào chỉ toàn khung rỗng. Windows đi trước, mac
 
 ## Giai đoạn 0 — Khung dự án
 
-> **Đã xong** (nhánh `feature/quandh/deckstudio_phase_0_1`). Riêng mục emulator API 21 chưa kiểm được trên máy dev
-> Apple Silicon — xem [docs/verification/2026-12-20-phase-1.md](verification/2026-12-20-phase-1.md).
+> **Đã xong, trừ** (nhánh `feature/quandh/deckstudio_phase_0_1`):
+> zustand chưa cài (hoãn sang giai đoạn 3 theo plan); emulator API 21 chưa tạo được (máy dev Apple Silicon);
+> chưa quan sát bằng mắt APK trống trên điện thoại cũ và cửa sổ Tauri.
+> Xem [docs/verification/2026-12-20-phase-1.md](verification/2026-12-20-phase-1.md).
 
 - Cargo workspace: `crates/deckstudio-core`, `crates/deckstudio-input`, `src-tauri`.
 - UI cấu hình React 19 + Vite + Tailwind 4 + zustand (pnpm), chưa có chức năng.

@@ -27,5 +27,5 @@ Cập nhật: 2026-12-21, sau Task 13 của giai đoạn 0–1.
 - Review toàn nhánh rồi quyết định merge/PR; gỡ `unused_workspace_dependencies = "allow"` trong `Cargo.toml`
   khi mọi dependency đã được dùng.
 - Các góp ý nhỏ để lại trong sổ theo dõi (`.superpowers/sdd/.../progress.md`), ví dụ: Android chưa có
-  pong timeout phía app, lint.xml suppress toàn dự án, lưới 5×2 bị kéo cao khi màn dọc.
+  pong timeout phía app, lint.xml suppress toàn dự án, lưới 3×5 (3 hàng × 5 cột) bị kéo cao khi màn dọc.
 - Sau đó: giai đoạn 2 (ghép nối, bảo mật, tự nối lại) — xem [roadmap](roadmap.md).
