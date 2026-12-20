@@ -24,6 +24,8 @@ use crate::layout::Page;
 use crate::protocol::{ClientMessage, ErrorCode, PROTOCOL_VERSION, ServerMessage};
 
 const DEFAULT_HELLO_TIMEOUT: Duration = Duration::from_secs(5);
+/// Clients ping every 2 s, so 6 s means three missed pings.
+const DEFAULT_IDLE_TIMEOUT: Duration = Duration::from_secs(6);
 
 /// Shared agent state: one clone per connection.
 #[derive(Clone)]
@@ -33,6 +35,7 @@ pub struct AgentState {
     agent_name: String,
     agent_version: String,
     hello_timeout: Duration,
+    idle_timeout: Duration,
     connected: Arc<AtomicUsize>,
 }
 
@@ -49,6 +52,7 @@ impl AgentState {
             agent_name,
             agent_version,
             hello_timeout: DEFAULT_HELLO_TIMEOUT,
+            idle_timeout: DEFAULT_IDLE_TIMEOUT,
             connected: Arc::new(AtomicUsize::new(0)),
         }
     }
@@ -56,6 +60,14 @@ impl AgentState {
     #[must_use]
     pub fn with_hello_timeout(mut self, d: Duration) -> Self {
         self.hello_timeout = d;
+        self
+    }
+
+    /// How long an established session may stay silent before it is closed
+    /// (and its held keys released). Default 6 s.
+    #[must_use]
+    pub fn with_idle_timeout(mut self, d: Duration) -> Self {
+        self.idle_timeout = d;
         self
     }
 
@@ -99,18 +111,24 @@ async fn ws_handler(ws: WebSocketUpgrade, State(state): State<AgentState>) -> Re
 
 async fn handle_socket(socket: WebSocket, state: AgentState) {
     let (sink, stream) = socket.split();
-    let incoming = stream
-        .map(|frame| match frame {
-            Ok(Message::Text(t)) => Incoming::Text(t.as_str().to_owned()),
-            Ok(Message::Binary(_)) => Incoming::Binary,
-            Ok(Message::Close(_)) | Err(_) => Incoming::Closed,
+    let incoming = stream.filter_map(|frame| {
+        std::future::ready(match frame {
+            Ok(Message::Text(t)) => Some(Incoming::Text(t.as_str().to_owned())),
+            Ok(Message::Binary(_)) => Some(Incoming::Binary),
+            Ok(Message::Close(_)) | Err(_) => Some(Incoming::Closed),
             // Transport-level ping/pong is handled by the library.
-            Ok(Message::Ping(_) | Message::Pong(_)) => Incoming::Ignored,
+            Ok(Message::Ping(_) | Message::Pong(_)) => None,
         })
-        .filter(|i| std::future::ready(*i != Incoming::Ignored));
-    let outgoing = sink.with(|m: ServerMessage| async move {
-        let text = serde_json::to_string(&m).expect("server messages serialize");
-        Ok::<_, axum::Error>(Message::text(text))
+    });
+    let outgoing = sink.with(|m: ServerMessage| {
+        std::future::ready(match serde_json::to_string(&m) {
+            Ok(text) => Ok(Message::text(text)),
+            Err(e) => {
+                // Cannot happen for our own types; skip the frame rather than panic.
+                tracing::error!("failed to serialize server message: {e}");
+                Err(axum::Error::new(e))
+            }
+        })
     });
     futures_util::pin_mut!(incoming, outgoing);
     run_session(&state, incoming, outgoing).await;
@@ -122,8 +140,6 @@ pub enum Incoming {
     Text(String),
     Binary,
     Closed,
-    /// Frames the adapter wants dropped (never seen by [`run_session`]).
-    Ignored,
 }
 
 /// Runs one device session to completion. Returns when the peer closes, the
@@ -136,15 +152,36 @@ where
 {
     if handshake(state, &mut incoming, &mut outgoing).await {
         // Count before welcome goes out so a client that saw the layout sees itself counted.
-        state.connected.fetch_add(1, Ordering::SeqCst);
-        let mut session = DeviceSession::default();
+        let mut active = ActiveSession::new(state);
         if greet(state, &mut outgoing).await {
-            message_loop(state, &mut session, &mut incoming, &mut outgoing).await;
+            message_loop(state, &mut active.session, &mut incoming, &mut outgoing).await;
         }
-        state.dispatcher.release_all(&mut session);
-        state.connected.fetch_sub(1, Ordering::SeqCst);
     }
     let _ = outgoing.close().await;
+}
+
+/// Counts the session as connected and, on drop (normal exit, panic or the
+/// future being dropped), releases every held key and uncounts it.
+struct ActiveSession<'a> {
+    state: &'a AgentState,
+    session: DeviceSession,
+}
+
+impl<'a> ActiveSession<'a> {
+    fn new(state: &'a AgentState) -> Self {
+        state.connected.fetch_add(1, Ordering::SeqCst);
+        Self {
+            state,
+            session: DeviceSession::default(),
+        }
+    }
+}
+
+impl Drop for ActiveSession<'_> {
+    fn drop(&mut self) {
+        self.state.dispatcher.release_all(&mut self.session);
+        self.state.connected.fetch_sub(1, Ordering::SeqCst);
+    }
 }
 
 fn error(code: ErrorCode, message: &str) -> ServerMessage {
@@ -215,10 +252,10 @@ async fn message_loop<I, O>(
     I: Stream<Item = Incoming> + Unpin,
     O: Sink<ServerMessage> + Unpin,
 {
-    while let Some(frame) = incoming.next().await {
+    // A silent peer (no FIN, e.g. Wi-Fi dropped) is treated as closed.
+    while let Ok(Some(frame)) = tokio::time::timeout(state.idle_timeout, incoming.next()).await {
         let reply = match frame {
             Incoming::Closed => break,
-            Incoming::Ignored => continue,
             Incoming::Binary => Some(error(
                 ErrorCode::BadMessage,
                 "binary frames are not supported",

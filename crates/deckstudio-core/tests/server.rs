@@ -17,6 +17,12 @@ use tokio_tungstenite::{MaybeTlsStream, WebSocketStream, connect_async};
 type Ws = WebSocketStream<MaybeTlsStream<TcpStream>>;
 
 async fn start() -> (String, Arc<RecordingBackend>, AgentState) {
+    start_with(|s| s).await
+}
+
+async fn start_with(
+    f: impl FnOnce(AgentState) -> AgentState,
+) -> (String, Arc<RecordingBackend>, AgentState) {
     let backend = Arc::new(RecordingBackend::default());
     let state = AgentState::new(
         Arc::new(default_page()),
@@ -25,6 +31,7 @@ async fn start() -> (String, Arc<RecordingBackend>, AgentState) {
         "0.0.0-test".into(),
     )
     .with_hello_timeout(Duration::from_millis(200));
+    let state = f(state);
     let listener = bind("127.0.0.1:0".parse::<SocketAddr>().unwrap())
         .await
         .unwrap();
@@ -155,7 +162,7 @@ async fn ping_echoes_t() {
 
 #[tokio::test]
 async fn unknown_button_keeps_connection() {
-    let (url, _, _) = start().await;
+    let (url, backend, _) = start().await;
     let mut ws = handshake(&url).await;
     send(
         &mut ws,
@@ -170,6 +177,7 @@ async fn unknown_button_keeps_connection() {
     }
     send(&mut ws, &ClientMessage::Ping { t: 7 }).await;
     assert_eq!(recv(&mut ws).await, ServerMessage::Pong { t: 7 });
+    assert!(backend.events().is_empty());
 }
 
 #[tokio::test]
@@ -188,7 +196,7 @@ async fn malformed_json_keeps_connection() {
 
 #[tokio::test]
 async fn first_message_must_be_hello() {
-    let (url, _, _) = start().await;
+    let (url, _, state) = start().await;
     let (mut ws, _) = connect_async(&url).await.unwrap();
     send(&mut ws, &ClientMessage::Ping { t: 1 }).await;
     match recv(&mut ws).await {
@@ -196,11 +204,12 @@ async fn first_message_must_be_hello() {
         other => panic!("expected error, got {other:?}"),
     }
     expect_closed(&mut ws).await;
+    assert_eq!(state.connected(), 0);
 }
 
 #[tokio::test]
 async fn wrong_protocol_is_rejected() {
-    let (url, _, _) = start().await;
+    let (url, _, state) = start().await;
     let (mut ws, _) = connect_async(&url).await.unwrap();
     let ClientMessage::Hello {
         device_id,
@@ -226,13 +235,15 @@ async fn wrong_protocol_is_rejected() {
         other => panic!("expected error, got {other:?}"),
     }
     expect_closed(&mut ws).await;
+    assert_eq!(state.connected(), 0);
 }
 
 #[tokio::test]
 async fn silent_client_times_out() {
-    let (url, _, _) = start().await;
+    let (url, _, state) = start().await;
     let (mut ws, _) = connect_async(&url).await.unwrap();
     expect_closed(&mut ws).await;
+    assert_eq!(state.connected(), 0);
 }
 
 #[tokio::test]
@@ -277,4 +288,64 @@ async fn bind_reports_port_in_use() {
         }
         other => panic!("expected InUse, got {other:?}"),
     }
+}
+
+#[tokio::test]
+async fn binary_frame_is_bad_message_and_keeps_connection() {
+    let (url, backend, _) = start().await;
+    let mut ws = handshake(&url).await;
+    ws.send(Message::binary(vec![1u8, 2, 3])).await.unwrap();
+    match recv(&mut ws).await {
+        ServerMessage::Error { code, .. } => assert_eq!(code, ErrorCode::BadMessage),
+        other => panic!("expected error, got {other:?}"),
+    }
+    send(&mut ws, &ClientMessage::Ping { t: 5 }).await;
+    assert_eq!(recv(&mut ws).await, ServerMessage::Pong { t: 5 });
+    assert!(backend.events().is_empty());
+}
+
+#[tokio::test]
+async fn second_hello_is_bad_message() {
+    let (url, _, _) = start().await;
+    let mut ws = handshake(&url).await;
+    send(&mut ws, &hello()).await;
+    match recv(&mut ws).await {
+        ServerMessage::Error { code, .. } => assert_eq!(code, ErrorCode::BadMessage),
+        other => panic!("expected error, got {other:?}"),
+    }
+    send(&mut ws, &ClientMessage::Ping { t: 6 }).await;
+    assert_eq!(recv(&mut ws).await, ServerMessage::Pong { t: 6 });
+}
+
+#[tokio::test]
+async fn idle_session_is_closed_and_held_keys_released() {
+    let (url, backend, state) =
+        start_with(|s| s.with_idle_timeout(Duration::from_millis(200))).await;
+    let mut ws = handshake(&url).await;
+    send(
+        &mut ws,
+        &ClientMessage::Press {
+            button_id: "ptt".into(),
+        },
+    )
+    .await;
+    // Stay silent (socket kept open): the agent must give up on its own.
+    eventually(|| {
+        backend.events() == vec![InputEvent::Down(Key::F(13)), InputEvent::Up(Key::F(13))]
+            && state.connected() == 0
+    })
+    .await;
+    expect_closed(&mut ws).await;
+}
+
+#[tokio::test]
+async fn pinging_client_stays_connected_past_idle_timeout() {
+    let (url, _, state) = start_with(|s| s.with_idle_timeout(Duration::from_millis(200))).await;
+    let mut ws = handshake(&url).await;
+    for t in 0..8 {
+        tokio::time::sleep(Duration::from_millis(60)).await;
+        send(&mut ws, &ClientMessage::Ping { t }).await;
+        assert_eq!(recv(&mut ws).await, ServerMessage::Pong { t });
+    }
+    assert_eq!(state.connected(), 1);
 }
