@@ -51,7 +51,10 @@ Lý do chọn kiến trúc "điện thoại câm, máy tính thông minh":
 - Workspace của các dự án hiện có đặt `unsafe_code = "forbid"`. Việc giả lập phím/chuột cần gọi API
   hệ điều hành, nên phần đó được cô lập trong một crate riêng được phép `unsafe`, hoặc dựa hoàn toàn
   vào crate `enigo` (xem mục 6).
-- Android: Kotlin, minSdk 21, targetSdk theo bản mới nhất mà Google yêu cầu. Máy dev đã có JDK 21 và
+- Android: Kotlin, **minSdk 21 (Android 5.0) — đã chốt với người dùng để phủ được nhiều máy nhất**,
+  targetSdk theo bản mới nhất mà Google yêu cầu. Hệ quả: các thư viện AndroidX/Jetpack đang dần nâng
+  minSdk lên 23, nên mỗi thư viện phải ghim ở bản cuối cùng còn hỗ trợ API 21, khai báo tập trung
+  trong version catalog để dễ kiểm soát. Hạn chế tối đa số thư viện. Máy dev đã có JDK 21 và
   Android SDK (platform 33–36).
 - Không phụ thuộc Google Play Services (nhiều máy cũ không có hoặc bản quá cũ).
 
@@ -227,6 +230,8 @@ debugging trên điện thoại. Kết nối USB là tuỳ chọn; Wi-Fi vẫn l
   `InputBackend` giả, không bấm phím thật).
 - Kotlin: unit test cho phân tích message (cùng fixtures), logic nối lại.
 - Thử thật trên ít nhất một điện thoại Android 5.x/6.x cũ ở mỗi giai đoạn có thay đổi phía ĐT.
+- Thêm emulator API 21 (máy dev hiện mới có platform 33–36, cần tải system image API 21) để test
+  tự động trên đúng mức thấp nhất; CI build và chạy test với minSdk 21.
 - Đo độ trễ bằng `ping`/`pong` và hiện trên màn hình debug của app.
 
 ## 10. Quyết định đã chốt và quyết định tạm (của Claude)
@@ -235,12 +240,11 @@ debugging trên điện thoại. Kết nối USB là tuỳ chọn; Wi-Fi vẫn l
 
 - Chỉ Android, bỏ iPhone.
 - Agent Rust + Tauri, điện thoại là màn hình bấm.
+- Android tối thiểu 5.0 (minSdk 21).
 
 Quyết định tạm của Claude (có thể đổi):
 
 - Tên dự án **DeckStudio**, thư mục `H:\Work\deck-studio`, theo kiểu đặt tên các dự án *-studio.
-- minSdk 21 (Android 5.0). Nếu cần hỗ trợ Android 4.4 thì phải xem lại thư viện (AndroidX, OkHttp
-  bản mới đều yêu cầu API 21).
 - Dự án mã nguồn mở MIT, phát hành như CurlStudio (GitHub Releases), chưa ký số.
 - Windows trước, macOS ở giai đoạn sau.
 - View truyền thống thay vì Jetpack Compose.

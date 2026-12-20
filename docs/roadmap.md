@@ -11,7 +11,9 @@ không có giai đoạn nào chỉ toàn khung rỗng. Windows đi trước, mac
 
 - Cargo workspace: `crates/deckstudio-core`, `crates/deckstudio-input`, `src-tauri`.
 - UI cấu hình React 19 + Vite + Tailwind 4 + zustand (pnpm), chưa có chức năng.
-- Dự án Android trong `android/` (Kotlin, minSdk 21, Gradle Kotlin DSL).
+- Dự án Android trong `android/` (Kotlin, minSdk 21, Gradle Kotlin DSL); version catalog ghim các
+  thư viện ở bản còn hỗ trợ API 21.
+- Tải system image và tạo emulator API 21 để test trên đúng mức thấp nhất.
 - `protocol/PROTOCOL.md` bản đầu + vài fixture JSON; test đọc fixture ở cả Rust và Kotlin.
 - Lint/format: clippy, rustfmt, eslint, prettier, ktlint (hoặc tương đương).
 
