@@ -1,7 +1,7 @@
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use deckstudio_core::dispatcher::{DeviceSession, DispatchError, Dispatcher};
-use deckstudio_core::input::{InputEvent, RecordingBackend};
+use deckstudio_core::input::{InputBackend, InputError, InputEvent, RecordingBackend};
 use deckstudio_core::keys::{Key, parse_chord};
 use deckstudio_core::layout::{Action, ButtonConfig, ButtonMode, Page, default_page};
 
@@ -144,4 +144,112 @@ fn rapid_taps_keep_order() {
             Up(Key::Char('z')),
             Up(Key::Ctrl)
         ]));
+}
+
+/// Records events but fails `key_down` / `key_up` for chosen keys.
+struct FailingBackend {
+    fail_down: Option<Key>,
+    fail_up: Option<Key>,
+    events: Mutex<Vec<InputEvent>>,
+}
+
+impl FailingBackend {
+    fn new(fail_down: Option<Key>, fail_up: Option<Key>) -> Arc<Self> {
+        Arc::new(Self {
+            fail_down,
+            fail_up,
+            events: Mutex::default(),
+        })
+    }
+    fn events(&self) -> Vec<InputEvent> {
+        self.events.lock().unwrap().clone()
+    }
+}
+
+impl InputBackend for FailingBackend {
+    fn key_down(&self, key: Key) -> Result<(), InputError> {
+        if self.fail_down == Some(key) {
+            return Err(InputError::Unsupported(key));
+        }
+        self.events.lock().unwrap().push(Down(key));
+        Ok(())
+    }
+    fn key_up(&self, key: Key) -> Result<(), InputError> {
+        self.events.lock().unwrap().push(Up(key));
+        if self.fail_up == Some(key) {
+            return Err(InputError::Backend("up failed".into()));
+        }
+        Ok(())
+    }
+    fn type_text(&self, text: &str) -> Result<(), InputError> {
+        self.events.lock().unwrap().push(Text(text.into()));
+        Ok(())
+    }
+}
+
+#[test]
+fn tap_chord_failing_midway_releases_keys_already_down() {
+    let b = FailingBackend::new(Some(Key::Char('c')), None);
+    let d = Dispatcher::new(Arc::new(default_page()), b.clone());
+    let mut s = DeviceSession::default();
+    d.press(&mut s, "copy").unwrap();
+    let err = d.release(&mut s, "copy").unwrap_err();
+    assert!(matches!(
+        err,
+        DispatchError::Input(InputError::Unsupported(Key::Char('c')))
+    ));
+    assert_eq!(b.events(), vec![Down(Key::Ctrl), Up(Key::Ctrl)]);
+}
+
+#[test]
+fn chord_release_continues_past_errors_and_returns_first() {
+    let b = FailingBackend::new(None, Some(Key::Char('c')));
+    let d = Dispatcher::new(Arc::new(default_page()), b.clone());
+    let mut s = DeviceSession::default();
+    d.press(&mut s, "copy").unwrap();
+    let err = d.release(&mut s, "copy").unwrap_err();
+    assert!(matches!(err, DispatchError::Input(InputError::Backend(_))));
+    assert_eq!(
+        b.events(),
+        vec![
+            Down(Key::Ctrl),
+            Down(Key::Char('c')),
+            Up(Key::Char('c')),
+            Up(Key::Ctrl)
+        ]
+    );
+}
+
+#[test]
+fn release_all_releases_most_recent_chord_first() {
+    let mk = |id: &str, slot: u16, chord: &str| ButtonConfig {
+        id: id.into(),
+        slot,
+        label: id.into(),
+        bg: "#000000".into(),
+        fg: "#FFFFFF".into(),
+        mode: ButtonMode::Hold,
+        action: Action::Hotkey(parse_chord(chord).unwrap()),
+    };
+    let page = Page {
+        id: "p".into(),
+        rows: 1,
+        cols: 2,
+        buttons: vec![mk("a", 0, "f13"), mk("b", 1, "f14")],
+    };
+    let backend = Arc::new(RecordingBackend::default());
+    let d = Dispatcher::new(Arc::new(page), backend.clone());
+    let mut s = DeviceSession::default();
+    d.press(&mut s, "a").unwrap();
+    d.press(&mut s, "b").unwrap();
+    d.release_all(&mut s);
+    assert_eq!(
+        backend.events(),
+        vec![
+            Down(Key::F(13)),
+            Down(Key::F(14)),
+            Up(Key::F(14)),
+            Up(Key::F(13))
+        ]
+    );
 }

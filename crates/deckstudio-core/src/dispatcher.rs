@@ -6,7 +6,7 @@ use std::sync::Arc;
 use thiserror::Error;
 
 use crate::input::{InputBackend, InputError};
-use crate::keys::Chord;
+use crate::keys::{Chord, Key};
 use crate::layout::{Action, ButtonMode, Page};
 
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
@@ -70,10 +70,7 @@ impl Dispatcher {
                 }
             }
             (_, Action::Hotkey(chord)) => {
-                for m in &chord.modifiers {
-                    self.backend.key_down(*m)?;
-                }
-                self.backend.key_down(chord.key)?;
+                self.press_chord(chord)?;
                 self.release_chord(chord)?;
             }
             (_, Action::Text(text)) => self.backend.type_text(text)?,
@@ -83,10 +80,28 @@ impl Dispatcher {
 
     /// Lets go of every held chord and forgets all pressed buttons (best effort).
     pub fn release_all(&self, s: &mut DeviceSession) {
-        for (_, chord) in s.held.drain(..) {
+        // Most recently pressed chord first. Modifiers shared by two held chords are not
+        // reference-counted: releasing one chord releases the shared modifier (known limitation).
+        for (_, chord) in s.held.drain(..).rev() {
             let _ = self.release_chord(&chord);
         }
         s.pressed.clear();
+    }
+
+    /// Presses modifiers then the key. If any `key_down` fails, keys already down are
+    /// released in reverse order before the first error is returned.
+    fn press_chord(&self, chord: &Chord) -> Result<(), InputError> {
+        let mut down: Vec<Key> = Vec::with_capacity(chord.modifiers.len() + 1);
+        for k in chord.modifiers.iter().copied().chain([chord.key]) {
+            if let Err(e) = self.backend.key_down(k) {
+                for d in down.into_iter().rev() {
+                    let _ = self.backend.key_up(d);
+                }
+                return Err(e);
+            }
+            down.push(k);
+        }
+        Ok(())
     }
 
     /// `key_up(key)` then modifiers in reverse order; keeps going past errors.
