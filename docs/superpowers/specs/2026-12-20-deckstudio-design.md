@@ -33,6 +33,8 @@ Lý do chọn kiến trúc "điện thoại câm, máy tính thông minh":
 - iPhone/iOS (đã quyết định bỏ).
 - Android dưới 5.0.
 - Điều khiển qua Internet / cloud / relay.
+- Bluetooth (để sang giai đoạn 8, sau v1; xem mục 8 "Đường truyền"). Nơi không có router thì dùng
+  hotspot, không cần code thêm.
 - Phát hành trên Google Play (v1 phát hành APK qua GitHub Releases).
 - Hệ thống plugin cho bên thứ ba.
 - Desktop Linux (để ngỏ, không chặn kiến trúc nhưng không cam kết).
@@ -223,6 +225,16 @@ cho thiết bị đã bật USB debugging; ĐT kết nối tới `127.0.0.1:8787
 Bộ cài **không** đóng gói sẵn `adb` (tránh vấn đề giấy phép và dung lượng). Nếu không tìm thấy `adb`,
 UI hướng dẫn từng bước: tải gói platform-tools chính thức của Google, chọn thư mục giải nén, bật USB
 debugging trên điện thoại. Kết nối USB là tuỳ chọn; Wi-Fi vẫn là cách mặc định.
+
+### Đường truyền
+
+- v1 chở message qua WebSocket (Wi-Fi hoặc USB qua `adb reverse`). Ở nơi không có router, dùng
+  hotspot của Windows hoặc của điện thoại; giao thức không đổi.
+- Để sau này thêm **Bluetooth RFCOMM** (giai đoạn 8) mà không phải viết lại: logic phiên phía agent
+  không phụ thuộc trực tiếp vào axum/WebSocket mà nhận và gửi `ClientMessage`/`ServerMessage` qua
+  một kênh trừu tượng. Trên RFCOMM, mỗi message được đóng gói là độ dài 4 byte big-endian + nội dung.
+- Loại bỏ: điện thoại giả làm bàn phím Bluetooth HID (cần Android 9+, chỉ gửi được phím) và
+  Bluetooth Low Energy (nhiều máy Android 5 không hỗ trợ vai trò ngoại vi).
 
 ## 9. Kiểm thử
 

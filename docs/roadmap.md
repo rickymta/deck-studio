@@ -94,9 +94,34 @@ khác nhau cùng lúc.
 - Bộ cài Windows (NSIS/MSI) và macOS (`.dmg`) qua Tauri; `SHA256SUMS.txt`.
 - APK ký bằng khoá release trên GitHub Releases.
 - README, hướng dẫn cài đặt, giới hạn đã biết (UIPI, Accessibility, không TLS trong LAN).
+- Hướng dẫn dùng khi **không có router**: bật Mobile hotspot của Windows (hoặc hotspot của điện
+  thoại) rồi cho điện thoại và máy tính vào chung mạng đó. Không cần code thêm. Ghi chú: agent phải
+  nhận địa chỉ IP của interface hotspot (kiểm trong QR ghép nối và trang trạng thái).
 - Script phát hành giống CurlStudio.
 
-**Xong khi**: một người khác tải bản phát hành về, cài và ghép nối được mà không cần đọc mã nguồn.
+**Xong khi**: một người khác tải bản phát hành về, cài và ghép nối được mà không cần đọc mã nguồn;
+làm theo hướng dẫn hotspot thì dùng được ở nơi không có Wi-Fi.
+
+---
+
+## Giai đoạn 8 — Bluetooth RFCOMM (sau v1)
+
+Đường truyền tuỳ chọn cho lúc không có mạng nào. Wi-Fi vẫn là mặc định.
+
+- Tách lớp đường truyền: logic phiên (bắt tay, mã hoá, `press`/`release`, `state`) chạy trên một
+  luồng message trừu tượng; WebSocket và Bluetooth chỉ là hai cách chở message.
+- Đóng gói message trên RFCOMM: mỗi message = độ dài 4 byte (big-endian) + nội dung. Bắt tay và
+  mã hoá AES-256-GCM giữ nguyên như Wi-Fi.
+- Agent: mở RFCOMM server với UUID dịch vụ riêng của DeckStudio. Windows dùng WinRT
+  `Windows.Devices.Bluetooth.Rfcomm`, macOS dùng IOBluetooth. UI có công tắc bật/tắt Bluetooth.
+- Android: `BluetoothSocket` (có từ API 5, chạy được trên Android 5). Chọn thiết bị trong danh
+  sách đã ghép đôi của hệ điều hành; ghép nối DeckStudio vẫn bằng QR.
+- Tự nối lại khi Bluetooth rớt; app chọn được Wi-Fi, USB hay Bluetooth, mặc định Wi-Fi rồi tới USB.
+- Không làm: điện thoại giả làm bàn phím Bluetooth HID (cần Android 9+, mất các tính năng hai chiều),
+  Bluetooth Low Energy (nhiều máy Android 5 không phát được ở vai trò ngoại vi).
+
+**Xong khi**: tắt Wi-Fi ở cả hai máy, mọi nút vẫn hoạt động qua Bluetooth trên Windows; độ trễ đo
+được ghi lại để so với Wi-Fi.
 
 ---
 

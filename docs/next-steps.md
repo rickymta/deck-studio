@@ -27,7 +27,7 @@ Cập nhật: 2026-12-20, tạm dừng sau Task 1 của giai đoạn 0–1.
 | 2 | Phân tích tổ hợp phím (`parse_chord`) | Brief đã tạo sẵn: `task-2-brief.md` trong thư mục sổ theo dõi |
 | 3 | Mô hình bố cục + trang mặc định 3×5 | Chuyển `serde_json` từ dev-dependency sang dependency nếu cần dùng trong `src` |
 | 4 | Backend nhập liệu + bộ điều phối tap/hold | |
-| 5 | Server WebSocket (axum) | Lần đầu kiểm chứng các bản crate `axum`, `tokio-tungstenite` |
+| 5 | Server WebSocket (axum) | Lần đầu kiểm chứng các bản crate `axum`, `tokio-tungstenite`. Logic phiên tách khỏi axum để giai đoạn 8 (Bluetooth) dùng lại |
 | 6 | Backend enigo | Chỉ build. Không chạy example gõ phím (quyết định R2) |
 | 7 | Vỏ Tauri + trang trạng thái React | Lần đầu chạy, Windows Firewall sẽ hỏi quyền: cho phép mạng Private |
 | 8 | Khung Android + giao thức Kotlin | Dùng Gradle đã tải sẵn để tạo wrapper (xem bên dưới) |
