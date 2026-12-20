@@ -31,4 +31,9 @@ class TouchTrackerTest {
         t.down(0, "a"); t.down(1, "b"); t.cancelAll(); t.up(0)
         assertEquals(listOf("P:a", "P:b", "R:a", "R:b"), events)
     }
+
+    @Test fun downOnSamePointerReleasesStaleButton() {
+        t.down(0, "a"); t.down(0, "b"); t.up(0)
+        assertEquals(listOf("P:a", "R:a", "P:b", "R:b"), events)
+    }
 }

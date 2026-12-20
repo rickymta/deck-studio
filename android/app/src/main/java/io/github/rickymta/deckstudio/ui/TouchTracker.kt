@@ -8,6 +8,7 @@ class TouchTracker(
     private val byPointer = LinkedHashMap<Int, String>()
 
     fun down(pointerId: Int, buttonId: String?) {
+        up(pointerId) // a stale button still mapped to this pointer must not stay pressed
         if (buttonId == null || byPointer.containsValue(buttonId)) return
         byPointer[pointerId] = buttonId
         onPress(buttonId)
