@@ -18,7 +18,12 @@ import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
 
-/** WebSocket client for one agent. Listener callbacks run on OkHttp's threads. */
+/**
+ * WebSocket client for one agent. Single-use: [connect] may be called once; reconnecting means
+ * creating a new instance. Listener callbacks run on OkHttp's threads.
+ * press/release/ping return false (and send nothing) until the hello has been sent, so hello is
+ * always the first frame, and after the socket is closed.
+ */
 class DeckConnection(
     private val client: OkHttpClient,
     private val url: String,
@@ -35,24 +40,28 @@ class DeckConnection(
     }
 
     @Volatile private var socket: WebSocket? = null
+    @Volatile private var opened = false
+    private val connected = AtomicBoolean(false)
     private val closedReported = AtomicBoolean(false)
 
     fun connect() {
+        check(connected.compareAndSet(false, true)) { "DeckConnection is single-use; create a new instance" }
         socket = client.newWebSocket(Request.Builder().url(url).build(), SocketListener())
     }
 
-    fun press(buttonId: String) = send(Press(buttonId))
+    fun press(buttonId: String): Boolean = send(Press(buttonId))
 
-    fun release(buttonId: String) = send(Release(buttonId))
+    fun release(buttonId: String): Boolean = send(Release(buttonId))
 
-    fun ping() = send(Ping(clock()))
+    fun ping(): Boolean = send(Ping(clock()))
 
     fun close() {
         socket?.close(1000, "bye")
     }
 
-    private fun send(m: ClientMessage) {
-        socket?.send(Protocol.encode(m))
+    private fun send(m: ClientMessage): Boolean {
+        if (!opened) return false
+        return socket?.send(Protocol.encode(m)) ?: false
     }
 
     private fun reportClosed(reason: String) {
@@ -62,6 +71,7 @@ class DeckConnection(
     private inner class SocketListener : WebSocketListener() {
         override fun onOpen(webSocket: WebSocket, response: Response) {
             webSocket.send(Protocol.encode(hello))
+            opened = true
         }
 
         override fun onMessage(webSocket: WebSocket, text: String) {
@@ -75,15 +85,19 @@ class DeckConnection(
         }
 
         override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
-            webSocket.close(code, reason)
-            reportClosed(reason)
+            // The peer's code may be reserved (1005 when it sent no status); always reply 1000.
+            opened = false
+            reportClosed(reason.ifEmpty { "closed by agent ($code)" })
+            webSocket.close(1000, null)
         }
 
         override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
-            reportClosed(reason)
+            opened = false
+            reportClosed(reason.ifEmpty { "closed by agent ($code)" })
         }
 
         override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+            opened = false
             reportClosed(t.message ?: "connection failed")
         }
     }

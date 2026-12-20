@@ -15,6 +15,8 @@ import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -24,9 +26,9 @@ class DeckConnectionTest {
     private lateinit var server: MockWebServer
     private val received = LinkedBlockingQueue<String>()
     private val events = LinkedBlockingQueue<String>()
-    private var serverSocket: WebSocket? = null
+    @Volatile private var serverSocket: WebSocket? = null
     private val socketReady = LinkedBlockingQueue<WebSocket>()
-    private var conn: DeckConnection? = null
+    @Volatile private var conn: DeckConnection? = null
 
     private val hello = Hello(Protocol.VERSION, "dev-1", "0.1.0", Screen(1080, 1920))
 
@@ -35,7 +37,7 @@ class DeckConnectionTest {
         override fun onLayout(m: Layout) { events.add("layout:${m.buttons.size}") }
         override fun onLatency(ms: Long) { events.add("latency:$ms") }
         override fun onServerError(code: String, message: String) { events.add("error:$code:$message") }
-        override fun onClosed(reason: String) { events.add("closed") }
+        override fun onClosed(reason: String) { events.add("closed:$reason") }
     }
 
     @Before fun setUp() {
@@ -62,15 +64,17 @@ class DeckConnectionTest {
         conn = DeckConnection(OkHttpClient(), server.url("/ws").toString(), hello, listener, clock)
         conn!!.connect()
         serverSocket = socketReady.poll(2, TimeUnit.SECONDS)
-        return serverSocket!!
+        return assertNotNull("server never saw the websocket open", serverSocket).let { serverSocket!! }
     }
 
-    private fun nextReceived() = received.poll(2, TimeUnit.SECONDS)
-    private fun nextEvent() = events.poll(2, TimeUnit.SECONDS)
+    private fun nextReceived(): String =
+        received.poll(2, TimeUnit.SECONDS).also { assertNotNull("no message received within 2 s", it) }!!
+    private fun nextEvent(): String =
+        events.poll(2, TimeUnit.SECONDS).also { assertNotNull("no listener event within 2 s", it) }!!
 
     @Test fun sendsHelloFirst() {
         start()
-        val first = Protocol.decodeClient(nextReceived()!!)
+        val first = Protocol.decodeClient(nextReceived())
         assertTrue(first is Hello)
         assertEquals(1, (first as Hello).protocol)
     }
@@ -119,7 +123,52 @@ class DeckConnectionTest {
     @Test fun serverCloseReportsClosedOnce() {
         val s = start()
         s.close(1000, "bye")
-        assertEquals("closed", nextEvent())
+        assertEquals("closed:bye", nextEvent())
         assertNull(events.poll(500, TimeUnit.MILLISECONDS))
+    }
+
+    @Test fun serverCloseWithoutReasonIsReportedSensibly() {
+        val s = start()
+        s.close(1001, null)
+        assertEquals("closed:closed by agent (1001)", nextEvent())
+        assertNull(events.poll(500, TimeUnit.MILLISECONDS))
+    }
+
+    @Test fun clientCloseReportsClosedOnce() {
+        start()
+        conn!!.close()
+        assertTrue(nextEvent().startsWith("closed:"))
+        assertNull(events.poll(500, TimeUnit.MILLISECONDS))
+    }
+
+    @Test fun abruptDropReportsClosedOnce() {
+        start()
+        server.shutdown()
+        assertTrue(nextEvent().startsWith("closed:"))
+        assertNull(events.poll(500, TimeUnit.MILLISECONDS))
+    }
+
+    @Test fun helloIsFirstEvenIfSendsAreAttemptedBeforeOpen() {
+        conn = DeckConnection(OkHttpClient(), server.url("/ws").toString(), hello, listener, { 5L })
+        conn!!.connect()
+        conn!!.ping()
+        conn!!.press("copy")
+        serverSocket = socketReady.poll(2, TimeUnit.SECONDS)
+        assertTrue(Protocol.decodeClient(nextReceived()) is Hello)
+    }
+
+    @Test fun sendsReturnFalseBeforeOpenAndAfterClose() {
+        conn = DeckConnection(OkHttpClient(), server.url("/ws").toString(), hello, listener, { 5L })
+        assertFalse(conn!!.press("copy"))
+        conn!!.connect()
+        serverSocket = socketReady.poll(2, TimeUnit.SECONDS)
+        conn!!.close()
+        nextEvent()
+        assertFalse(conn!!.release("copy"))
+    }
+
+    @Test(expected = IllegalStateException::class) fun connectTwiceThrows() {
+        start()
+        conn!!.connect()
     }
 }
