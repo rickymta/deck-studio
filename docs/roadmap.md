@@ -9,8 +9,8 @@ không có giai đoạn nào chỉ toàn khung rỗng. Windows đi trước, mac
 
 ## Giai đoạn 0 — Khung dự án
 
-> **Đang làm** (cùng giai đoạn 1) trên nhánh `deckstudio-phase-0-1`. Đã xong Task 1/13. Các bước
-> còn lại xem [docs/next-steps.md](next-steps.md).
+> **Đã xong** (nhánh `feature/quandh/deckstudio_phase_0_1`). Riêng mục emulator API 21 chưa kiểm được trên máy dev
+> Apple Silicon — xem [docs/verification/2026-12-20-phase-1.md](verification/2026-12-20-phase-1.md).
 
 - Cargo workspace: `crates/deckstudio-core`, `crates/deckstudio-input`, `src-tauri`.
 - UI cấu hình React 19 + Vite + Tailwind 4 + zustand (pnpm), chưa có chức năng.
@@ -24,6 +24,10 @@ không có giai đoạn nào chỉ toàn khung rỗng. Windows đi trước, mac
 lên máy cũ; app Tauri mở được cửa sổ trắng.
 
 ## Giai đoạn 1 — Đường ống tối thiểu (bấm được phím)
+
+> **Đã triển khai, chờ kiểm trên thiết bị thật.** Build/test xanh và đã kiểm đầu-cuối trên emulator API 36
+> với agent harness; còn thiếu điện thoại thật qua Wi-Fi, phím thật trên Windows và đo RTT < 50 ms
+> (danh sách ở [docs/verification/2026-12-20-phase-1.md](verification/2026-12-20-phase-1.md)).
 
 - Agent: server WebSocket, bố cục cứng 3×5 nút trong code, hành động `hotkey` và `text` qua `enigo`.
 - Chế độ nút `tap` (chạy khi nhấc tay) và `hold` (giữ phím, cho push-to-talk); mất kết nối thì thả
