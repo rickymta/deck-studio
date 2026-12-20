@@ -5,3 +5,4 @@ pub mod input;
 pub mod keys;
 pub mod layout;
 pub mod protocol;
+pub mod server;
