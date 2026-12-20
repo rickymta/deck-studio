@@ -15,7 +15,7 @@ không có giai đoạn nào chỉ toàn khung rỗng. Windows đi trước, mac
   thư viện ở bản còn hỗ trợ API 21.
 - Tải system image và tạo emulator API 21 để test trên đúng mức thấp nhất.
 - `protocol/PROTOCOL.md` bản đầu + vài fixture JSON; test đọc fixture ở cả Rust và Kotlin.
-- Lint/format: clippy, rustfmt, eslint, prettier, ktlint (hoặc tương đương).
+- Lint/format: clippy, rustfmt, eslint, prettier, Android Lint (ktlint để sau).
 
 **Xong khi**: `cargo test`, `pnpm build`, `./gradlew test` đều chạy xanh; app Android trắng cài được
 lên máy cũ; app Tauri mở được cửa sổ trắng.
