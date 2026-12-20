@@ -1,0 +1,196 @@
+package io.github.rickymta.deckstudio
+
+import android.app.Activity
+import android.graphics.Color
+import android.graphics.Typeface
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.util.DisplayMetrics
+import android.view.Gravity
+import android.view.View
+import android.view.ViewGroup
+import android.view.WindowManager
+import android.widget.Button
+import android.widget.FrameLayout
+import android.widget.LinearLayout
+import android.widget.TextView
+import io.github.rickymta.deckstudio.net.DeckConnection
+import io.github.rickymta.deckstudio.protocol.Hello
+import io.github.rickymta.deckstudio.protocol.Layout
+import io.github.rickymta.deckstudio.protocol.Protocol
+import io.github.rickymta.deckstudio.protocol.Screen
+import io.github.rickymta.deckstudio.protocol.Welcome
+import io.github.rickymta.deckstudio.ui.DeckGridView
+import java.util.concurrent.TimeUnit
+import okhttp3.OkHttpClient
+
+class DeckActivity : Activity(), DeckConnection.Listener {
+    private val client = OkHttpClient.Builder().pingInterval(0, TimeUnit.SECONDS).build()
+    private val handler = Handler(Looper.getMainLooper())
+    private lateinit var grid: DeckGridView
+    private lateinit var latency: TextView
+    private lateinit var overlay: View
+    private lateinit var overlayText: TextView
+    private var conn: DeckConnection? = null
+    private var destroyed = false
+
+    private val pinger = object : Runnable {
+        override fun run() {
+            conn?.ping()
+            handler.postDelayed(this, PING_MS)
+        }
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        buildUi()
+        connect()
+    }
+
+    private fun buildUi() {
+        val root = FrameLayout(this)
+        root.setBackgroundColor(Color.BLACK)
+
+        grid = DeckGridView(this)
+        grid.onButtonPress = { conn?.press(it) }
+        grid.onButtonRelease = { conn?.release(it) }
+        root.addView(grid, match())
+
+        latency = TextView(this).apply {
+            setTextColor(Color.LTGRAY)
+            textSize = 12f
+            setPadding(dp(8), dp(4), dp(8), dp(4))
+        }
+        root.addView(
+            latency,
+            FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.TOP or Gravity.END,
+            ),
+        )
+
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            setBackgroundColor(0xE6000000.toInt())
+            isClickable = true
+            visibility = View.GONE
+        }
+        overlayText = TextView(this).apply {
+            setTextColor(Color.WHITE)
+            textSize = 22f
+            typeface = Typeface.DEFAULT_BOLD
+            gravity = Gravity.CENTER
+        }
+        box.addView(overlayText, wrap())
+        val buttons = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        buttons.addView(
+            Button(this).apply {
+                setText(R.string.reconnect)
+                setOnClickListener { connect() }
+            },
+            wrap(),
+        )
+        buttons.addView(
+            Button(this).apply {
+                setText(R.string.change_address)
+                setOnClickListener { finish() }
+            },
+            wrap(),
+        )
+        box.addView(buttons, wrap())
+        overlay = box
+        root.addView(box, match())
+        setContentView(root)
+    }
+
+    @Suppress("DEPRECATION") // getRealMetrics: Display API for API 21 compatibility
+    private fun connect() {
+        handler.removeCallbacks(pinger)
+        conn?.close()
+        overlay.visibility = View.GONE
+        latency.text = ""
+        val host = intent.getStringExtra(EXTRA_HOST).orEmpty()
+        val port = intent.getIntExtra(EXTRA_PORT, 8787)
+        val dm = DisplayMetrics().also { windowManager.defaultDisplay.getRealMetrics(it) }
+        val hello = Hello(
+            protocol = Protocol.VERSION,
+            deviceId = DeviceIdentity.deviceId(this),
+            appVersion = APP_VERSION,
+            screen = Screen(dm.widthPixels, dm.heightPixels),
+        )
+        val c = DeckConnection(client, "ws://$host:$port/ws", hello, this)
+        conn = c
+        c.connect()
+    }
+
+    // Listener callbacks arrive on OkHttp threads; `conn` identity is not checked because a
+    // superseded connection was closed first and its late onClosed is guarded below.
+    override fun onWelcome(m: Welcome) = runOnUiThread {
+        if (destroyed) return@runOnUiThread
+        handler.removeCallbacks(pinger)
+        handler.post(pinger)
+    }
+
+    override fun onLayout(m: Layout) = runOnUiThread { if (!destroyed) grid.setLayout(m) }
+
+    override fun onLatency(ms: Long) = runOnUiThread {
+        if (!destroyed) latency.text = getString(R.string.latency_ms, ms)
+    }
+
+    override fun onServerError(code: String, message: String) = runOnUiThread {
+        if (!destroyed) latency.text = getString(R.string.server_error, code, message)
+    }
+
+    override fun onClosed(reason: String) = runOnUiThread {
+        if (destroyed) return@runOnUiThread
+        handler.removeCallbacks(pinger)
+        grid.cancelAll()
+        overlayText.text = getString(R.string.disconnected)
+        overlay.visibility = View.VISIBLE
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) hideSystemUi()
+    }
+
+    @Suppress("DEPRECATION")
+    private fun hideSystemUi() {
+        window.decorView.systemUiVisibility =
+            View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY or
+                View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or
+                View.SYSTEM_UI_FLAG_FULLSCREEN or
+                View.SYSTEM_UI_FLAG_LAYOUT_STABLE or
+                View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION or
+                View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+    }
+
+    override fun onDestroy() {
+        destroyed = true
+        handler.removeCallbacks(pinger)
+        grid.cancelAll()
+        conn?.close()
+        super.onDestroy()
+    }
+
+    private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
+    private fun match() = FrameLayout.LayoutParams(
+        ViewGroup.LayoutParams.MATCH_PARENT,
+        ViewGroup.LayoutParams.MATCH_PARENT,
+    )
+    private fun wrap() = LinearLayout.LayoutParams(
+        ViewGroup.LayoutParams.WRAP_CONTENT,
+        ViewGroup.LayoutParams.WRAP_CONTENT,
+    )
+
+    companion object {
+        const val EXTRA_HOST = "host"
+        const val EXTRA_PORT = "port"
+        private const val APP_VERSION = "0.1.0"
+        private const val PING_MS = 2000L
+    }
+}

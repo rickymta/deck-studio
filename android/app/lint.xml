@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<lint>
+    <!-- targetSdk/compileSdk are pinned to 36 (newest installed SDK) by the plan. -->
+    <issue id="OldTargetApi" severity="ignore" />
+    <issue id="GradleDependency" severity="ignore" />
+    <!-- OkHttp 5.x dropped API 21; 4.12.x is the last line that supports minSdk 21. -->
+    <issue id="NewerVersionAvailable" severity="ignore" />
+    <!-- Cleartext ws:// to a LAN agent is the phase 0-1 design (no TLS yet); API < 24 ignores
+         networkSecurityConfig but allows cleartext by default anyway. -->
+    <issue id="InsecureBaseConfiguration" severity="ignore" />
+    <issue id="UnusedAttribute" severity="ignore" />
+</lint>
