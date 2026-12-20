@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/deckstudio-core", "crates/deckstudio-input"]
+members = ["crates/deckstudio-core", "crates/deckstudio-input", "src-tauri"]
 resolver = "3"
 
 [workspace.package]

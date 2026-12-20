@@ -1,0 +1,8 @@
+dist
+node_modules
+target
+src-tauri
+android
+docs
+protocol
+pnpm-lock.yaml
