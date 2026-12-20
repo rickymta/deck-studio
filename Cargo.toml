@@ -11,6 +11,7 @@ authors = ["DeckStudio contributors"]
 
 [workspace.dependencies]
 deckstudio-core = { path = "crates/deckstudio-core" }
+deckstudio-input = { path = "crates/deckstudio-input" }
 axum = { version = "0.8", features = ["ws"] }
 enigo = "0.6"
 futures-util = { version = "0.3", default-features = false, features = ["std", "sink"] }
@@ -22,13 +23,10 @@ thiserror = "2"
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "sync", "time"] }
 tokio-tungstenite = "0.29"
 tracing = "0.1"
+tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "env-filter", "ansi"] }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
-
-# Shared deps are declared up front; later tasks (server, input, tauri shell) consume them.
-[workspace.lints.cargo]
-unused_workspace_dependencies = "allow"
 
 [workspace.lints.clippy]
 all = { level = "warn", priority = -1 }

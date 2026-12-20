@@ -15,12 +15,13 @@ tauri-build = { version = "2", features = [] }
 
 [dependencies]
 deckstudio-core.workspace = true
-deckstudio-input = { path = "../crates/deckstudio-input" }
+deckstudio-input.workspace = true
 gethostname.workspace = true
 local-ip-address.workspace = true
 serde.workspace = true
 tauri = { version = "2", features = [] }
 tracing.workspace = true
+tracing-subscriber.workspace = true
 
 [lints]
 workspace = true

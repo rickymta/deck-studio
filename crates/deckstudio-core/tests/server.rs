@@ -340,9 +340,10 @@ async fn idle_session_is_closed_and_held_keys_released() {
 
 #[tokio::test]
 async fn pinging_client_stays_connected_past_idle_timeout() {
-    let (url, _, state) = start_with(|s| s.with_idle_timeout(Duration::from_millis(200))).await;
+    let (url, _, state) = start_with(|s| s.with_idle_timeout(Duration::from_millis(500))).await;
     let mut ws = handshake(&url).await;
-    for t in 0..8 {
+    // 12 pings x 60 ms = 720 ms of traffic, well past the 500 ms idle timeout.
+    for t in 0..12 {
         tokio::time::sleep(Duration::from_millis(60)).await;
         send(&mut ws, &ClientMessage::Ping { t }).await;
         assert_eq!(recv(&mut ws).await, ServerMessage::Pong { t });

@@ -81,7 +81,19 @@ fn server_info(agent: State<'_, Agent>) -> ServerInfo {
     }
 }
 
+/// Logs to stderr; `RUST_LOG` overrides the default `info` level.
+fn init_tracing() {
+    use tracing_subscriber::EnvFilter;
+    let filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info"));
+    // Ignore the error: a subscriber may already be installed (e.g. in tests).
+    let _ = tracing_subscriber::fmt()
+        .with_env_filter(filter)
+        .with_writer(std::io::stderr)
+        .try_init();
+}
+
 pub fn run() {
+    init_tracing();
     tauri::Builder::default()
         .setup(|app| {
             let port = port_from_env();
