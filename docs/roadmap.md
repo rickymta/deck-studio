@@ -9,6 +9,9 @@ không có giai đoạn nào chỉ toàn khung rỗng. Windows đi trước, mac
 
 ## Giai đoạn 0 — Khung dự án
 
+> **Đang làm** (cùng giai đoạn 1) trên nhánh `deckstudio-phase-0-1`. Đã xong Task 1/13. Các bước
+> còn lại xem [docs/next-steps.md](next-steps.md).
+
 - Cargo workspace: `crates/deckstudio-core`, `crates/deckstudio-input`, `src-tauri`.
 - UI cấu hình React 19 + Vite + Tailwind 4 + zustand (pnpm), chưa có chức năng.
 - Dự án Android trong `android/` (Kotlin, minSdk 21, Gradle Kotlin DSL); version catalog ghim các
