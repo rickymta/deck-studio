@@ -16,16 +16,20 @@ class ConnectActivity : Activity() {
         host.setText(prefs.getString(Prefs.HOST, ""))
         port.setText(prefs.getString(Prefs.PORT, DEFAULT_PORT))
         findViewById<Button>(R.id.connect).setOnClickListener {
-            val h = host.text.toString().trim()
-            val p = port.text.toString().trim().toIntOrNull()?.takeIf { it in 1..65535 }
-            if (h.isEmpty()) {
-                host.error = getString(R.string.error_host)
-                return@setOnClickListener
+            val parsed = AgentAddress.parse(host.text.toString(), port.text.toString())
+            val (h, p) = when (parsed) {
+                is AgentAddress.Result.Ok -> parsed.host to parsed.port
+                AgentAddress.Result.BadHost -> {
+                    host.error = getString(R.string.error_host)
+                    return@setOnClickListener
+                }
+                AgentAddress.Result.BadPort -> {
+                    port.error = getString(R.string.error_port)
+                    return@setOnClickListener
+                }
             }
-            if (p == null) {
-                port.error = getString(R.string.error_port)
-                return@setOnClickListener
-            }
+            host.setText(h)
+            port.setText(p.toString())
             prefs.edit().putString(Prefs.HOST, h).putString(Prefs.PORT, p.toString()).apply()
             startActivity(
                 Intent(this, DeckActivity::class.java)

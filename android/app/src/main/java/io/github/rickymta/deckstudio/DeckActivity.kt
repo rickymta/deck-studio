@@ -60,6 +60,7 @@ class DeckActivity : Activity(), DeckConnection.Listener {
 
         latency = TextView(this).apply {
             setTextColor(Color.LTGRAY)
+            setBackgroundColor(0x99000000.toInt())
             textSize = 12f
             setPadding(dp(8), dp(4), dp(8), dp(4))
         }
@@ -119,12 +120,17 @@ class DeckActivity : Activity(), DeckConnection.Listener {
         val hello = Hello(
             protocol = Protocol.VERSION,
             deviceId = DeviceIdentity.deviceId(this),
-            appVersion = APP_VERSION,
+            appVersion = BuildConfig.VERSION_NAME,
             screen = Screen(dm.widthPixels, dm.heightPixels),
         )
-        val c = DeckConnection(client, "ws://$host:$port/ws", hello, this)
-        conn = c
-        c.connect()
+        try {
+            val c = DeckConnection(client, AgentAddress.wsUrl(host, port), hello, this)
+            conn = c
+            c.connect()
+        } catch (e: IllegalArgumentException) {
+            conn = null
+            showDisconnected(getString(R.string.bad_address, e.message.orEmpty()))
+        }
     }
 
     // Listener callbacks arrive on OkHttp threads; `conn` identity is not checked because a
@@ -147,10 +153,20 @@ class DeckActivity : Activity(), DeckConnection.Listener {
 
     override fun onClosed(reason: String) = runOnUiThread {
         if (destroyed) return@runOnUiThread
+        showDisconnected(getString(R.string.disconnected))
+    }
+
+    private fun showDisconnected(text: String) {
         handler.removeCallbacks(pinger)
         grid.cancelAll()
-        overlayText.text = getString(R.string.disconnected)
+        overlayText.text = text
         overlay.visibility = View.VISIBLE
+    }
+
+    override fun onPause() {
+        // Cheap stuck-key guard: a finger can be lifted while we are backgrounded.
+        grid.cancelAll()
+        super.onPause()
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
@@ -190,7 +206,6 @@ class DeckActivity : Activity(), DeckConnection.Listener {
     companion object {
         const val EXTRA_HOST = "host"
         const val EXTRA_PORT = "port"
-        private const val APP_VERSION = "0.1.0"
         private const val PING_MS = 2000L
     }
 }

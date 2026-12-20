@@ -20,6 +20,10 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
 
+    buildFeatures {
+        buildConfig = true
+    }
+
     sourceSets["test"].resources.srcDir("../../protocol/fixtures")
 }
 
