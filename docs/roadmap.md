@@ -44,6 +44,12 @@ lên máy cũ; app Tauri mở được cửa sổ trắng.
 
 ## Giai đoạn 2 — Ghép nối, bảo mật, tự nối lại
 
+> **Đã triển khai, chờ kiểm trên thiết bị thật.** Build/test xanh (Rust 101, Android 81, vitest 13) và đã kiểm
+> đầu-cuối trên emulator API 36 với agent harness (ghép nối, thu hồi, ghép lại, tự nối lại sau khi agent khởi động lại,
+> từ chối URI dùng lại). Còn lại: quét QR bằng camera thật, mDNS khi IP đổi trên mạng thật, Wireshark,
+> "Start with system" trên Windows, khay hệ thống / ghép nối desktop với app Tauri thật, phím thật trên Windows, API 21
+> (chi tiết ở [docs/verification/2026-12-21-phase-2.md](verification/2026-12-21-phase-2.md)).
+
 - Bí mật ghép nối một lần + QR trong agent; quét QR trên Android; token suy ra từ bí mật QR
   (HKDF), không đi qua mạng.
 - Bắt tay `hello` → `challenge` → `auth` (HMAC-SHA256), sau đó mọi message mã hoá AES-256-GCM

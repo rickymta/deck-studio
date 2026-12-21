@@ -4,8 +4,8 @@ Turn an old Android phone into a Stream Deck–style macro pad for your Windows 
 computer. The phone is only a touch surface; a Rust/Tauri agent on the computer holds the layout and
 runs the actions.
 
-Status: phase 0–1 implemented (Android app → Windows agent pipeline with tap/hold and latency
-measurement); on-device hardware checks are still pending. See [docs/roadmap.md](docs/roadmap.md) and the
+Status: phase 0–2 implemented (Android app → agent pipeline with tap/hold, QR pairing, encrypted
+session, auto-reconnect, tray agent); on-device hardware checks are still pending. See [docs/roadmap.md](docs/roadmap.md) and the
 [design](docs/superpowers/specs/2026-12-20-deckstudio-design.md).
 
 ## Development
@@ -36,4 +36,21 @@ Notes on the agent:
 - macOS needs the Accessibility permission to simulate input. Without it the status window shows the
   error and the server does not start.
 - On Windows, the first run triggers a Windows Firewall prompt: allow **Private** networks.
-- Phase 1 has no security. Run it only on trusted networks.
+- The agent only accepts connections from LAN/loopback addresses (private, link-local, CGNAT, ULA).
+
+## Pairing and security (phase 2)
+
+- In the desktop window choose **Add device** to show a pairing QR. On the phone tap **Scan QR to pair**,
+  or paste the `deckstudio://pair?…` link into **Paste pairing link** (useful on emulators without a camera).
+- The pairing secret is valid for 120 s and works once; starting a new pairing cancels the previous one.
+- After pairing, every message is encrypted (AES-256-GCM) and replay-protected; the phone reconnects by
+  itself and finds the agent again through mDNS if its IP changes.
+- Paired devices are stored in `devices.json` under the user config folder
+  (`~/Library/Application Support/DeckStudio/` on macOS, `%APPDATA%\DeckStudio\` on Windows,
+  `~/.config/DeckStudio/` on Linux). It holds the device tokens: keep it private. If the file is
+  corrupt the agent reports an error and does not start (it never overwrites the file). Revoke a device
+  from the device list in the desktop window; delete the file to forget every device.
+- Tray: closing the window keeps the agent running in the system tray (tooltip shows the connection
+  count; menu: Open DeckStudio, Add device…, Quit). Use **Quit** to stop it. An option starts it with the system.
+- Protocol v2 is not compatible with phase 1: after upgrading, the phone app must be **paired again**
+  (a v1 client gets `unsupportedProtocol`).
