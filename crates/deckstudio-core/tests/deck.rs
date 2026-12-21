@@ -467,3 +467,56 @@ fn bad_volume_rejected() {
     sound(100).unwrap();
     assert!(matches!(sound(101), Err(DeckError::BadVolume { .. })));
 }
+
+#[test]
+fn url_needs_a_host_and_no_invisible_chars() {
+    for bad in [
+        "http://:80",
+        "https://user@",
+        "https://user:pw@:443/x",
+        "http://[]/x",
+        "https://exa\u{200B}mple.com",
+        "https://example.com/\u{202E}gpj",
+        "https://example.com/\u{FEFF}",
+    ] {
+        let d = single(btn("a", 0, ActionDef::Url { url: bad.into() }));
+        assert!(
+            matches!(d.validate(), Err(DeckError::BadUrl { .. })),
+            "{bad:?}"
+        );
+    }
+    for ok in [
+        "http://user@example.com:8080/x",
+        "https://[::1]:8080/",
+        "http://localhost",
+    ] {
+        single(btn("a", 0, ActionDef::Url { url: ok.into() }))
+            .validate()
+            .unwrap();
+    }
+}
+
+#[test]
+fn error_messages_name_the_actual_cause() {
+    let url_err = |u: &str| {
+        single(btn("a", 0, ActionDef::Url { url: u.into() }))
+            .validate()
+            .unwrap_err()
+            .to_string()
+    };
+    assert!(
+        url_err("https://").contains("no host"),
+        "{}",
+        url_err("https://")
+    );
+    assert!(url_err("ftp://x").contains("http://"));
+    assert!(url_err("https://a\u{200B}b").contains("invisible"));
+    let glyph_err = |t: &str| {
+        let mut b = btn("a", 0, hk("ctrl+c"));
+        b.face = Face::Glyph { text: t.into() };
+        single(b).validate().unwrap_err().to_string()
+    };
+    assert!(glyph_err("ABCDE").contains("1 to 4"));
+    assert!(glyph_err("A\u{200B}").contains("invisible"));
+    assert!(glyph_err("\u{202E}A").contains("invisible"));
+}

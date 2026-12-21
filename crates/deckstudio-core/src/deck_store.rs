@@ -29,17 +29,17 @@ pub struct DeckStore {
 
 impl DeckStore {
     /// Loads `deck.json`, creating it from the OS default deck if missing.
-    /// A file that is unreadable JSON or fails validation is reported as
+    /// A file that is not UTF-8 JSON or fails validation is reported as
     /// `Corrupt` and never overwritten.
     pub fn load_or_create(path: PathBuf) -> Result<Self, StoreError> {
-        match std::fs::read_to_string(&path) {
-            Ok(text) => {
+        match std::fs::read(&path) {
+            Ok(bytes) => {
                 let corrupt = |reason: String| StoreError::Corrupt {
                     path: path.clone(),
                     reason,
                 };
                 let deck: DeckConfig =
-                    serde_json::from_str(&text).map_err(|e| corrupt(e.to_string()))?;
+                    serde_json::from_slice(&bytes).map_err(|e| corrupt(e.to_string()))?;
                 deck.validate().map_err(|e| corrupt(e.to_string()))?;
                 Ok(Self::with(Some(path), deck))
             }

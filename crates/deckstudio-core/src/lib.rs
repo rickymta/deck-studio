@@ -1,4 +1,4 @@
-//! DeckStudio core: protocol types, layout model, dispatcher and server.
+//! DeckStudio core: protocol types, deck model, dispatcher and server.
 
 pub mod crypto;
 pub mod dashboard;
@@ -11,7 +11,7 @@ pub mod history;
 pub mod icon_store;
 pub mod input;
 pub mod keys;
-pub mod layout;
+pub mod launcher;
 pub mod netfilter;
 pub mod pairing;
 pub mod persist;

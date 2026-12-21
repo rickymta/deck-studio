@@ -82,3 +82,33 @@ fn invalid_but_parseable_file_is_corrupt() {
     assert!(matches!(err, StoreError::Corrupt { .. }));
     assert_eq!(std::fs::read(&path).unwrap(), text);
 }
+
+#[test]
+fn non_utf8_file_is_corrupt_not_a_panic() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("deck.json");
+    let junk = vec![0xFF, 0xFE, 0x00, 0x80];
+    std::fs::write(&path, &junk).unwrap();
+    let err = DeckStore::load_or_create(path.clone()).err().unwrap();
+    assert!(matches!(err, StoreError::Corrupt { .. }), "{err:?}");
+    assert_eq!(std::fs::read(&path).unwrap(), junk);
+}
+
+#[test]
+fn save_write_failure_keeps_old_deck_and_emits_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("deck.json");
+    let store = DeckStore::load_or_create(path.clone()).unwrap();
+    let before = std::fs::read(&path).unwrap();
+    // A directory squatting on the temp file name makes the atomic write fail.
+    std::fs::create_dir(dir.path().join("deck.json.tmp")).unwrap();
+    let mut rx = store.subscribe();
+    let err = store.save(edited()).unwrap_err();
+    assert!(
+        matches!(err, DeckSaveError::Store(StoreError::Io { .. })),
+        "{err:?}"
+    );
+    assert_eq!(store.get(), default_deck(current_os()));
+    assert_eq!(std::fs::read(&path).unwrap(), before);
+    assert!(rx.try_recv().is_err());
+}

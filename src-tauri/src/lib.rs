@@ -6,13 +6,16 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use deckstudio_core::dashboard::DashboardStore;
+use deckstudio_core::deck_store::DeckStore;
 use deckstudio_core::devices::DeviceStore;
 use deckstudio_core::discovery::{Advertiser, advertise};
+use deckstudio_core::dispatcher::SystemLauncher;
+use deckstudio_core::icon_store::IconStore;
 use deckstudio_core::input::InputError;
-use deckstudio_core::layout::default_page;
 use deckstudio_core::pairing::PairingManager;
 use deckstudio_core::server::{AgentState, bind, serve};
 use deckstudio_input::EnigoBackend;
+use deckstudio_sound::{RodioOut, SoundPlayer, SoundStore};
 use serde::Serialize;
 use tauri::{Emitter, Manager, State};
 use tokio::sync::broadcast::error::RecvError;
@@ -147,14 +150,26 @@ fn start_server(
         .join("DeckStudio")
         .join("dashboard.json");
     let dashboard = DashboardStore::load_or_create(dashboard_path).map_err(|e| e.to_string())?;
+    let config_dir = dirs::config_dir()
+        .ok_or_else(|| "Cannot find the user configuration folder".to_owned())?
+        .join("DeckStudio");
+    let deck =
+        DeckStore::load_or_create(config_dir.join("deck.json")).map_err(|e| e.to_string())?;
+    let icons = IconStore::open(config_dir.join("icons")).map_err(|e| e.to_string())?;
+    let sound_store = SoundStore::open(config_dir.join("sounds")).map_err(|e| e.to_string())?;
+    let sounds = SoundPlayer::new(Arc::new(RodioOut::new()));
     let backend =
         create_backend(app_handle).map_err(|e| format!("Cannot simulate keyboard input: {e}"))?;
     let addr = SocketAddr::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED), port);
     let listener = tauri::async_runtime::block_on(bind(addr)).map_err(|e| e.to_string())?;
     let name = gethostname::gethostname().to_string_lossy().into_owned();
     let state = AgentState::new(
-        Arc::new(default_page()),
+        Arc::new(deck),
+        Arc::new(icons),
         Arc::new(backend),
+        Arc::new(SystemLauncher),
+        Arc::new(sounds),
+        Arc::new(sound_store),
         Arc::new(devices),
         Arc::new(PairingManager::new()),
         Arc::new(dashboard),

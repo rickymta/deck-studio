@@ -10,6 +10,7 @@ use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::thread;
 use std::time::Duration;
 
+use deckstudio_core::deck::MediaKey;
 use deckstudio_core::input::{InputBackend, InputError};
 use deckstudio_core::keys::Key;
 use enigo::{Direction, Enigo, Keyboard, Settings};
@@ -225,6 +226,31 @@ impl InputBackend for EnigoBackend {
     fn type_text(&self, text: &str) -> Result<(), InputError> {
         self.send(Command::Text(text.to_owned()))
     }
+
+    fn media(&self, key: MediaKey) -> Result<(), InputError> {
+        // Media and volume keys are not synthesized on macOS (the UI says so).
+        #[cfg(target_os = "macos")]
+        {
+            Err(InputError::MediaUnsupported(key))
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            self.send(Command::Key(map_media_key(key), Direction::Click))
+        }
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+fn map_media_key(key: MediaKey) -> enigo::Key {
+    use enigo::Key as E;
+    match key {
+        MediaKey::PlayPause => E::MediaPlayPause,
+        MediaKey::Next => E::MediaNextTrack,
+        MediaKey::Prev => E::MediaPrevTrack,
+        MediaKey::Mute => E::VolumeMute,
+        MediaKey::VolUp => E::VolumeUp,
+        MediaKey::VolDown => E::VolumeDown,
+    }
 }
 
 #[cfg(test)]
@@ -313,6 +339,19 @@ mod tests {
         let log = drive(runner, 2, Duration::from_millis(50));
         assert!(log.is_empty());
         assert!(start.elapsed() < Duration::from_secs(1));
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn media_is_unsupported_on_macos() {
+        use deckstudio_core::deck::MediaKey;
+        use deckstudio_core::input::{InputBackend, InputError};
+        let (tx, _rx) = mpsc::channel();
+        let backend = super::EnigoBackend { tx };
+        assert_eq!(
+            backend.media(MediaKey::VolUp),
+            Err(InputError::MediaUnsupported(MediaKey::VolUp))
+        );
     }
 
     #[test]

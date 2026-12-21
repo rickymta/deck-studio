@@ -17,6 +17,7 @@ tauri-build = { version = "2", features = [] }
 deckstudio-core.workspace = true
 deckstudio-input.workspace = true
 deckstudio-sensors.workspace = true
+deckstudio-sound.workspace = true
 deckstudio-weather.workspace = true
 reqwest.workspace = true
 dirs.workspace = true

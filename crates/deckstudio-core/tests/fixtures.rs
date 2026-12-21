@@ -1,7 +1,8 @@
 use std::fs;
 use std::path::Path;
 
-use deckstudio_core::layout::{ButtonMode, default_page};
+use deckstudio_core::deck::{TargetOs, default_deck};
+use deckstudio_core::protocol::ButtonMode;
 use deckstudio_core::protocol::{
     ClientMessage, CpuStats, DiskStats, NetStats, RamStats, ServerMessage, StatsPoint,
     StatsSnapshot,
@@ -49,7 +50,7 @@ fn error_codes_serialize_camel_case() {
 
 #[test]
 fn layout_buttons_carry_mode() {
-    let m = default_page().to_message();
+    let m = default_deck(TargetOs::Windows).to_layout("main", &|_| None);
     let mode = |id: &str| m.buttons.iter().find(|b| b.id == id).unwrap().mode;
     assert_eq!(mode("ptt"), ButtonMode::Hold);
     assert_eq!(mode("copy"), ButtonMode::Tap);

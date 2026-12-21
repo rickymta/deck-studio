@@ -150,12 +150,19 @@ pub enum DeckError {
         chord: String,
         reason: String,
     },
-    #[error("button `{button}`: URL `{url}` must be http or https")]
-    BadUrl { button: String, url: String },
+    #[error("button `{button}`: URL `{url}` is not allowed: {reason}")]
+    BadUrl {
+        button: String,
+        url: String,
+        reason: &'static str,
+    },
     #[error("button `{0}`: launch target is empty")]
     EmptyLaunch(String),
-    #[error("button `{button}`: glyph must be 1 to {GLYPH_MAX} characters")]
-    BadGlyph { button: String },
+    #[error("button `{button}`: glyph is not allowed: {reason}")]
+    BadGlyph {
+        button: String,
+        reason: &'static str,
+    },
     #[error("button `{button}`: sound volume {volume} is above 100")]
     BadVolume { button: String, volume: u8 },
     #[error("button `{button}`: page action needs a target")]
@@ -219,22 +226,45 @@ fn glyph_len(s: &str) -> usize {
     count
 }
 
-/// Strict `http(s)` URL check on the stored string: no whitespace or control
-/// characters anywhere (nothing is trimmed), and a non-empty authority right
-/// after the scheme, before any of `/ ? #`.
-fn is_valid_url(url: &str) -> bool {
+/// Unicode general category Cf (format characters): invisible, so they can
+/// disguise a URL or pad a glyph. Hand-listed (std has no category lookup).
+fn is_format_char(c: char) -> bool {
+    matches!(c as u32,
+        0x00AD | 0x0600..=0x0605 | 0x061C | 0x06DD | 0x070F | 0x0890..=0x0891 | 0x08E2
+        | 0x180E | 0x200B..=0x200F | 0x202A..=0x202E | 0x2060..=0x2064 | 0x2066..=0x206F
+        | 0xFEFF | 0xFFF9..=0xFFFB | 0x110BD | 0x110CD | 0x13430..=0x1343F
+        | 0x1BCA0..=0x1BCA3 | 0x1D173..=0x1D17A | 0xE0001 | 0xE0020..=0xE007F)
+}
+
+/// Strict `http(s)` URL check on the stored string: no whitespace, control or
+/// invisible format characters anywhere (nothing is trimmed), and a non-empty
+/// host (after dropping `userinfo@` and `:port`) right after the scheme.
+/// Returns what is wrong, for the error message.
+pub fn check_http_url(url: &str) -> Result<(), &'static str> {
     if url.chars().any(|c| c.is_whitespace() || c.is_control()) {
-        return false;
+        return Err("it contains whitespace or control characters");
+    }
+    if url.chars().any(is_format_char) {
+        return Err("it contains invisible formatting characters");
     }
     let lower = url.to_ascii_lowercase();
     let Some(rest) = lower
         .strip_prefix("https://")
         .or_else(|| lower.strip_prefix("http://"))
     else {
-        return false;
+        return Err("only http:// and https:// addresses can be opened");
     };
     let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
-    !authority.is_empty()
+    let host_port = authority.rsplit_once('@').map_or(authority, |(_, h)| h);
+    let host = if let Some(inner) = host_port.strip_prefix('[') {
+        inner.split(']').next().unwrap_or("")
+    } else {
+        host_port.split(':').next().unwrap_or("")
+    };
+    if host.is_empty() {
+        return Err("it has no host name");
+    }
+    Ok(())
 }
 
 fn back_button() -> &'static ButtonDef {
@@ -370,9 +400,23 @@ impl DeckConfig {
             }
             if let Face::Glyph { text } = &b.face {
                 let n = glyph_len(text);
-                if !(1..=GLYPH_MAX).contains(&n) || text.chars().count() > GLYPH_MAX_CHARS {
+                // ZWJ is a Cf character but joins emoji sequences, so it is allowed.
+                if text.chars().any(|c| c != '\u{200D}' && is_format_char(c)) {
                     return Err(DeckError::BadGlyph {
                         button: b.id.clone(),
+                        reason: "it contains invisible formatting characters",
+                    });
+                }
+                if !(1..=GLYPH_MAX).contains(&n) {
+                    return Err(DeckError::BadGlyph {
+                        button: b.id.clone(),
+                        reason: "it must be 1 to 4 characters",
+                    });
+                }
+                if text.chars().count() > GLYPH_MAX_CHARS {
+                    return Err(DeckError::BadGlyph {
+                        button: b.id.clone(),
+                        reason: "it is too long",
                     });
                 }
             }
@@ -391,10 +435,11 @@ impl DeckConfig {
                 })?;
             }
             ActionDef::Url { url } => {
-                if !is_valid_url(url) {
+                if let Err(reason) = check_http_url(url) {
                     return Err(DeckError::BadUrl {
                         button: b.id.clone(),
                         url: url.clone(),
+                        reason,
                     });
                 }
             }
