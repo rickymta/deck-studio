@@ -48,7 +48,7 @@ export async function faceHash(face: Face): Promise<string | null> {
   return null
 }
 
-export const IMAGE_FILTER = [{ name: 'Images', extensions: ['png', 'jpg', 'jpeg', 'webp', 'gif'] }]
+export const IMAGE_FILTER = [{ name: 'Images', extensions: ['png', 'jpg', 'jpeg', 'webp'] }]
 export const SOUND_FILTER = [{ name: 'Sounds', extensions: ['wav', 'mp3', 'ogg'] }]
 
 /** Opens the native file picker; null when cancelled. */

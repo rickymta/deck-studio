@@ -84,7 +84,7 @@ khởi động lại agent thì điện thoại tự kết nối lại mà khôn
   chuyển bài, mở app/web, đổi trang (tên và icon riêng của DeckStudio).
 - Android: các trang hiện thành **slide vuốt ngang** (có chấm chỉ trang). Chỉ tính là vuốt khi ngón
   đi ngang đủ xa; nút đang chạm bị huỷ; đang giữ nút `hold` thì không chuyển slide.
-- Lưu là đẩy `layout` mới xuống mọi điện thoại đang kết nối; icon tải qua HTTP và cache theo hash.
+- Lưu là đẩy `layout` mới xuống mọi điện thoại đang kết nối; icon tải qua kênh mã hoá (`iconGet`/`icon`) và cache theo hash.
 
 **Xong khi**: tạo bố cục 2 trang có thư mục con hoàn toàn từ UI, không sửa file tay, và điện thoại
 cập nhật ngay không cần cài lại app.

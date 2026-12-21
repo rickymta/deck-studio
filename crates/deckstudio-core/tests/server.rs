@@ -1447,10 +1447,17 @@ async fn launch_failure_is_reported() {
     let (_, mut s) = h.login("dev1").await;
     s.send(&press("run")).await;
     s.send(&release("run")).await;
-    assert!(expect_bad_message(&mut s).await.contains("boom"));
+    // Generic text only: the launcher's detail never reaches the phone.
+    assert_eq!(
+        expect_bad_message(&mut s).await,
+        "The action failed on the computer"
+    );
     s.send(&press("web")).await;
     s.send(&release("web")).await;
-    assert!(expect_bad_message(&mut s).await.contains("boom"));
+    assert_eq!(
+        expect_bad_message(&mut s).await,
+        "The action failed on the computer"
+    );
     sync(&mut s, 1).await; // the session survives
 }
 
@@ -1497,7 +1504,7 @@ async fn media_unsupported_on_macos_is_logged() {
     assert!(
         expect_bad_message(&mut s)
             .await
-            .contains("not supported on this system")
+            .contains("not supported on this computer")
     );
     // Still alive and still typing keys.
     s.send(&press("copy")).await;
@@ -1550,7 +1557,7 @@ async fn corrupt_sound_is_reported_and_session_survives() {
     let (_, mut s) = h.login("dev1").await;
     s.send(&press("beep")).await;
     s.send(&release("beep")).await;
-    assert!(expect_bad_message(&mut s).await.contains("corrupt"));
+    assert!(expect_bad_message(&mut s).await == "Sound could not play");
     sync(&mut s, 1).await;
     assert_eq!(h.state.connected(), 1);
 }

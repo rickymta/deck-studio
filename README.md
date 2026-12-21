@@ -70,6 +70,13 @@ has Office and Stream templates; OBS templates are not in wave A. Saving pushes 
   scaled to 128×128 PNG) and `sounds/<hash>.<ext>`. Files no button uses are deleted on save.
 - Every phone session has its own current page (it starts at the home page and is not saved). A `press` for a page the phone
   is no longer on is ignored, and held keys are released before a new layout is sent.
+- A corrupt `deck.json` keeps the agent from starting (phones cannot connect and the dashboard stops) until the file is fixed
+  or removed.
+- Button ids are readable, deterministic and unique within the deck (`copy`, `copy-2`, …) rather than random as spec §5.1 says.
+- Dragging image files from Explorer/Finder onto a cell is not supported (the window keeps `dragDropEnabled: false`, which
+  in-app drag-and-drop needs on Windows); use **Choose image…** instead.
+- `launch` on Windows: a bare `name.exe` with no arguments that CreateProcess cannot find (programs registered only under App
+  Paths, e.g. `outlook.exe`) is opened through the shell; a bare name with arguments gets an error asking for the full path.
 - Images only travel inside the encrypted session (`iconGet` → `icon`); the agent opens no HTTP route.
 - Verification: [docs/verification/2026-12-21-button-editor.md](docs/verification/2026-12-21-button-editor.md).
 

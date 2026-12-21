@@ -294,8 +294,14 @@ fn finish_input(
             Vec::new()
         }
         Err(e @ (DispatchError::Media(_) | DispatchError::Launch(_) | DispatchError::Sound(_))) => {
+            // The detail (paths, user names) stays on the computer.
             tracing::warn!("button action failed: {e}");
-            vec![error(ErrorCode::BadMessage, &e.to_string())]
+            let text = match e {
+                DispatchError::Media(_) => "Media keys are not supported on this computer",
+                DispatchError::Sound(_) => "Sound could not play",
+                _ => "The action failed on the computer",
+            };
+            vec![error(ErrorCode::BadMessage, text)]
         }
     }
 }

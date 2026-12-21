@@ -86,6 +86,7 @@ export default function ButtonsPanel({
       setConflict(null)
       setSaveError(null)
       setIssues(null)
+      lastSaved.current = null
       setPageId((cur) => (d.pages.some((p) => p.id === cur) ? cur : d.home))
       setSlot(null)
       bump((n) => n + 1)
@@ -436,7 +437,7 @@ export default function ButtonsPanel({
           }}
           onDelete={(s) => {
             commit(removeButton(cur(), page.id, s))
-            setSlot((cur) => (cur === s ? null : cur))
+            setSlot((prev) => (prev === s ? null : prev))
           }}
           onGrid={(rows, cols) => apply(setGrid(cur(), page.id, rows, cols))}
         />

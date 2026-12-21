@@ -95,6 +95,11 @@ impl DeckApi {
     pub fn save_deck(&self, deck: DeckConfig) -> Result<(), String> {
         let _gate = lock(&self.gate);
         self.check_files(&deck)?;
+        // Undo can bring back buttons of the deck being replaced: keep their files
+        // for the rest of the session.
+        let replaced = self.deck.get();
+        lock(&self.imported_icons).extend(replaced.image_hashes());
+        lock(&self.imported_sounds).extend(replaced.sound_hashes());
         self.deck.save(deck).map_err(|e| match e {
             DeckSaveError::Invalid(e) => e.to_string(),
             DeckSaveError::Store(e) => format!("Cannot save the deck: {e}"),
@@ -513,6 +518,35 @@ mod tests {
         r.api.save_deck(with).unwrap();
         r.api.save_deck(deck_of(vec![])).unwrap();
         assert!(r.api.icon_data(&used).is_ok());
+    }
+
+    #[test]
+    fn files_of_a_replaced_deck_survive_so_undo_still_works() {
+        let r = rig();
+        let img = r.api.import_icon(&png_file(&r.dir, "a.png", 21)).unwrap();
+        let snd = r.api.import_sound(&wav_file(&r.dir, "b.wav")).unwrap();
+        let mut sound_button = button(
+            "snd",
+            Face::None,
+            ActionDef::Sound {
+                hash: snd.clone(),
+                volume: 100,
+            },
+        );
+        sound_button.slot = 2;
+        let with = deck_of(vec![
+            button("pic", Face::Image { hash: img.clone() }, text("x")),
+            sound_button,
+        ]);
+        r.api.save_deck(with).unwrap();
+        // Remove the buttons (the editor's delete), save, then "undo" and save again.
+        r.api.save_deck(deck_of(vec![])).unwrap();
+        r.api.save_deck(deck_of(vec![])).unwrap();
+        assert!(r.api.icon_data(&img).is_ok(), "image of replaced deck kept");
+        assert!(
+            r.api.sound_store.path(&snd).is_some(),
+            "sound of replaced deck kept"
+        );
     }
 
     #[test]

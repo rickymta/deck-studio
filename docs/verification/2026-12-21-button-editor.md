@@ -52,9 +52,15 @@ Chưa kiểm (NOT RUN):
 
 1. **UI tab Buttons trên app thật** (kéo-thả, chọn ảnh/âm thanh bằng hộp thoại, thư viện mẫu, báo lỗi khi lưu, "thử hành động") — harness thay cho app Tauri; chỉ có test vitest và lệnh Tauri được kiểm bằng build/test.
 2. **Phím media trên Windows** (play/pause, next, prev, mute, âm lượng); máy dev là macOS nên chỉ kiểm đường `MediaUnsupported`.
-3. **`launch` thật trên Windows** (mở chương trình/tài liệu bằng `ShellExecuteExW`, đường dẫn có khoảng trắng, lỗi khi sai đường dẫn); harness chỉ in lệnh.
+3. **`launch` thật trên Windows** (mở chương trình/tài liệu bằng `ShellExecuteExW`, đường dẫn có khoảng trắng, lỗi khi sai đường dẫn); harness chỉ in lệnh. Code hiện làm: `CreateProcess` trực tiếp; nếu `NotFound` và không có `args`, tên trần (không `/`, `\\`, `:`) kết thúc `.exe` → `open::that_detached` (ShellExecuteExW tra App Paths, vd. `outlook.exe` của preset "Open mail"); tên trần có `args` → lỗi "was not found on PATH; use the full path to the program"; còn lại giữ nhánh tài liệu đang tồn tại. Quyết định nằm trong hàm thuần `app_paths_fallback` (đã test trên mọi OS); đường Windows thật chưa chạy.
 4. **Âm thanh qua loa thật** (`rodio` mở thiết bị, phát hết tự tắt, nhiều nút phát song song, tệp hỏng); harness dùng `AudioOut` giả ghi log.
 5. **Thiết bị thật** (điện thoại thật qua Wi-Fi, độ trễ, nhiều điện thoại cùng lúc, API 21).
+
+## 4b. Khác biệt có chủ đích so với spec
+
+- Id nút là id dễ đọc, xác định và duy nhất trong deck (`copy`, `copy-2`) thay vì ngẫu nhiên như spec §5.1 (quyết định của controller).
+- Không hỗ trợ kéo file ảnh từ Explorer/Finder thả vào ô (`dragDropEnabled: false` cần cho kéo-thả trong app trên Windows); dùng "Choose image…".
+- Lỗi gửi xuống điện thoại là câu chung theo loại; chi tiết chỉ nằm trong log của agent.
 
 ## 5. Nhận xét
 

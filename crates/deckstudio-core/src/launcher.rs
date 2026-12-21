@@ -56,6 +56,18 @@ impl Launcher for SystemLauncher {
         };
         match Self::spawn(cmd) {
             Ok(()) => Ok(()),
+            // Windows: a program registered only under "App Paths" (e.g. `outlook.exe`)
+            // is not found by CreateProcess; ShellExecuteExW resolves it.
+            Err(e) if cfg!(windows) && app_paths_fallback(target, args, e.kind()) => {
+                open::that_detached(target).map_err(|e| format!("cannot open `{target}`: {e}"))
+            }
+            Err(e)
+                if cfg!(windows) && !args.is_empty() && bare_name_not_found(target, e.kind()) =>
+            {
+                Err(format!(
+                    "`{target}` was not found on PATH; use the full path to the program"
+                ))
+            }
             // Not an executable but an existing document: open it with its default program.
             Err(_) if args.is_empty() && Path::new(target).exists() => {
                 open::that_detached(target).map_err(|e| format!("cannot open `{target}`: {e}"))
@@ -69,6 +81,21 @@ impl Launcher for SystemLauncher {
         check_http_url(url).map_err(|why| format!("refusing to open `{url}`: {why}"))?;
         open::that_detached(url).map_err(|e| format!("cannot open `{url}`: {e}"))
     }
+}
+
+/// Whether a failed spawn of `target` should be retried through the shell, which
+/// resolves programs registered only under Windows "App Paths". Only a bare
+/// `name.exe` without arguments qualifies: no path separator, no URI scheme.
+/// (Pure and OS-independent so it can be tested everywhere.)
+pub fn app_paths_fallback(target: &str, args: &[String], kind: std::io::ErrorKind) -> bool {
+    args.is_empty()
+        && bare_name_not_found(target, kind)
+        && target.to_ascii_lowercase().ends_with(".exe")
+}
+
+/// A not-found spawn error for a bare program name (no path separator, no `:`).
+fn bare_name_not_found(target: &str, kind: std::io::ErrorKind) -> bool {
+    kind == std::io::ErrorKind::NotFound && !target.contains(['/', '\\', ':'])
 }
 
 /// Records calls instead of starting anything (tests); can be told to fail.
@@ -124,5 +151,28 @@ impl Launcher for RecordingLauncher {
 
     fn open_url(&self, url: &str) -> Result<(), String> {
         self.record(LaunchCall::Url(url.to_owned()))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::ErrorKind::{NotFound, PermissionDenied};
+
+    #[test]
+    fn app_paths_fallback_only_for_bare_exe_without_args() {
+        assert!(app_paths_fallback("outlook.exe", &[], NotFound));
+        assert!(app_paths_fallback("OUTLOOK.EXE", &[], NotFound));
+        // Other error kinds, arguments, paths and URIs never fall back.
+        assert!(!app_paths_fallback("outlook.exe", &[], PermissionDenied));
+        assert!(!app_paths_fallback(
+            "outlook.exe",
+            &["/x".to_owned()],
+            NotFound
+        ));
+        assert!(!app_paths_fallback("C:\\Apps\\a.exe", &[], NotFound));
+        assert!(!app_paths_fallback("dir/a.exe", &[], NotFound));
+        assert!(!app_paths_fallback("mailto:a@b.exe", &[], NotFound));
+        assert!(!app_paths_fallback("notepad", &[], NotFound));
     }
 }
