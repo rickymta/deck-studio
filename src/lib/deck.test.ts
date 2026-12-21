@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import {
   canonical,
+  classifyRemote,
+  updateButtonById,
   chordFromKeyEvent,
   filterPresets,
   History,
@@ -403,5 +405,28 @@ describe('defaultAction', () => {
     expect(defaultAction('page', d)).toEqual({ type: 'page', op: 'goto', target: 'main' })
     expect(defaultAction('sound', d)).toEqual({ type: 'sound', hash: '', volume: 100 })
     expect(defaultAction('media', d)).toEqual({ type: 'media', key: 'playPause' })
+  })
+})
+
+describe('classifyRemote', () => {
+  it('ignores our own save arriving before save_deck returns (dirty, pending)', () => {
+    // baseline = old deck, local edits dirty, event carries what we are saving
+    expect(classifyRemote('new', 'old', 'new', true)).toBe('ignore')
+  })
+  it('ignores an event equal to the baseline', () => {
+    expect(classifyRemote('old', 'old', null, false)).toBe('ignore')
+  })
+  it('flags a foreign change while dirty, reloads when clean', () => {
+    expect(classifyRemote('other', 'old', 'new', true)).toBe('conflict')
+    expect(classifyRemote('other', 'old', null, false)).toBe('reload')
+  })
+})
+
+describe('updateButtonById', () => {
+  it('patches by id even if the slot changed, with an object or a function', () => {
+    const moved = moveButton(deck(), 'main', 0, 5)
+    const r = updateButtonById(moved, 'main', 'a', (b) => ({ label: `${b.label}!` }))
+    expect(r.pages[0].buttons.find((b) => b.id === 'a')).toMatchObject({ slot: 5, label: 'a!' })
+    expect(updateButtonById(moved, 'main', 'gone', { label: 'x' })).toBe(moved)
   })
 })

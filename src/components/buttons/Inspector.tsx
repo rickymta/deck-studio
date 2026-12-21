@@ -6,13 +6,24 @@ export default function Inspector({
   button,
   deck,
   pageId,
+  slot,
+  slotCount,
+  reservedSlot0,
+  onMoveTo,
   onChange,
   onDelete,
 }: {
   button: ButtonDef | null
   deck: DeckConfig
   pageId: string
-  onChange: (patch: Partial<ButtonDef>, coalesce?: string) => void
+  slot: number | null
+  slotCount: number
+  reservedSlot0: boolean
+  onMoveTo: (to: number, copy: boolean) => void
+  onChange: (
+    patch: Partial<ButtonDef> | ((b: ButtonDef) => Partial<ButtonDef>),
+    coalesce?: string,
+  ) => void
   onDelete: () => void
 }) {
   if (!button) {
@@ -84,6 +95,7 @@ export default function Inspector({
         action={button.action}
         deck={deck}
         currentPageId={pageId}
+        onPatchAction={(f) => onChange((b) => ({ action: f(b.action) }))}
         onChange={(action, key) =>
           onChange(
             {
@@ -94,6 +106,31 @@ export default function Inspector({
           )
         }
       />
+      <fieldset>
+        <legend className="text-xs uppercase tracking-wide text-zinc-400">Position</legend>
+        <div className="mt-1 flex gap-2">
+          {(['Move', 'Copy'] as const).map((verb) => (
+            <select
+              key={verb}
+              aria-label={`${verb} to slot`}
+              value=""
+              onChange={(e) =>
+                e.target.value !== '' && onMoveTo(Number(e.target.value), verb === 'Copy')
+              }
+              className={input}
+            >
+              <option value="">{verb} to slot…</option>
+              {Array.from({ length: slotCount }, (_, i) => i)
+                .filter((i) => i !== slot && !(reservedSlot0 && i === 0))
+                .map((i) => (
+                  <option key={i} value={i}>
+                    Slot {i + 1}
+                  </option>
+                ))}
+            </select>
+          ))}
+        </div>
+      </fieldset>
       <button
         type="button"
         onClick={onDelete}

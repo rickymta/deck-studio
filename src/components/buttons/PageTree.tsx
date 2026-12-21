@@ -151,6 +151,30 @@ export default function PageTree(p: Props) {
         </button>
       </div>
       <ul>{roots.map((r) => node(r, 0))}</ul>
+      {(() => {
+        const cur = p.deck.pages.find((x) => x.id === p.selected)
+        if (!cur) return null
+        return (
+          <label className="mt-2 block text-xs text-zinc-400">
+            Parent of {cur.name}
+            <select
+              aria-label="Parent"
+              value={cur.parent ?? ''}
+              onChange={(e) => p.onReparent(cur.id, e.target.value === '' ? null : e.target.value)}
+              className="mt-1 w-full rounded border border-zinc-700 bg-zinc-800 px-1 py-0.5 text-sm text-zinc-100"
+            >
+              <option value="">(top level)</option>
+              {p.deck.pages
+                .filter((x) => x.id !== cur.id)
+                .map((x) => (
+                  <option key={x.id} value={x.id}>
+                    {x.name}
+                  </option>
+                ))}
+            </select>
+          </label>
+        )
+      })()}
       <div
         onDragOver={allowDrop('root')}
         onDragLeave={() => setOver(null)}

@@ -1,4 +1,3 @@
-import { getCurrentWebview } from '@tauri-apps/api/webview'
 import { useEffect, useRef, useState } from 'react'
 import type { Face } from '../../lib/deck'
 import {
@@ -14,7 +13,6 @@ import FaceThumb from './FaceThumb'
 
 const KINDS = ['none', 'image', 'glyph', 'builtin'] as const
 const LABELS = { none: 'None', image: 'Image', glyph: 'Glyph', builtin: 'Built-in' }
-const IMAGE_EXT = /\.(png|jpe?g|webp|gif)$/i
 
 function BuiltinTile({
   icon,
@@ -61,7 +59,6 @@ export default function FacePicker({
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const [icons, setIcons] = useState<BuiltinIcon[]>([])
-  const zone = useRef<HTMLDivElement>(null)
   const onChangeRef = useRef(onChange)
   useEffect(() => {
     onChangeRef.current = onChange
@@ -98,45 +95,6 @@ export default function FacePicker({
   useEffect(() => {
     importRef.current = importPath
   })
-
-  // Dropping an image file from the OS onto the zone (Tauri delivers paths, not HTML5 files).
-  useEffect(() => {
-    if (face.kind !== 'image') return
-    let active = true
-    let unlisten: (() => void) | undefined
-    try {
-      getCurrentWebview()
-        .onDragDropEvent((event) => {
-          if (event.payload.type !== 'drop') return
-          const rect = zone.current?.getBoundingClientRect()
-          const { x, y } = event.payload.position
-          const ratio = window.devicePixelRatio || 1
-          if (
-            !rect ||
-            x / ratio < rect.left ||
-            x / ratio > rect.right ||
-            y / ratio < rect.top ||
-            y / ratio > rect.bottom
-          ) {
-            return
-          }
-          const path = event.payload.paths.find((p) => IMAGE_EXT.test(p))
-          if (path) void importRef.current(path)
-          else setError('Drop a png, jpg, webp or gif image')
-        })
-        .then((fn) => {
-          if (active) unlisten = fn
-          else fn()
-        })
-        .catch(() => undefined)
-    } catch {
-      // Not running inside Tauri (plain browser): drag-and-drop of files is unavailable.
-    }
-    return () => {
-      active = false
-      unlisten?.()
-    }
-  }, [face.kind])
 
   const choose = async () => {
     setError(null)
@@ -175,10 +133,7 @@ export default function FacePicker({
         ))}
       </div>
       {face.kind === 'image' && (
-        <div
-          ref={zone}
-          className="mt-2 flex items-center gap-3 rounded border border-dashed border-zinc-600 p-2"
-        >
+        <div className="mt-2 flex items-center gap-3 rounded border border-dashed border-zinc-600 p-2">
           <div className="flex h-12 w-12 items-center justify-center rounded bg-zinc-800">
             {face.hash && <FaceThumb face={face} size={40} />}
           </div>
@@ -191,7 +146,7 @@ export default function FacePicker({
             >
               {busy ? 'Importing…' : 'Choose image…'}
             </button>
-            <p className="mt-1 text-xs text-zinc-500">or drop a png/jpg/webp/gif here</p>
+            <p className="mt-1 text-xs text-zinc-500">png, jpg, webp or gif</p>
           </div>
         </div>
       )}

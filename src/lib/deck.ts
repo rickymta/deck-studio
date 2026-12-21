@@ -711,3 +711,31 @@ export function defaultAction(type: ActionDef['type'], deck: DeckConfig): Action
       return { type, op: 'goto', target: deck.home }
   }
 }
+
+export type RemoteAction = 'ignore' | 'reload' | 'conflict'
+
+/**
+ * What to do when `deck-changed` fires and the stored deck (canonical JSON) was read.
+ * Our own save emits the event before `save_deck` returns, so a deck equal to the one being
+ * saved (or to the baseline) is never a foreign change.
+ */
+export function classifyRemote(
+  remote: string,
+  baseline: string,
+  pendingSave: string | null,
+  dirty: boolean,
+): RemoteAction {
+  if (remote === baseline || remote === pendingSave) return 'ignore'
+  return dirty ? 'conflict' : 'reload'
+}
+
+export function updateButtonById(
+  d: DeckConfig,
+  pageId: string,
+  buttonId: string,
+  patch: Partial<ButtonDef> | ((b: ButtonDef) => Partial<ButtonDef>),
+): DeckConfig {
+  const b = findPage(d, pageId)?.buttons.find((x) => x.id === buttonId)
+  if (!b) return d
+  return updateButton(d, pageId, b.slot, typeof patch === 'function' ? patch(b) : patch)
+}

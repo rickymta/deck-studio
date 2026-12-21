@@ -16,7 +16,8 @@ import {
   reparentPage,
   setGrid,
   setHome,
-  updateButton,
+  classifyRemote,
+  updateButtonById,
   validateDeck,
   type ButtonDef,
   type DeckConfig,
@@ -61,12 +62,21 @@ export default function ButtonsPanel({
   useEffect(() => {
     latest.current = { baseline, dirty }
   })
+  // Always the newest deck, for code that resumes after an await.
+  const deckRef = useRef<DeckConfig | null>(null)
+  const pageRef = useRef('')
+  useEffect(() => {
+    pageRef.current = pageId
+  })
+  // Canonical JSON of a save in flight: its deck-changed event arrives before save_deck returns.
+  const pendingSave = useRef<string | null>(null)
   useEffect(() => {
     onDirtyChange?.(dirty)
   }, [dirty, onDirtyChange])
 
   const adopt = useCallback(
     (d: DeckConfig) => {
+      deckRef.current = d
       setDeck(d)
       setBaseline(canonical(d))
       history.reset(d)
@@ -104,9 +114,15 @@ export default function ButtonsPanel({
     listen('deck-changed', () => {
       getDeck()
         .then((remote) => {
-          if (!active || canonical(remote) === latest.current.baseline) return
-          if (latest.current.dirty) setConflict(remote)
-          else adopt(remote)
+          if (!active) return
+          const action = classifyRemote(
+            canonical(remote),
+            latest.current.baseline,
+            pendingSave.current,
+            latest.current.dirty,
+          )
+          if (action === 'conflict') setConflict(remote)
+          else if (action === 'reload') adopt(remote)
         })
         .catch((e: unknown) => {
           if (!active) return
@@ -163,7 +179,8 @@ export default function ButtonsPanel({
     slot === null ? null : (page.buttons.find((b) => b.slot === slot) ?? null)
 
   const commit = (next: DeckConfig, key?: string) => {
-    if (next === deck) return
+    if (next === deckRef.current) return
+    deckRef.current = next
     setDeck(next)
     history.push(next, key)
     setSaveError(null)
@@ -171,13 +188,18 @@ export default function ButtonsPanel({
     bump((n) => n + 1)
   }
   const apply = (r: DeckConfig | DeckIssue, key?: string) => {
-    if (isIssue(r)) setNotice(r.message)
-    else commit(r, key)
+    if (isIssue(r)) {
+      setNotice(r.message)
+      return false
+    }
+    commit(r, key)
+    return true
   }
 
   const undo = () => {
     const d = history.undo()
     if (d) {
+      deckRef.current = d
       setDeck(d)
       bump((n) => n + 1)
     }
@@ -185,6 +207,7 @@ export default function ButtonsPanel({
   const redo = () => {
     const d = history.redo()
     if (d) {
+      deckRef.current = d
       setDeck(d)
       bump((n) => n + 1)
     }
@@ -198,6 +221,7 @@ export default function ButtonsPanel({
   }
 
   const placePreset = async (preset: Preset, target: number | null) => {
+    const pid = page.id
     let at = target
     if (at === null && slot !== null && !(page.parent !== null && slot === 0)) at = slot
     at ??= firstEmpty()
@@ -219,12 +243,14 @@ export default function ButtonsPanel({
         return
       }
     }
-    const next = placeButton(deck, page.id, at, button)
-    if (next === deck)
+    // Resume from the newest deck: the user may have kept editing while the picker was open.
+    const base = deckRef.current ?? deck
+    const next = placeButton(base, pid, at, button)
+    if (next === base)
       setNotice('That slot cannot hold a button (slot 0 of a folder is reserved for Back).')
     else {
       commit(next)
-      setSlot(at)
+      if (pageRef.current === pid) setSlot(at)
     }
   }
 
@@ -237,12 +263,28 @@ export default function ButtonsPanel({
     }
     setSaving(true)
     setSaveError(null)
+    const sent = canonical(deck)
+    pendingSave.current = sent
     saveDeck(deck)
       .then(() => {
-        setBaseline(canonical(deck))
+        setBaseline(sent)
+        setConflict(null)
       })
       .catch((e: unknown) => setSaveError(String(e)))
-      .finally(() => setSaving(false))
+      .finally(() => {
+        pendingSave.current = null
+        setSaving(false)
+      })
+  }
+
+  const moveTo = (from: number, to: number, copy: boolean) => {
+    const next = copy ? copyButton(deck, page.id, from, to) : moveButton(deck, page.id, from, to)
+    if (next === deck) {
+      setNotice('That button cannot go there.')
+      return
+    }
+    commit(next)
+    setSlot(to)
   }
 
   const jumpTo = (i: DeckIssue) => {
@@ -361,8 +403,7 @@ export default function ButtonsPanel({
           selectedSlot={slot}
           onSelect={setSlot}
           onMove={(from, to, copy) => {
-            apply(copy ? copyButton(deck, page.id, from, to) : moveButton(deck, page.id, from, to))
-            setSlot(to)
+            moveTo(from, to, copy)
           }}
           onDropPreset={(s, id) => {
             const p = presets.find((x) => x.id === id)
@@ -379,10 +420,15 @@ export default function ButtonsPanel({
           button={selected}
           deck={deck}
           pageId={page.id}
-          onChange={(patch, key) =>
-            slot !== null &&
-            commit(updateButton(deck, page.id, slot, patch), key && `${selected?.id}:${key}`)
-          }
+          slotCount={page.rows * page.cols}
+          reservedSlot0={page.parent !== null}
+          slot={slot}
+          onMoveTo={(to, copy) => slot !== null && moveTo(slot, to, copy)}
+          onChange={(patch, key) => {
+            const bid = selected?.id
+            const base = deckRef.current ?? deck
+            if (bid) commit(updateButtonById(base, page.id, bid, patch), key && `${bid}:${key}`)
+          }}
           onDelete={() => {
             if (slot !== null) commit(removeButton(deck, page.id, slot))
             setSlot(null)

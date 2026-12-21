@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react'
-import { chordFromKeyEvent } from '../../lib/deck'
+import { useEffect, useRef, useState } from 'react'
+import { checkChord, chordFromKeyEvent } from '../../lib/deck'
 
 export default function HotkeyRecorder({
   value,
@@ -10,23 +10,45 @@ export default function HotkeyRecorder({
 }) {
   const [recording, setRecording] = useState(false)
 
+  const box = useRef<HTMLDivElement>(null)
+  const [note, setNote] = useState<string | null>(null)
+
   useEffect(() => {
     if (!recording) return
+    const stop = () => setRecording(false)
     const onKey = (e: KeyboardEvent) => {
+      // The Buttons tab was hidden while recording: stop and leave the key alone.
+      if (!box.current || box.current.offsetParent === null) {
+        stop()
+        return
+      }
       e.preventDefault()
       e.stopPropagation()
-      const chord = chordFromKeyEvent(e)
-      if (chord) {
-        onChange(chord)
-        setRecording(false)
+      if (e.key === 'Escape' && !(e.ctrlKey || e.altKey || e.shiftKey || e.metaKey)) {
+        stop()
+        return
       }
+      const chord = chordFromKeyEvent(e)
+      if (!chord) return
+      const bad = checkChord(chord)
+      if (bad) {
+        setNote(`That key cannot be recorded (${chord}). Type it in the box instead.`)
+        return
+      }
+      setNote(null)
+      onChange(chord)
+      stop()
     }
     window.addEventListener('keydown', onKey, true)
-    return () => window.removeEventListener('keydown', onKey, true)
+    window.addEventListener('blur', stop)
+    return () => {
+      window.removeEventListener('keydown', onKey, true)
+      window.removeEventListener('blur', stop)
+    }
   }, [recording, onChange])
 
   return (
-    <div>
+    <div ref={box}>
       <div className="flex gap-2">
         <input
           aria-label="Hotkey"
@@ -45,11 +67,16 @@ export default function HotkeyRecorder({
       </div>
       {recording ? (
         <p role="status" className="mt-1 text-xs text-amber-300">
-          Press the key combination now…
+          Press the key combination now… (Esc cancels)
         </p>
       ) : (
         <p className="mt-1 text-xs text-zinc-500">
           System shortcuts the OS intercepts cannot be recorded — type them above instead.
+        </p>
+      )}
+      {note && (
+        <p role="alert" className="mt-1 text-xs text-red-300">
+          {note}
         </p>
       )}
     </div>

@@ -97,15 +97,18 @@ function RunButton({ action }: { action: ActionDef }) {
 export default function ActionForm({
   action,
   deck,
-  currentPageId,
   onChange,
+  onPatchAction,
 }: {
   action: ActionDef
   deck: DeckConfig
-  currentPageId: string
+  currentPageId?: string
+  /** Applies to the newest action of this button, for results that arrive after an await. */
+  onPatchAction: (f: (a: ActionDef) => ActionDef) => void
   onChange: (a: ActionDef, coalesce?: string) => void
 }) {
   const [error, setError] = useState<string | null>(null)
+  const [argsText, setArgsText] = useState(action.type === 'launch' ? action.args.join('\n') : '')
 
   const chooseSound = async () => {
     setError(null)
@@ -113,7 +116,7 @@ export default function ActionForm({
       const path = await pickFile(SOUND_FILTER)
       if (!path) return
       const hash = await importSound(path)
-      if (action.type === 'sound') onChange({ ...action, hash })
+      onPatchAction((a) => (a.type === 'sound' ? { ...a, hash } : a))
     } catch (e) {
       setError(String(e))
     }
@@ -122,7 +125,7 @@ export default function ActionForm({
     setError(null)
     try {
       const path = await pickFile()
-      if (path && action.type === 'launch') onChange({ ...action, target: path })
+      if (path) onPatchAction((a) => (a.type === 'launch' ? { ...a, target: path } : a))
     } catch (e) {
       setError(String(e))
     }
@@ -180,14 +183,15 @@ export default function ActionForm({
             <textarea
               aria-label="Arguments (one per line)"
               rows={2}
-              value={action.args.join('\n')}
+              value={argsText}
               placeholder="Arguments, one per line"
-              onChange={(e) =>
+              onChange={(e) => {
+                setArgsText(e.target.value)
                 onChange(
-                  { ...action, args: e.target.value === '' ? [] : e.target.value.split('\n') },
+                  { ...action, args: e.target.value.split('\n').filter((l) => l.trim() !== '') },
                   'args',
                 )
-              }
+              }}
               className={`font-mono ${field}`}
             />
           </>
@@ -252,10 +256,15 @@ export default function ActionForm({
               value={action.op}
               onChange={(e) => {
                 const op = e.target.value as 'goto' | 'open' | 'back'
+                const valid = (id: string | null | undefined) =>
+                  deck.pages.some((p) => p.id === id && (op === 'goto' || p.parent !== null))
+                const pick = valid(action.target)
+                  ? action.target
+                  : (deck.pages.find((p) => valid(p.id))?.id ?? '')
                 onChange(
                   op === 'back'
                     ? { type: 'page', op, target: null }
-                    : { type: 'page', op, target: action.target ?? deck.home },
+                    : { type: 'page', op, target: pick },
                 )
               }}
               className={field}
@@ -275,9 +284,7 @@ export default function ActionForm({
                   Choose a {action.op === 'open' ? 'folder' : 'page'}…
                 </option>
                 {deck.pages
-                  .filter(
-                    (p) => p.id !== currentPageId && (action.op === 'goto' || p.parent !== null),
-                  )
+                  .filter((p) => action.op === 'goto' || p.parent !== null)
                   .map((p) => (
                     <option key={p.id} value={p.id}>
                       {p.parent !== null ? '📁 ' : ''}
