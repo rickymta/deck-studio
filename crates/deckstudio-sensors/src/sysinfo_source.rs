@@ -210,13 +210,15 @@ impl SystemSource {
                 .first()
                 .map(|c| c.brand().trim().to_string())
                 .unwrap_or_default(),
-            load_pct: (load_ready && !cpus.is_empty()).then(|| sys.global_cpu_usage()),
+            load_pct: (load_ready && !cpus.is_empty())
+                .then(|| sys.global_cpu_usage())
+                .and_then(finite),
             clock_mhz: (avg_freq > 0).then_some(avg_freq as u32),
             temp_c,
             power_w: None,
             voltage_v: None,
             core_load_pct: if load_ready {
-                cpus.iter().map(|c| c.cpu_usage()).collect()
+                finite_loads(cpus.iter().map(|c| c.cpu_usage()))
             } else {
                 vec![]
             },
@@ -325,6 +327,18 @@ impl SensorSource for SystemSource {
     }
 }
 
+/// `Some(v)` only for a finite value: NaN/inf would serialize as `null` and break the
+/// phone's strict decoding of the whole stats frame.
+fn finite(v: f32) -> Option<f32> {
+    v.is_finite().then_some(v)
+}
+
+/// Per-core loads with non-finite readings replaced by 0.0, so the list keeps one entry
+/// per core (indexes stay meaningful) and every element is a plain number.
+fn finite_loads(loads: impl Iterator<Item = f32>) -> Vec<f32> {
+    loads.map(|v| finite(v).unwrap_or(0.0)).collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -384,5 +398,14 @@ mod tests {
         let second = src.sample(1);
         assert!(second.cpu.load_pct.is_some());
         assert!(!second.cpu.core_load_pct.is_empty());
+    }
+
+    #[test]
+    fn non_finite_readings_never_reach_the_wire() {
+        assert_eq!(finite(f32::NAN), None);
+        assert_eq!(finite(f32::INFINITY), None);
+        assert_eq!(finite(12.5), Some(12.5));
+        let loads = finite_loads([1.0, f32::NAN, f32::NEG_INFINITY, 3.0].into_iter());
+        assert_eq!(loads, vec![1.0, 0.0, 0.0, 3.0]);
     }
 }
