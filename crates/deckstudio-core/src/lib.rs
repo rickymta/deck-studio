@@ -2,6 +2,7 @@
 
 pub mod crypto;
 pub mod dashboard;
+pub mod deck;
 pub mod devices;
 pub mod discovery;
 pub mod dispatcher;

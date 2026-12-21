@@ -1,0 +1,317 @@
+use deckstudio_core::deck::*;
+use deckstudio_core::protocol::{ButtonMode, FaceView};
+
+fn btn(id: &str, slot: u16, action: ActionDef) -> ButtonDef {
+    ButtonDef {
+        id: id.into(),
+        slot,
+        label: id.into(),
+        face: Face::None,
+        bg: "#1F2937".into(),
+        fg: "#E8ECF4".into(),
+        mode: ButtonMode::Tap,
+        action,
+        state: None,
+    }
+}
+
+fn hk(c: &str) -> ActionDef {
+    ActionDef::Hotkey { chord: c.into() }
+}
+
+fn page(id: &str, parent: Option<&str>, buttons: Vec<ButtonDef>) -> PageConfig {
+    PageConfig {
+        id: id.into(),
+        name: id.into(),
+        parent: parent.map(Into::into),
+        rows: 3,
+        cols: 5,
+        buttons,
+    }
+}
+
+fn deck(pages: Vec<PageConfig>) -> DeckConfig {
+    DeckConfig {
+        version: 1,
+        home: pages[0].id.clone(),
+        pages,
+    }
+}
+
+fn single(b: ButtonDef) -> DeckConfig {
+    deck(vec![page("main", None, vec![b])])
+}
+
+fn goto(op: PageOp, target: &str) -> ActionDef {
+    ActionDef::Page {
+        op,
+        target: Some(target.into()),
+    }
+}
+
+#[test]
+fn default_deck_is_valid_and_has_six_buttons() {
+    for os in [TargetOs::Windows, TargetOs::MacOs, TargetOs::Linux] {
+        let d = default_deck(os);
+        d.validate().unwrap();
+        assert_eq!(d.home, "main");
+        let p = d.page("main").unwrap();
+        assert_eq!((p.rows, p.cols, p.buttons.len()), (3, 5, 6));
+        let ids: Vec<_> = p.buttons.iter().map(|b| b.id.as_str()).collect();
+        assert_eq!(ids, ["copy", "paste", "undo", "desktop", "hello", "ptt"]);
+    }
+    let w = default_deck(TargetOs::Windows);
+    assert_eq!(w.find_button("main", "copy").unwrap().action, hk("ctrl+c"));
+    assert_eq!(
+        w.find_button("main", "desktop").unwrap().action,
+        hk("meta+d")
+    );
+    assert_eq!(w.find_button("main", "ptt").unwrap().mode, ButtonMode::Hold);
+}
+
+#[test]
+fn default_deck_macos_uses_meta() {
+    let d = default_deck(TargetOs::MacOs);
+    assert_eq!(d.find_button("main", "copy").unwrap().action, hk("meta+c"));
+    assert_eq!(d.find_button("main", "paste").unwrap().action, hk("meta+v"));
+    assert_eq!(d.find_button("main", "undo").unwrap().action, hk("meta+z"));
+    assert_eq!(d.find_button("main", "desktop").unwrap().action, hk("f11"));
+}
+
+#[test]
+fn duplicate_button_id_across_pages_rejected() {
+    let d = deck(vec![
+        page("main", None, vec![btn("a", 1, hk("ctrl+c"))]),
+        page("sub", Some("main"), vec![btn("a", 1, hk("ctrl+v"))]),
+    ]);
+    assert_eq!(d.validate(), Err(DeckError::DuplicateButton("a".into())));
+}
+
+#[test]
+fn slot_zero_on_folder_rejected() {
+    let d = deck(vec![
+        page("main", None, vec![btn("a", 0, hk("ctrl+c"))]),
+        page("sub", Some("main"), vec![btn("b", 0, hk("ctrl+v"))]),
+    ]);
+    assert!(matches!(
+        d.validate(),
+        Err(DeckError::SlotZeroReserved { .. })
+    ));
+}
+
+#[test]
+fn cycle_rejected() {
+    let d = deck(vec![
+        page("a", Some("b"), vec![]),
+        page("b", Some("a"), vec![]),
+    ]);
+    assert!(matches!(d.validate(), Err(DeckError::Cycle(_))));
+    let own = deck(vec![page("a", Some("a"), vec![])]);
+    assert!(matches!(own.validate(), Err(DeckError::Cycle(_))));
+}
+
+#[test]
+fn missing_target_rejected() {
+    let d = single(btn("a", 0, goto(PageOp::Goto, "nope")));
+    assert!(matches!(d.validate(), Err(DeckError::MissingTarget { .. })));
+}
+
+#[test]
+fn open_requires_folder() {
+    let d = deck(vec![
+        page("main", None, vec![btn("a", 0, goto(PageOp::Open, "other"))]),
+        page("other", None, vec![]),
+    ]);
+    assert!(matches!(
+        d.validate(),
+        Err(DeckError::OpenNeedsFolder { .. })
+    ));
+    let ok = deck(vec![
+        page("main", None, vec![btn("a", 0, goto(PageOp::Open, "sub"))]),
+        page("sub", Some("main"), vec![]),
+    ]);
+    ok.validate().unwrap();
+}
+
+#[test]
+fn hold_requires_hotkey() {
+    let mut b = btn("a", 0, ActionDef::Text { text: "x".into() });
+    b.mode = ButtonMode::Hold;
+    assert_eq!(
+        single(b).validate(),
+        Err(DeckError::HoldNeedsHotkey("a".into()))
+    );
+    let mut h = btn("a", 0, hk("f13"));
+    h.mode = ButtonMode::Hold;
+    single(h).validate().unwrap();
+}
+
+#[test]
+fn url_must_be_http_or_https() {
+    for bad in [
+        "file:///x",
+        "javascript:alert(1)",
+        "ftp://x",
+        "https://",
+        "",
+    ] {
+        let d = single(btn("a", 0, ActionDef::Url { url: bad.into() }));
+        assert!(
+            matches!(d.validate(), Err(DeckError::BadUrl { .. })),
+            "{bad}"
+        );
+    }
+    for ok in ["http://example.com", "HTTPS://example.com/a?b=1"] {
+        single(btn("a", 0, ActionDef::Url { url: ok.into() }))
+            .validate()
+            .unwrap();
+    }
+}
+
+#[test]
+fn bad_chord_rejected() {
+    let d = single(btn("a", 0, hk("ctrl+nonsense")));
+    assert!(matches!(d.validate(), Err(DeckError::BadChord { .. })));
+}
+
+#[test]
+fn glyph_length_limit() {
+    let glyph = |t: &str| {
+        let mut b = btn("a", 0, hk("ctrl+c"));
+        b.face = Face::Glyph { text: t.into() };
+        single(b).validate()
+    };
+    glyph("A").unwrap();
+    glyph("ABCD").unwrap();
+    glyph("🎙\u{FE0F}").unwrap(); // emoji + variation selector = 1
+    glyph("👨\u{200D}👩\u{200D}👧").unwrap(); // ZWJ family = 1
+    glyph("🇻🇳").unwrap(); // flag = 1
+    assert!(matches!(glyph(""), Err(DeckError::BadGlyph { .. })));
+    assert!(matches!(glyph("ABCDE"), Err(DeckError::BadGlyph { .. })));
+}
+
+#[test]
+fn to_layout_adds_back_on_folder() {
+    let mut b = btn("a", 1, hk("ctrl+c"));
+    b.face = Face::Builtin {
+        name: "copy".into(),
+    };
+    let mut g = btn("g", 2, hk("ctrl+v"));
+    g.face = Face::Glyph { text: "★".into() };
+    let mut u = btn("u", 3, hk("ctrl+z"));
+    u.face = Face::Builtin {
+        name: "unknown".into(),
+    };
+    let d = deck(vec![
+        page("main", None, vec![]),
+        page("sub", Some("main"), vec![b, g, u]),
+    ]);
+    let resolve = |f: &Face| match f {
+        Face::Builtin { name } if name == "copy" => Some("h_copy".to_string()),
+        Face::Builtin { name } if name == "back" => Some("h_back".to_string()),
+        _ => None,
+    };
+    let l = d.to_layout("sub", &resolve);
+    assert_eq!((l.page_id.as_str(), l.rows, l.cols), ("sub", 3, 5));
+    let back = &l.buttons[0];
+    assert_eq!((back.id.as_str(), back.slot), (BACK_ID, 0));
+    assert_eq!(back.label, "Back");
+    assert_eq!(back.bg, "#374151");
+    assert_eq!(
+        back.face,
+        FaceView::Image {
+            hash: "h_back".into()
+        }
+    );
+    assert_eq!(l.buttons.len(), 4);
+    assert_eq!(
+        l.buttons[1].face,
+        FaceView::Image {
+            hash: "h_copy".into()
+        }
+    );
+    assert_eq!(l.buttons[2].face, FaceView::Glyph { text: "★".into() });
+    assert_eq!(l.buttons[3].face, FaceView::None);
+    // Home page gets no Back button.
+    assert!(d.to_layout("main", &resolve).buttons.is_empty());
+    // Virtual Back is findable only on folders.
+    assert_eq!(
+        d.find_button("sub", BACK_ID).unwrap().action,
+        ActionDef::Page {
+            op: PageOp::Back,
+            target: None
+        }
+    );
+    assert!(d.find_button("main", BACK_ID).is_none());
+}
+
+#[test]
+fn hashes_exclude_builtin() {
+    let mut a = btn(
+        "a",
+        0,
+        ActionDef::Sound {
+            hash: "s1".into(),
+            volume: 50,
+        },
+    );
+    a.face = Face::Image { hash: "i1".into() };
+    let mut b = btn("b", 1, hk("ctrl+c"));
+    b.face = Face::Builtin {
+        name: "copy".into(),
+    };
+    let d = deck(vec![page("main", None, vec![a, b])]);
+    assert_eq!(d.image_hashes(), ["i1".to_string()].into());
+    assert_eq!(d.sound_hashes(), ["s1".to_string()].into());
+}
+
+#[test]
+fn json_roundtrip_matches_spec_example() {
+    let json = r##"{ "version": 1,
+  "home": "main",
+  "pages": [ { "id": "main", "name": "Main", "parent": null, "rows": 3, "cols": 5,
+               "buttons": [ { "id": "b1", "slot": 0, "label": "Copy",
+                              "face": { "kind": "builtin", "name": "copy" },
+                              "bg": "#1F2937", "fg": "#E8ECF4", "mode": "tap",
+                              "action": { "type": "hotkey", "chord": "ctrl+c" },
+                              "state": null } ] } ] }"##;
+    let d: DeckConfig = serde_json::from_str(json).unwrap();
+    d.validate().unwrap();
+    let b = d.find_button("main", "b1").unwrap();
+    assert_eq!(
+        b.face,
+        Face::Builtin {
+            name: "copy".into()
+        }
+    );
+    assert_eq!(b.action, hk("ctrl+c"));
+    let back = serde_json::to_value(&d).unwrap();
+    assert_eq!(
+        back,
+        serde_json::from_str::<serde_json::Value>(json).unwrap()
+    );
+    for action in [
+        ActionDef::Launch {
+            target: "x".into(),
+            args: vec!["a".into()],
+        },
+        ActionDef::Media {
+            key: MediaKey::PlayPause,
+        },
+        ActionDef::Media {
+            key: MediaKey::VolUp,
+        },
+        ActionDef::Page {
+            op: PageOp::Back,
+            target: None,
+        },
+    ] {
+        let v = serde_json::to_value(&action).unwrap();
+        assert_eq!(serde_json::from_value::<ActionDef>(v).unwrap(), action);
+    }
+    let v = serde_json::to_value(ActionDef::Media {
+        key: MediaKey::PlayPause,
+    })
+    .unwrap();
+    assert_eq!(v, serde_json::json!({"type":"media","key":"playPause"}));
+}
