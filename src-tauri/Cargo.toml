@@ -32,6 +32,7 @@ tauri = { version = "2", features = ["tray-icon"] }
 tauri-plugin-autostart = "~2.7.0"
 tracing.workspace = true
 tracing-subscriber.workspace = true
+tauri-plugin-dialog = "2"
 
 [lints]
 workspace = true

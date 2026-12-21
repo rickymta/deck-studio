@@ -1,0 +1,397 @@
+import { listen } from '@tauri-apps/api/event'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import {
+  History,
+  addPage,
+  buttonFromPreset,
+  canonical,
+  copyButton,
+  deletePage,
+  findPage,
+  isIssue,
+  moveButton,
+  placeButton,
+  removeButton,
+  renamePage,
+  reparentPage,
+  setGrid,
+  setHome,
+  updateButton,
+  validateDeck,
+  type ButtonDef,
+  type DeckConfig,
+  type DeckIssue,
+  type Preset,
+} from '../../lib/deck'
+import {
+  SOUND_FILTER,
+  getDeck,
+  importSound,
+  listPresets,
+  pickFile,
+  saveDeck,
+} from '../../lib/deckApi'
+import Alert from '../Alert'
+import GridEditor from './GridEditor'
+import Inspector from './Inspector'
+import PageTree from './PageTree'
+import PresetLibrary from './PresetLibrary'
+
+export default function ButtonsPanel({
+  onDirtyChange,
+}: {
+  onDirtyChange?: (dirty: boolean) => void
+}) {
+  const [deck, setDeck] = useState<DeckConfig | null>(null)
+  const [baseline, setBaseline] = useState('')
+  const [loadError, setLoadError] = useState<string | null>(null)
+  const [saveError, setSaveError] = useState<string | null>(null)
+  const [notice, setNotice] = useState<string | null>(null)
+  const [issues, setIssues] = useState<DeckIssue[] | null>(null)
+  const [conflict, setConflict] = useState<DeckConfig | null>(null)
+  const [saving, setSaving] = useState(false)
+  const [presets, setPresets] = useState<Preset[]>([])
+  const [pageId, setPageId] = useState('')
+  const [slot, setSlot] = useState<number | null>(null)
+  const [, bump] = useState(0)
+  const [history] = useState(() => new History())
+
+  const dirty = deck !== null && canonical(deck) !== baseline
+  const latest = useRef({ baseline, dirty })
+  useEffect(() => {
+    latest.current = { baseline, dirty }
+  })
+  useEffect(() => {
+    onDirtyChange?.(dirty)
+  }, [dirty, onDirtyChange])
+
+  const adopt = useCallback(
+    (d: DeckConfig) => {
+      setDeck(d)
+      setBaseline(canonical(d))
+      history.reset(d)
+      setLoadError(null)
+      setConflict(null)
+      setSaveError(null)
+      setIssues(null)
+      setPageId((cur) => (d.pages.some((p) => p.id === cur) ? cur : d.home))
+      setSlot(null)
+      bump((n) => n + 1)
+    },
+    [history],
+  )
+
+  const load = useCallback(() => {
+    getDeck()
+      .then(adopt)
+      .catch((e: unknown) => {
+        setDeck(null)
+        setLoadError(String(e))
+      })
+  }, [adopt])
+
+  useEffect(() => {
+    load()
+    listPresets()
+      .then(setPresets)
+      .catch((e: unknown) => setNotice(`Cannot load presets: ${String(e)}`))
+  }, [load])
+
+  // The agent changed deck.json (a save of ours, or another writer). Never save in response.
+  useEffect(() => {
+    let active = true
+    let unlisten: (() => void) | undefined
+    listen('deck-changed', () => {
+      getDeck()
+        .then((remote) => {
+          if (!active || canonical(remote) === latest.current.baseline) return
+          if (latest.current.dirty) setConflict(remote)
+          else adopt(remote)
+        })
+        .catch((e: unknown) => {
+          if (!active) return
+          if (latest.current.dirty)
+            setSaveError(`Deck changed elsewhere and cannot be read: ${String(e)}`)
+          else {
+            setDeck(null)
+            setLoadError(String(e))
+          }
+        })
+    })
+      .then((fn) => {
+        if (active) unlisten = fn
+        else fn()
+      })
+      .catch((e: unknown) => console.error('deck-changed listener failed', e))
+    return () => {
+      active = false
+      unlisten?.()
+    }
+  }, [adopt])
+
+  useEffect(() => {
+    if (!dirty) return
+    const warn = (e: BeforeUnloadEvent) => e.preventDefault()
+    window.addEventListener('beforeunload', warn)
+    return () => window.removeEventListener('beforeunload', warn)
+  }, [dirty])
+
+  const liveIssues = useMemo(() => (issues && deck ? validateDeck(deck) : null), [issues, deck])
+  const shownIssues = liveIssues && liveIssues.length > 0 ? liveIssues : null
+
+  if (loadError) {
+    return (
+      <div className="mt-6">
+        <div role="alert" className="rounded-lg border border-red-500 bg-red-950 p-4 text-red-200">
+          <p className="font-medium">The button deck cannot be loaded.</p>
+          <p className="mt-1 break-words font-mono text-sm">{loadError}</p>
+        </div>
+        <button
+          type="button"
+          onClick={load}
+          className="mt-3 rounded bg-zinc-700 px-3 py-1 text-sm hover:bg-zinc-600"
+        >
+          Retry
+        </button>
+      </div>
+    )
+  }
+  if (!deck) return <p className="mt-6 text-zinc-400">Loading…</p>
+
+  const page = findPage(deck, pageId) ?? findPage(deck, deck.home)!
+  const selected: ButtonDef | null =
+    slot === null ? null : (page.buttons.find((b) => b.slot === slot) ?? null)
+
+  const commit = (next: DeckConfig, key?: string) => {
+    if (next === deck) return
+    setDeck(next)
+    history.push(next, key)
+    setSaveError(null)
+    setNotice(null)
+    bump((n) => n + 1)
+  }
+  const apply = (r: DeckConfig | DeckIssue, key?: string) => {
+    if (isIssue(r)) setNotice(r.message)
+    else commit(r, key)
+  }
+
+  const undo = () => {
+    const d = history.undo()
+    if (d) {
+      setDeck(d)
+      bump((n) => n + 1)
+    }
+  }
+  const redo = () => {
+    const d = history.redo()
+    if (d) {
+      setDeck(d)
+      bump((n) => n + 1)
+    }
+  }
+
+  const firstEmpty = () => {
+    const used = new Set(page.buttons.map((b) => b.slot))
+    for (let s = page.parent !== null ? 1 : 0; s < page.rows * page.cols; s++)
+      if (!used.has(s)) return s
+    return null
+  }
+
+  const placePreset = async (preset: Preset, target: number | null) => {
+    let at = target
+    if (at === null && slot !== null && !(page.parent !== null && slot === 0)) at = slot
+    at ??= firstEmpty()
+    if (at === null) {
+      setNotice('This page has no empty slot. Select a slot to replace it, or enlarge the grid.')
+      return
+    }
+    let button = buttonFromPreset(preset)
+    if (button.action.type === 'sound' && button.action.hash === '') {
+      try {
+        const path = await pickFile(SOUND_FILTER)
+        if (!path) {
+          setNotice('No sound file chosen, so the “Play sound” button was not placed.')
+          return
+        }
+        button = { ...button, action: { ...button.action, hash: await importSound(path) } }
+      } catch (e) {
+        setNotice(String(e))
+        return
+      }
+    }
+    const next = placeButton(deck, page.id, at, button)
+    if (next === deck)
+      setNotice('That slot cannot hold a button (slot 0 of a folder is reserved for Back).')
+    else {
+      commit(next)
+      setSlot(at)
+    }
+  }
+
+  const save = () => {
+    const found = validateDeck(deck)
+    setIssues(found)
+    if (found.length > 0) {
+      setSaveError(null)
+      return
+    }
+    setSaving(true)
+    setSaveError(null)
+    saveDeck(deck)
+      .then(() => {
+        setBaseline(canonical(deck))
+      })
+      .catch((e: unknown) => setSaveError(String(e)))
+      .finally(() => setSaving(false))
+  }
+
+  const jumpTo = (i: DeckIssue) => {
+    if (i.pageId && findPage(deck, i.pageId)) {
+      setPageId(i.pageId)
+      const b = findPage(deck, i.pageId)?.buttons.find((x) => x.id === i.buttonId)
+      setSlot(b ? b.slot : null)
+    }
+  }
+
+  const btn =
+    'rounded bg-zinc-700 px-3 py-1 text-sm hover:bg-zinc-600 disabled:opacity-40 disabled:hover:bg-zinc-700'
+  return (
+    <div className="mt-4">
+      <div className="flex flex-wrap items-center gap-2">
+        <button type="button" onClick={undo} disabled={!history.canUndo} className={btn}>
+          Undo
+        </button>
+        <button type="button" onClick={redo} disabled={!history.canRedo} className={btn}>
+          Redo
+        </button>
+        <button
+          type="button"
+          onClick={save}
+          disabled={saving || !dirty}
+          className="rounded bg-sky-700 px-4 py-1 text-sm font-medium hover:bg-sky-600 disabled:opacity-40 disabled:hover:bg-sky-700"
+        >
+          {saving ? 'Saving…' : 'Save'}
+        </button>
+        {dirty ? (
+          <span role="status" className="text-sm text-amber-300">
+            Unsaved changes — the phone is not updated until you save.
+          </span>
+        ) : (
+          <span className="text-sm text-zinc-500">All changes saved.</span>
+        )}
+      </div>
+
+      {conflict && (
+        <div
+          role="alert"
+          className="mt-3 flex flex-wrap items-center gap-3 rounded-lg border border-amber-500 bg-amber-950 p-3 text-amber-200"
+        >
+          <span>Deck changed elsewhere.</span>
+          <button
+            type="button"
+            onClick={() => adopt(conflict)}
+            className="rounded bg-amber-700 px-3 py-1 text-sm text-white hover:bg-amber-600"
+          >
+            Reload
+          </button>
+          <button
+            type="button"
+            onClick={() => setConflict(null)}
+            className="rounded bg-zinc-700 px-3 py-1 text-sm text-white hover:bg-zinc-600"
+          >
+            Keep mine
+          </button>
+        </div>
+      )}
+      <Alert message={saveError} />
+      <Alert message={notice} />
+      {shownIssues && (
+        <div
+          role="alert"
+          className="mt-2 rounded-lg border border-red-500 bg-red-950 p-3 text-red-200"
+        >
+          <p className="font-medium">Fix these before saving:</p>
+          <ul className="mt-1 list-disc pl-5 text-sm">
+            {shownIssues.map((i, n) => (
+              <li key={n}>
+                {i.message}
+                {i.pageId && (
+                  <button type="button" onClick={() => jumpTo(i)} className="ml-2 underline">
+                    Show
+                  </button>
+                )}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+
+      <div className="mt-4 grid gap-4 lg:grid-cols-[14rem_minmax(0,1fr)_20rem]">
+        <PageTree
+          deck={deck}
+          selected={page.id}
+          onSelect={(id) => {
+            setPageId(id)
+            setSlot(null)
+          }}
+          onAdd={(parent) => {
+            const { deck: next, id } = addPage(
+              deck,
+              parent,
+              parent === null ? 'New page' : 'New folder',
+            )
+            commit(next)
+            setPageId(id)
+            setSlot(null)
+          }}
+          onRename={(id, name) => commit(renamePage(deck, id, name), `rename:${id}`)}
+          onDelete={(id) => {
+            const r = deletePage(deck, id)
+            apply(r)
+            if (!isIssue(r) && !r.pages.some((p) => p.id === pageId)) {
+              setPageId(r.home)
+              setSlot(null)
+            }
+          }}
+          onSetHome={(id) => apply(setHome(deck, id))}
+          onReparent={(id, parent) => apply(reparentPage(deck, id, parent))}
+        />
+        <GridEditor
+          page={page}
+          selectedSlot={slot}
+          onSelect={setSlot}
+          onMove={(from, to, copy) => {
+            apply(copy ? copyButton(deck, page.id, from, to) : moveButton(deck, page.id, from, to))
+            setSlot(to)
+          }}
+          onDropPreset={(s, id) => {
+            const p = presets.find((x) => x.id === id)
+            if (p) void placePreset(p, s)
+          }}
+          onDelete={(s) => {
+            commit(removeButton(deck, page.id, s))
+            setSlot((cur) => (cur === s ? null : cur))
+          }}
+          onGrid={(rows, cols) => apply(setGrid(deck, page.id, rows, cols))}
+        />
+        <Inspector
+          key={`${page.id}:${selected?.id ?? ''}`}
+          button={selected}
+          deck={deck}
+          pageId={page.id}
+          onChange={(patch, key) =>
+            slot !== null &&
+            commit(updateButton(deck, page.id, slot, patch), key && `${selected?.id}:${key}`)
+          }
+          onDelete={() => {
+            if (slot !== null) commit(removeButton(deck, page.id, slot))
+            setSlot(null)
+          }}
+        />
+      </div>
+      <div className="mt-4">
+        <PresetLibrary presets={presets} onPlace={(p) => void placePreset(p, null)} />
+      </div>
+    </div>
+  )
+}

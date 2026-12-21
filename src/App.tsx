@@ -2,6 +2,7 @@ import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 import { disable, enable, isEnabled } from '@tauri-apps/plugin-autostart'
 import { useCallback, useEffect, useState } from 'react'
+import ButtonsPanel from './components/buttons/ButtonsPanel'
 import DashboardPanel from './components/DashboardPanel'
 import DeviceList from './components/DeviceList'
 import PairingPanel from './components/PairingPanel'
@@ -18,7 +19,8 @@ export default function App() {
   const [autostart, setAutostart] = useState<boolean | null>(null)
   const [autostartFailure, setAutostartFailure] = useState<string | null>(null)
   const [now, setNow] = useState(() => Date.now())
-  const [tab, setTab] = useState<'devices' | 'dashboard'>('devices')
+  const [tab, setTab] = useState<'devices' | 'dashboard' | 'buttons'>('devices')
+  const [buttonsDirty, setButtonsDirty] = useState(false)
 
   const refreshDevices = useCallback(() => {
     invoke<DeviceView[]>('list_devices')
@@ -96,7 +98,7 @@ export default function App() {
     <main className="min-h-screen bg-zinc-900 p-8 text-zinc-100">
       <h1 className="text-2xl font-semibold">DeckStudio</h1>
       <div role="tablist" className="mt-4 flex gap-2 border-b border-zinc-800">
-        {(['devices', 'dashboard'] as const).map((t) => (
+        {(['devices', 'dashboard', 'buttons'] as const).map((t) => (
           <button
             key={t}
             type="button"
@@ -105,11 +107,23 @@ export default function App() {
             onClick={() => setTab(t)}
             className={`px-3 py-2 text-sm ${tab === t ? 'border-b-2 border-zinc-100 text-zinc-100' : 'text-zinc-400 hover:text-zinc-200'}`}
           >
-            {t === 'devices' ? 'Devices' : 'Dashboard'}
+            {t === 'devices' ? 'Devices' : t === 'dashboard' ? 'Dashboard' : 'Buttons'}
+            {t === 'buttons' && buttonsDirty && <span aria-label="unsaved changes"> •</span>}
           </button>
         ))}
       </div>
+      {tab !== 'buttons' && buttonsDirty && (
+        <p role="status" className="mt-3 text-sm text-amber-300">
+          The Buttons tab has unsaved changes.{' '}
+          <button type="button" onClick={() => setTab('buttons')} className="underline">
+            Go back and save
+          </button>
+        </p>
+      )}
       {tab === 'dashboard' && <DashboardPanel />}
+      <div hidden={tab !== 'buttons'}>
+        <ButtonsPanel onDirtyChange={setButtonsDirty} />
+      </div>
       <div hidden={tab !== 'devices'}>
         <PairingPanel devices={devices} />
         {error && (

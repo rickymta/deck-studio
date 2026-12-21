@@ -1,0 +1,106 @@
+import type { ButtonDef, DeckConfig } from '../../lib/deck'
+import ActionForm from './ActionForm'
+import FacePicker from './FacePicker'
+
+export default function Inspector({
+  button,
+  deck,
+  pageId,
+  onChange,
+  onDelete,
+}: {
+  button: ButtonDef | null
+  deck: DeckConfig
+  pageId: string
+  onChange: (patch: Partial<ButtonDef>, coalesce?: string) => void
+  onDelete: () => void
+}) {
+  if (!button) {
+    return (
+      <aside className="rounded-lg border border-zinc-800 p-4 text-sm text-zinc-400">
+        Select a button to edit it, or drag a preset onto an empty slot.
+      </aside>
+    )
+  }
+  const input = 'w-full rounded border border-zinc-700 bg-zinc-800 px-2 py-1 text-sm'
+  return (
+    <aside
+      aria-label="Button properties"
+      className="space-y-4 rounded-lg border border-zinc-800 p-4"
+    >
+      <label className="block text-sm">
+        <span className="text-xs uppercase tracking-wide text-zinc-400">Label</span>
+        <input
+          value={button.label}
+          onChange={(e) => onChange({ label: e.target.value }, 'label')}
+          className={`mt-1 ${input}`}
+        />
+      </label>
+      <div className="flex gap-4 text-sm">
+        <label>
+          <span className="block text-xs uppercase tracking-wide text-zinc-400">Background</span>
+          <input
+            type="color"
+            aria-label="Background color"
+            value={button.bg}
+            onChange={(e) => onChange({ bg: e.target.value }, 'bg')}
+            className="mt-1 h-8 w-14 cursor-pointer rounded border border-zinc-700 bg-transparent"
+          />
+        </label>
+        <label>
+          <span className="block text-xs uppercase tracking-wide text-zinc-400">Text</span>
+          <input
+            type="color"
+            aria-label="Text color"
+            value={button.fg}
+            onChange={(e) => onChange({ fg: e.target.value }, 'fg')}
+            className="mt-1 h-8 w-14 cursor-pointer rounded border border-zinc-700 bg-transparent"
+          />
+        </label>
+      </div>
+      <FacePicker face={button.face} onChange={(face) => onChange({ face })} />
+      <fieldset>
+        <legend className="text-xs uppercase tracking-wide text-zinc-400">Mode</legend>
+        <div role="radiogroup" aria-label="Mode" className="mt-1 flex gap-1">
+          {(['tap', 'hold'] as const).map((m) => (
+            <button
+              key={m}
+              type="button"
+              role="radio"
+              aria-checked={button.mode === m}
+              disabled={m === 'hold' && button.action.type !== 'hotkey'}
+              onClick={() => onChange({ mode: m })}
+              className={`rounded px-3 py-1 text-sm disabled:opacity-40 ${button.mode === m ? 'bg-zinc-600 text-white' : 'bg-zinc-800 text-zinc-300 hover:bg-zinc-700'}`}
+            >
+              {m === 'tap' ? 'Tap' : 'Hold'}
+            </button>
+          ))}
+        </div>
+        {button.action.type !== 'hotkey' && (
+          <p className="mt-1 text-xs text-zinc-500">Hold is only available for hotkeys.</p>
+        )}
+      </fieldset>
+      <ActionForm
+        action={button.action}
+        deck={deck}
+        currentPageId={pageId}
+        onChange={(action, key) =>
+          onChange(
+            {
+              action,
+              ...(action.type !== 'hotkey' && button.mode === 'hold' ? { mode: 'tap' } : {}),
+            },
+            key,
+          )
+        }
+      />
+      <button
+        type="button"
+        onClick={onDelete}
+        className="rounded border border-red-700 px-3 py-1 text-sm text-red-300 hover:bg-red-950"
+      >
+        Delete button
+      </button>
+    </aside>
+  )
+}
