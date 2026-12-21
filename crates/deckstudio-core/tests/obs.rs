@@ -12,15 +12,42 @@ use deckstudio_core::live::{LiveHub, LiveSnapshot};
 use deckstudio_core::obs::{
     ObsClient, ObsCommand, ObsError, ObsStatus, ObsTiming, Watched, watched_from,
 };
-use deckstudio_core::obs_settings::{
-    FileSecretStore, MemorySecretStore, ObsSettings, ObsSettingsStore, SecretStore,
-};
+use deckstudio_core::obs_settings::{FileSecretStore, ObsSettings, ObsSettingsStore, SecretStore};
 use deckstudio_core::protocol::ButtonMode;
 use fake_obs::{FakeObs, Item, expected_auth};
 use serde_json::json;
 use tokio::sync::watch;
 
 const WAIT: Duration = Duration::from_secs(5);
+
+/// Test-only secret store.
+#[derive(Default)]
+struct MemorySecretStore(Mutex<Option<String>>);
+
+impl MemorySecretStore {
+    fn new(p: Option<&str>) -> Self {
+        Self(Mutex::new(p.map(str::to_string)))
+    }
+}
+
+impl std::fmt::Debug for MemorySecretStore {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("MemorySecretStore(***)")
+    }
+}
+
+impl SecretStore for MemorySecretStore {
+    fn get(&self) -> Result<Option<String>, String> {
+        Ok(self.0.lock().unwrap().clone())
+    }
+    fn set(&self, p: Option<&str>) -> Result<(), String> {
+        *self.0.lock().unwrap() = p.map(str::to_string);
+        Ok(())
+    }
+    fn is_fallback(&self) -> bool {
+        true
+    }
+}
 
 fn fast() -> ObsTiming {
     ObsTiming {
@@ -41,6 +68,15 @@ struct Rig {
 
 impl Rig {
     async fn start(password: Option<&str>, client_password: Option<&str>, watched: Watched) -> Rig {
+        Self::start_with(password, client_password, watched, fast()).await
+    }
+
+    async fn start_with(
+        password: Option<&str>,
+        client_password: Option<&str>,
+        watched: Watched,
+        timing: ObsTiming,
+    ) -> Rig {
         let fake = FakeObs::start(password).await;
         let hub = Arc::new(LiveHub::new());
         let settings = Arc::new(ObsSettingsStore::in_memory(ObsSettings {
@@ -55,7 +91,7 @@ impl Rig {
             secrets.clone(),
             hub.clone(),
             watched_rx,
-            fast(),
+            timing,
         );
         Rig {
             fake,
@@ -352,6 +388,10 @@ async fn commands_send_expected_requests() {
         (
             "GetSceneItemId".to_string(),
             json!({"sceneName": "Main", "sourceName": "Cam"}),
+        ),
+        (
+            "GetSceneItemEnabled".to_string(),
+            json!({"sceneName": "Main", "sceneItemId": 7}),
         ),
         (
             "SetSceneItemEnabled".to_string(),
@@ -755,4 +795,293 @@ fn file_secret_store_is_private_and_round_trips() {
     store.set(None).unwrap();
     assert_eq!(store.get().unwrap(), None);
     store.set(None).unwrap();
+}
+
+// ---- fix round 1 ----
+
+fn key(scene: &str, source: &str) -> (String, String) {
+    (scene.to_string(), source.to_string())
+}
+
+#[tokio::test]
+async fn scene_item_removed_and_recreated() {
+    let r = Rig::start(None, None, watched(&[], &[("Main", "Cam")])).await;
+    r.fake.with(|s| s.items.push(item("Main", "Cam", 7, true)));
+    r.fake.kick();
+    r.until(|s| !s.obs.connected).await;
+    r.until(|s| s.obs.visible.get(&key("Main", "Cam")) == Some(&true))
+        .await;
+
+    r.fake.with(|s| s.items.clear());
+    r.fake.event(
+        "SceneItemRemoved",
+        json!({"sceneName": "Main", "sourceName": "Cam", "sceneItemId": 7}),
+    );
+    r.until(|s| s.obs.connected && !s.obs.visible.contains_key(&key("Main", "Cam")))
+        .await;
+
+    // Re-added with a new id: the new id must be learned.
+    r.fake.with(|s| s.items.push(item("Main", "Cam", 9, true)));
+    r.fake.event(
+        "SceneItemCreated",
+        json!({"sceneName": "Main", "sourceName": "Cam", "sceneItemId": 9}),
+    );
+    r.until(|s| s.obs.visible.get(&key("Main", "Cam")) == Some(&true))
+        .await;
+    r.fake.event(
+        "SceneItemEnableStateChanged",
+        json!({"sceneName": "Main", "sceneItemId": 9, "sceneItemEnabled": false}),
+    );
+    r.until(|s| s.obs.visible.get(&key("Main", "Cam")) == Some(&false))
+        .await;
+}
+
+#[tokio::test]
+async fn scene_rename_and_removal_turn_buttons_off() {
+    let r = Rig::start(
+        None,
+        None,
+        watched(&[], &[("Main", "Cam"), ("Game", "Cam")]),
+    )
+    .await;
+    r.fake.with(|s| {
+        s.items.push(item("Main", "Cam", 7, true));
+        s.items.push(item("Game", "Cam", 8, true));
+    });
+    r.fake.kick();
+    r.until(|s| !s.obs.connected).await;
+    r.until(|s| s.obs.visible.len() == 2).await;
+
+    r.fake.with(|s| {
+        for i in s.items.iter_mut().filter(|i| i.scene == "Main") {
+            i.scene = "Main2".into();
+        }
+        s.scene = "Main2".into();
+    });
+    r.fake.event(
+        "SceneNameChanged",
+        json!({"oldSceneName": "Main", "sceneName": "Main2"}),
+    );
+    r.until(|s| !s.obs.visible.contains_key(&key("Main", "Cam")))
+        .await;
+    assert_eq!(
+        r.hub.snapshot().obs.visible.get(&key("Game", "Cam")),
+        Some(&true)
+    );
+
+    r.fake.with(|s| s.items.retain(|i| i.scene != "Game"));
+    r.fake.event("SceneRemoved", json!({"sceneName": "Game"}));
+    r.until(|s| s.obs.visible.is_empty()).await;
+}
+
+#[tokio::test]
+async fn input_removed_and_renamed_drop_state() {
+    let r = Rig::start(None, None, watched(&["Mic", "Aux"], &[("Main", "Mic")])).await;
+    r.fake.with(|s| {
+        s.muted.insert("Mic".into(), true);
+        s.muted.insert("Aux".into(), false);
+        s.items.push(item("Main", "Mic", 3, true));
+    });
+    r.fake.kick();
+    r.until(|s| !s.obs.connected).await;
+    r.until(|s| s.obs.muted.len() == 2 && s.obs.visible.len() == 1)
+        .await;
+
+    r.fake.with(|s| {
+        s.muted.remove("Aux");
+    });
+    r.fake.event("InputRemoved", json!({"inputName": "Aux"}));
+    r.until(|s| !s.obs.muted.contains_key("Aux")).await;
+    assert_eq!(r.hub.snapshot().obs.muted.get("Mic"), Some(&true));
+
+    r.fake.with(|s| {
+        let m = s.muted.remove("Mic").unwrap();
+        s.muted.insert("Mic2".into(), m);
+        s.items.clear();
+    });
+    r.fake.event(
+        "InputNameChanged",
+        json!({"oldInputName": "Mic", "inputName": "Mic2"}),
+    );
+    r.until(|s| !s.obs.muted.contains_key("Mic") && s.obs.visible.is_empty())
+        .await;
+}
+
+#[tokio::test]
+async fn scene_read_from_scene_name_only_answer() {
+    let fake = FakeObs::start(None).await;
+    fake.with(|s| {
+        s.scene = "Solo".into();
+        s.scene_name_only = true;
+    });
+    let r = {
+        let hub = Arc::new(LiveHub::new());
+        let settings = Arc::new(ObsSettingsStore::in_memory(ObsSettings {
+            enabled: true,
+            host: "127.0.0.1".into(),
+            port: fake.addr.port(),
+        }));
+        let (tx, rx) = watch::channel(Watched::default());
+        let c = ObsClient::spawn_with_timing(
+            settings,
+            Arc::new(MemorySecretStore::new(None)),
+            hub.clone(),
+            rx,
+            fast(),
+        );
+        (hub, tx, c)
+    };
+    let mut sub = r.0.subscribe();
+    let snap = tokio::time::timeout(WAIT, sub.wait_for(|s| s.obs.connected))
+        .await
+        .unwrap()
+        .unwrap()
+        .clone();
+    assert_eq!(snap.obs.scene.as_deref(), Some("Solo"));
+}
+
+#[tokio::test]
+async fn toggle_source_always_reads_fresh_and_does_not_track_unwatched() {
+    let r = Rig::start(None, None, Watched::default()).await;
+    r.fake.with(|s| s.items.push(item("Main", "Cam", 7, true)));
+    r.connected().await;
+    r.fake.with(|s| s.requests.clear());
+    let cmd = || ObsCommand::ToggleSource {
+        scene: "Main".into(),
+        source: "Cam".into(),
+    };
+    r.client.command(cmd()).await.unwrap();
+    // Changed behind our back (no event): the next toggle must still be right.
+    r.fake.with(|s| s.items[0].enabled = true);
+    r.client.command(cmd()).await.unwrap();
+    let names: Vec<_> = r.fake.requests().into_iter().map(|(n, _)| n).collect();
+    assert_eq!(
+        names,
+        [
+            "GetSceneItemId",
+            "GetSceneItemEnabled",
+            "SetSceneItemEnabled"
+        ]
+        .repeat(2)
+    );
+    assert!(!r.fake.state.lock().unwrap().items[0].enabled);
+    assert!(r.hub.snapshot().obs.visible.is_empty());
+    // An event for the unwatched item is ignored.
+    r.fake.event(
+        "SceneItemEnableStateChanged",
+        json!({"sceneName": "Main", "sceneItemId": 7, "sceneItemEnabled": true}),
+    );
+    r.client.command(ObsCommand::ToggleRecord).await.unwrap();
+    assert!(r.hub.snapshot().obs.visible.is_empty());
+}
+
+fn slow_fail() -> ObsTiming {
+    ObsTiming {
+        backoff_base: Duration::from_millis(40),
+        backoff_max: Duration::from_millis(160),
+        request_timeout: Duration::from_millis(300),
+    }
+}
+
+#[tokio::test]
+async fn request_timeout_fails_only_that_call() {
+    let r = Rig::start_with(None, None, Watched::default(), slow_fail()).await;
+    r.connected().await;
+    r.fake.with(|s| s.hang.push("ToggleRecord".into()));
+    let err = r
+        .client
+        .command(ObsCommand::ToggleRecord)
+        .await
+        .unwrap_err();
+    assert_eq!(err, ObsError::Timeout);
+    // Same connection, still usable.
+    assert_eq!(r.fake.connections(), 1);
+    assert!(r.hub.snapshot().obs.connected);
+    r.client.command(ObsCommand::ToggleStream).await.unwrap();
+    assert_eq!(r.fake.connections(), 1);
+}
+
+#[tokio::test]
+async fn repeated_timeouts_drop_the_connection() {
+    let r = Rig::start_with(None, None, Watched::default(), slow_fail()).await;
+    r.connected().await;
+    r.fake.with(|s| s.hang.push("ToggleRecord".into()));
+    for _ in 0..3 {
+        let _ = r.client.command(ObsCommand::ToggleRecord).await;
+    }
+    r.until(|s| !s.obs.connected).await;
+}
+
+#[tokio::test]
+async fn command_in_flight_when_connection_drops_errors_promptly() {
+    let timing = ObsTiming {
+        request_timeout: Duration::from_secs(10),
+        ..fast()
+    };
+    let r = Rig::start_with(None, None, Watched::default(), timing).await;
+    r.connected().await;
+    r.fake.with(|s| s.hang.push("ToggleRecord".into()));
+    let client = r.client.clone();
+    let call = tokio::spawn(async move { client.command(ObsCommand::ToggleRecord).await });
+    // Wait until the request is on the wire.
+    let started = std::time::Instant::now();
+    while !r.fake.requests().iter().any(|(n, _)| n == "ToggleRecord") {
+        assert!(started.elapsed() < WAIT);
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    r.fake.refuse(true);
+    r.fake.kick();
+    let res = tokio::time::timeout(Duration::from_secs(2), call)
+        .await
+        .expect("caller must not wait for the request timeout")
+        .unwrap();
+    assert!(res.is_err(), "{res:?}");
+    r.until(|s| !s.obs.connected).await;
+}
+
+#[tokio::test]
+async fn settings_change_resets_backoff() {
+    let timing = ObsTiming {
+        backoff_base: Duration::from_millis(200),
+        backoff_max: Duration::from_secs(10),
+        request_timeout: Duration::from_millis(500),
+    };
+    let r = Rig::start_with(None, None, Watched::default(), timing).await;
+    r.connected().await;
+    r.fake.refuse(true);
+    r.fake.kick();
+    r.until(|s| !s.obs.connected).await;
+    // Fail long enough that the next retry is >1 s away (200, 400, 800, 1600).
+    tokio::time::sleep(Duration::from_millis(1700)).await;
+    r.fake.refuse(false);
+    let t = std::time::Instant::now();
+    r.settings.save(r.settings.get()).unwrap();
+    r.connected().await;
+    assert!(
+        t.elapsed() < Duration::from_millis(400),
+        "{:?}",
+        t.elapsed()
+    );
+}
+
+#[test]
+fn file_secret_store_trims_one_trailing_newline_and_uses_unique_tmp() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("obs.secret");
+    let store = FileSecretStore::new(path.clone());
+    for (raw, want) in [
+        ("abc\n", "abc"),
+        ("abc\r\n", "abc"),
+        ("abc\n\n", "abc\n"),
+        ("abc", "abc"),
+    ] {
+        std::fs::write(&path, raw).unwrap();
+        assert_eq!(store.get().unwrap().as_deref(), Some(want), "{raw:?}");
+    }
+    store.set(Some("x")).unwrap();
+    let names: Vec<_> = std::fs::read_dir(dir.path())
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    assert_eq!(names, ["obs.secret"], "no tmp file left behind");
 }

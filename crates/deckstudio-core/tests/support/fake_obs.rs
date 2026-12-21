@@ -49,6 +49,10 @@ pub struct FakeState {
     /// `d` of every Identify received.
     pub identifies: Vec<Value>,
     pub connections: usize,
+    /// Request types that get no response at all.
+    pub hang: Vec<String>,
+    /// GetCurrentProgramScene answers only with `sceneName` (obs-websocket 5.4+).
+    pub scene_name_only: bool,
 }
 
 #[derive(Clone)]
@@ -201,6 +205,9 @@ async fn serve(mut ws: Ws, state: Arc<Mutex<FakeState>>, mut rx: broadcast::Rece
                 let (ok, resp) = {
                     let mut s = state.lock().unwrap();
                     s.requests.push((ty.clone(), data.clone()));
+                    if s.hang.contains(&ty) {
+                        continue;
+                    }
                     handle(&mut s, &ty, &data)
                 };
                 let status = if ok {
@@ -233,6 +240,7 @@ fn handle(s: &mut FakeState, ty: &str, d: &Value) -> (bool, Value) {
     match ty {
         "GetRecordStatus" => (true, json!({"outputActive": s.recording})),
         "GetStreamStatus" => (true, json!({"outputActive": s.streaming})),
+        "GetCurrentProgramScene" if s.scene_name_only => (true, json!({"sceneName": s.scene})),
         "GetCurrentProgramScene" => (
             true,
             json!({"currentProgramSceneName": s.scene, "sceneName": s.scene}),

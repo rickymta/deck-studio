@@ -6,6 +6,7 @@
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard};
 
 use serde::{Deserialize, Serialize};
@@ -61,8 +62,13 @@ fn write_private(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
         std::fs::create_dir_all(parent)?;
     }
+    static COUNTER: AtomicU64 = AtomicU64::new(0);
     let mut tmp_name = path.file_name().unwrap_or_default().to_os_string();
-    tmp_name.push(".tmp");
+    tmp_name.push(format!(
+        ".{}.{}.tmp",
+        std::process::id(),
+        COUNTER.fetch_add(1, Ordering::Relaxed)
+    ));
     let tmp = path.with_file_name(tmp_name);
     let result = (|| {
         let mut opts = std::fs::OpenOptions::new();
@@ -93,7 +99,16 @@ impl SecretStore for FileSecretStore {
     fn get(&self) -> Result<Option<String>, String> {
         match std::fs::read(&self.path) {
             Ok(bytes) => String::from_utf8(bytes)
-                .map(Some)
+                .map(|mut p| {
+                    // Tolerate an editor's trailing newline (one, `\n` or `\r\n`).
+                    if p.ends_with('\n') {
+                        p.pop();
+                        if p.ends_with('\r') {
+                            p.pop();
+                        }
+                    }
+                    Some(p)
+                })
                 .map_err(|_| "the OBS password file is not valid UTF-8".to_string()),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
             Err(e) => Err(format!("cannot read the OBS password file: {}", e.kind())),
@@ -114,41 +129,6 @@ impl SecretStore for FileSecretStore {
 
     fn is_fallback(&self) -> bool {
         true
-    }
-}
-
-/// Volatile store (tests, or when nothing else is available).
-#[derive(Default)]
-pub struct MemorySecretStore {
-    inner: Mutex<Option<String>>,
-}
-
-impl MemorySecretStore {
-    pub fn new(password: Option<&str>) -> Self {
-        Self {
-            inner: Mutex::new(password.map(str::to_string)),
-        }
-    }
-}
-
-impl std::fmt::Debug for MemorySecretStore {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("MemorySecretStore(***)")
-    }
-}
-
-impl SecretStore for MemorySecretStore {
-    fn get(&self) -> Result<Option<String>, String> {
-        Ok(self.inner.lock().unwrap_or_else(|p| p.into_inner()).clone())
-    }
-
-    fn set(&self, password: Option<&str>) -> Result<(), String> {
-        *self.inner.lock().unwrap_or_else(|p| p.into_inner()) = password.map(str::to_string);
-        Ok(())
-    }
-
-    fn is_fallback(&self) -> bool {
-        false
     }
 }
 

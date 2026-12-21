@@ -40,6 +40,7 @@ use crate::obs_settings::{ObsSettings, ObsSettingsStore, SecretStore};
 const EVENT_SUBSCRIPTIONS: u32 = (1 << 2) | (1 << 3) | (1 << 6) | (1 << 7);
 const CLOSE_AUTH_FAILED: u16 = 4009;
 const REQUEST_QUEUE: usize = 16;
+const MAX_TIMEOUTS_IN_A_ROW: u32 = 3;
 
 type Ws = WebSocketStream<MaybeTlsStream<TcpStream>>;
 
@@ -227,28 +228,34 @@ impl ObsClient {
         self.reconnect.notify_one();
     }
 
-    fn outer_timeout(&self) -> Duration {
-        // A command is at most three sequential OBS requests.
+    /// A command is at most three sequential OBS requests.
+    fn command_budget(&self) -> Duration {
         self.timing.request_timeout * 4
     }
 
+    /// `lists` makes one request per scene; give it a generous budget.
+    fn lists_budget(&self) -> Duration {
+        self.timing.request_timeout * 20
+    }
+
     pub async fn command(&self, c: ObsCommand) -> Result<(), ObsError> {
-        self.ask(|r| Req::Command(c, r)).await
+        self.ask(self.command_budget(), |r| Req::Command(c, r))
+            .await
     }
 
     pub async fn lists(&self) -> Result<ObsLists, ObsError> {
-        self.ask(Req::Lists).await
+        self.ask(self.lists_budget(), Req::Lists).await
     }
 
     async fn ask<T>(
         &self,
+        limit: Duration,
         make: impl FnOnce(oneshot::Sender<Result<T, ObsError>>) -> Req,
     ) -> Result<T, ObsError> {
         if *self.status.borrow() != ObsStatus::Connected {
             return Err(ObsError::NotConnected);
         }
         let (tx, rx) = oneshot::channel();
-        let limit = self.outer_timeout();
         tokio::time::timeout(limit, self.tx.send(make(tx)))
             .await
             .map_err(|_| ObsError::Timeout)?
@@ -466,6 +473,9 @@ impl Runner {
                     Err(_) => watched_open = false,
                 },
             }
+            if let Err(e) = s.settle().await {
+                return (true, End::Failed(e));
+            }
         }
     }
 }
@@ -575,6 +585,10 @@ struct Session {
     ids: HashMap<(String, i64), String>,
     /// Publish to the hub only once the full state is in.
     live: bool,
+    /// An event invalidated watched state that must be re-read.
+    dirty: bool,
+    /// Requests in a row that got no answer.
+    timeouts: u32,
 }
 
 impl Session {
@@ -588,6 +602,8 @@ impl Session {
             model: ObsSnapshot::default(),
             ids: HashMap::new(),
             live: false,
+            dirty: false,
+            timeouts: 0,
         }
     }
 
@@ -641,14 +657,103 @@ impl Session {
                     self.model.visible.insert((scene, source.clone()), on);
                 }
             }
+            "SceneNameChanged" => {
+                if let Some(old) = str_of("oldSceneName") {
+                    self.forget_scene(&old);
+                    if self.model.scene.as_deref() == Some(old.as_str()) {
+                        self.model.scene = str_of("sceneName");
+                    }
+                    self.dirty = true;
+                }
+            }
+            "SceneRemoved" => {
+                if let Some(n) = str_of("sceneName") {
+                    self.forget_scene(&n);
+                    self.dirty = true;
+                }
+            }
+            "SceneItemCreated" => {
+                // A re-created item has a new id: forget what we knew and
+                // look it up again.
+                if let (Some(scene), Some(source)) = (str_of("sceneName"), str_of("sourceName")) {
+                    self.forget_item(&scene, &source);
+                    self.dirty = true;
+                }
+            }
+            "SceneItemRemoved" => {
+                if let (Some(scene), Some(source)) = (str_of("sceneName"), str_of("sourceName")) {
+                    self.forget_item(&scene, &source);
+                }
+            }
+            "InputNameChanged" => {
+                if let Some(old) = str_of("oldInputName") {
+                    self.forget_input(&old);
+                    self.dirty = true;
+                }
+            }
+            "InputRemoved" => {
+                if let Some(n) = str_of("inputName") {
+                    self.forget_input(&n);
+                }
+            }
             _ => return,
         }
         self.publish();
     }
 
+    fn forget_scene(&mut self, scene: &str) {
+        self.model.visible.retain(|(sc, _), _| sc != scene);
+        self.ids.retain(|(sc, _), _| sc != scene);
+    }
+
+    fn forget_item(&mut self, scene: &str, source: &str) {
+        self.model
+            .visible
+            .retain(|(sc, so), _| !(sc == scene && so == source));
+        self.ids
+            .retain(|(sc, _), so| !(sc == scene && so == source));
+    }
+
+    fn forget_input(&mut self, name: &str) {
+        self.model.muted.remove(name);
+        // A scene item is named after its source.
+        self.model.visible.retain(|(_, so), _| so != name);
+        self.ids.retain(|_, so| so != name);
+    }
+
+    /// Re-reads watched states that an event invalidated.
+    async fn settle(&mut self) -> Result<(), ObsError> {
+        if std::mem::take(&mut self.dirty) {
+            self.fetch_missing().await?;
+            self.publish();
+        }
+        Ok(())
+    }
+
     /// Sends one request and waits for its response, applying any events that
     /// arrive meanwhile.
     async fn request(&mut self, ty: &str, data: Option<Value>) -> Result<Value, ObsError> {
+        match self.request_once(ty, data).await {
+            Err(ObsError::Timeout) => {
+                // One unanswered request only fails that call; several in a
+                // row mean the connection is dead.
+                self.timeouts += 1;
+                if self.timeouts >= MAX_TIMEOUTS_IN_A_ROW {
+                    Err(ObsError::Unreachable("OBS stopped answering".into()))
+                } else {
+                    Err(ObsError::Timeout)
+                }
+            }
+            r => {
+                if !matches!(r, Err(ObsError::Unreachable(_) | ObsError::AuthFailed)) {
+                    self.timeouts = 0;
+                }
+                r
+            }
+        }
+    }
+
+    async fn request_once(&mut self, ty: &str, data: Option<Value>) -> Result<Value, ObsError> {
         self.next_id += 1;
         let id = self.next_id.to_string();
         let mut d = json!({"requestType": ty, "requestId": id});
@@ -685,7 +790,7 @@ impl Session {
     async fn lenient(&mut self, ty: &str, data: Option<Value>) -> Result<Option<Value>, ObsError> {
         match self.request(ty, data).await {
             Ok(v) => Ok(Some(v)),
-            Err(ObsError::Request { .. }) => Ok(None),
+            Err(ObsError::Request { .. } | ObsError::Timeout) => Ok(None),
             Err(e) => Err(e),
         }
     }
@@ -699,9 +804,11 @@ impl Session {
             self.model.streaming = v["outputActive"].as_bool().unwrap_or(false);
         }
         if let Some(v) = self.lenient("GetCurrentProgramScene", None).await? {
-            self.model.scene = v["currentProgramSceneName"]
+            // `sceneName` is current; `currentProgramSceneName` is the
+            // deprecated spelling of older 5.x versions.
+            self.model.scene = v["sceneName"]
                 .as_str()
-                .or_else(|| v["sceneName"].as_str())
+                .or_else(|| v["currentProgramSceneName"].as_str())
                 .map(str::to_string);
         }
         self.fetch_missing().await
@@ -821,21 +928,15 @@ impl Session {
                 let id = v["sceneItemId"]
                     .as_i64()
                     .ok_or_else(|| ObsError::Protocol("GetSceneItemId without id".into()))?;
-                self.ids.insert((scene.clone(), id), source.clone());
-                let current = match self.model.visible.get(&(scene.clone(), source.clone())) {
-                    Some(on) => *on,
-                    None => {
-                        let v = self
-                            .request(
-                                "GetSceneItemEnabled",
-                                Some(json!({"sceneName": scene, "sceneItemId": id})),
-                            )
-                            .await?;
-                        v["sceneItemEnabled"].as_bool().ok_or_else(|| {
-                            ObsError::Protocol("GetSceneItemEnabled without value".into())
-                        })?
-                    }
-                };
+                let v = self
+                    .request(
+                        "GetSceneItemEnabled",
+                        Some(json!({"sceneName": scene, "sceneItemId": id})),
+                    )
+                    .await?;
+                let current = v["sceneItemEnabled"].as_bool().ok_or_else(|| {
+                    ObsError::Protocol("GetSceneItemEnabled without value".into())
+                })?;
                 self.request(
                     "SetSceneItemEnabled",
                     Some(json!({
@@ -886,7 +987,7 @@ impl Session {
 
 fn fatal<T>(r: &Result<T, ObsError>) -> Option<ObsError> {
     match r {
-        Err(ObsError::Request { .. } | ObsError::Protocol(_)) => None,
+        Err(ObsError::Request { .. } | ObsError::Protocol(_) | ObsError::Timeout) => None,
         Err(e) => Some(e.clone()),
         Ok(_) => None,
     }
