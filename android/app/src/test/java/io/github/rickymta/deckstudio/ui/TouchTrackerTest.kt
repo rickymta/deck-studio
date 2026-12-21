@@ -83,4 +83,98 @@ class TouchTrackerTest {
         assertTrue(LayoutChange.requiresCancel(l("p", "a", "b"), l("p", "a")))
         assertTrue(LayoutChange.requiresCancel(l("p", "a", "b"), l("p", "b", "a")))
     }
+
+    // --- slider overlay (SliderController) ---
+
+    private class Rig {
+        var now = 0L
+        val sent = mutableListOf<String>()
+        var changes = 0
+        val c = SliderController(
+            now = { now },
+            send = { id, v -> sent += "$id=$v" },
+            onChange = { changes++ },
+        )
+        val row = Box(10f, 100f, 210f, 150f) // 200 px wide, valueAt(x) = (x-10)/2 %
+    }
+
+    @Test fun sliderDragBlocksSlideSwipe() {
+        val r = Rig()
+        assertFalse(r.c.dragging())
+        r.c.open("vol", r.row, 50, pointer = 0)
+        assertTrue(r.c.dragging())            // the opening finger is still down: swipes blocked
+        r.c.move(0, 110f, 120f)
+        assertTrue(r.c.dragging())
+        r.c.up(0)
+        assertFalse(r.c.dragging())
+        assertEquals(listOf("vol=50"), r.sent) // move to x=110 -> 50
+    }
+
+    @Test fun tapWithoutMoveOnlyOpens() {
+        val r = Rig()
+        r.c.open("vol", r.row, 70, pointer = 0)
+        r.c.up(0)
+        assertTrue(r.c.isOpen())
+        assertEquals(emptyList<String>(), r.sent)
+    }
+
+    @Test fun touchOutsideOpenSliderRowClosesWithoutPress() {
+        val r = Rig()
+        r.c.open("vol", r.row, 50, pointer = 0)
+        r.c.up(0)
+        assertEquals(SliderController.Down.CONSUMED, r.c.down(1, 100f, 400f)) // outside the row
+        assertFalse(r.c.isOpen())
+        assertEquals(emptyList<String>(), r.sent)
+        assertEquals(SliderController.Down.NOT_OPEN, r.c.down(2, 100f, 120f))
+    }
+
+    @Test fun touchInsideOpenRowSetsAbsoluteValueAndFlushesOnRelease() {
+        val r = Rig()
+        r.c.open("vol", r.row, 50, pointer = 0)
+        r.c.up(0)
+        assertEquals(SliderController.Down.CONSUMED, r.c.down(1, 110f, 120f))
+        assertEquals(listOf("vol=50"), r.sent)
+        r.now += 10
+        r.c.move(1, 150f, 120f)   // throttled, pending 70
+        assertEquals(listOf("vol=50"), r.sent)
+        r.c.up(1)
+        assertEquals(listOf("vol=50", "vol=70"), r.sent)
+    }
+
+    @Test fun autoClosesAfterIdleButNotWhileDragging() {
+        val r = Rig()
+        r.c.open("vol", r.row, 50, pointer = 0)
+        r.now += 5000
+        r.c.tick()
+        assertTrue(r.c.isOpen())        // finger still down
+        r.c.up(0)
+        r.now += 1499; r.c.tick()
+        assertTrue(r.c.isOpen())
+        r.now += 1; r.c.tick()
+        assertFalse(r.c.isOpen())
+    }
+
+    @Test fun layoutChangeFlushesAndCloses() {
+        val r = Rig()
+        r.c.open("vol", r.row, 50, pointer = 0)
+        r.c.move(0, 110f, 120f)  // emits 50
+        r.now += 5
+        r.c.move(0, 190f, 120f)  // pending 90
+        r.c.layoutChanged()
+        assertEquals(listOf("vol=50", "vol=90"), r.sent)
+        assertFalse(r.c.isOpen())
+        assertFalse(r.c.dragging())
+    }
+
+    @Test fun remoteLevelRejectedWhileDraggingAndGraceAfterRelease() {
+        val r = Rig()
+        assertTrue(r.c.acceptRemote("vol"))
+        r.c.open("vol", r.row, 50, pointer = 0)
+        assertFalse(r.c.acceptRemote("vol"))
+        assertTrue(r.c.acceptRemote("other"))
+        r.c.up(0)
+        assertFalse(r.c.acceptRemote("vol"))
+        r.now += 1500
+        assertTrue(r.c.acceptRemote("vol"))
+    }
 }

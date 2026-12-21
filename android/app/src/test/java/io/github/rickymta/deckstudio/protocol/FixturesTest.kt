@@ -17,7 +17,7 @@ class FixturesTest {
         val dir = File(javaClass.classLoader!!.getResource("client.hello.json")!!.toURI()).parentFile!!
         val files = dir.listFiles { f -> f.name.endsWith(".json") }!!.sortedBy { it.name }
         assertTrue("crypto.vectors.json" in files.map { it.name })
-        assertEquals(25, files.size)
+        assertEquals(27, files.size)
         for (f in files) {
             if (f.name == "crypto.vectors.json") continue // not a message; see SessionCryptoTest
             val text = f.readText()
@@ -77,5 +77,25 @@ class FixturesTest {
         assertEquals(FaceView.None, face(""""face":{"kind":"hologram","x":1},"""))
         assertEquals(FaceView.None, face(""""face":{"text":"x"},"""))
         assertEquals(FaceView.None, face(""))
+    }
+
+    @Test fun unknownModeDecodesAsTap() {
+        fun mode(m: String) = (Protocol.decodeServer(
+            """{"type":"layout","pageId":"p","rows":1,"cols":1,"buttons":[{"id":"a","slot":0,"label":"A","mode":"$m","bg":"#000","fg":"#fff"}]}""",
+        ) as Layout).buttons[0].mode
+        assertEquals("tap", mode("knob"))
+        assertEquals("slider", mode("slider"))
+        assertEquals("hold", mode("hold"))
+    }
+
+    @Test fun stateAndSetLevelDecode() {
+        val s = Protocol.decodeServer(
+            File(javaClass.classLoader!!.getResource("server.state.json")!!.toURI()).readText(),
+        ) as State
+        assertEquals(3, s.buttons.size)
+        assertEquals(35, s.buttons[1].level)
+        assertEquals(FaceView.Glyph("\u25CF"), s.buttons[0].face)
+        assertTrue(s.buttons[2].unavailable)
+        assertEquals(SetLevel("vol", "main", 35), Protocol.decodeClient("""{"type":"setLevel","buttonId":"vol","pageId":"main","value":35}"""))
     }
 }

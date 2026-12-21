@@ -247,6 +247,16 @@ class DeckConnectionTest {
         assertEquals(fixtureCompact("client.iconGet.json"), String(nextAgentSaw() as ByteArray))
     }
 
+    @Test fun setLevelEncodesPageId() {
+        startPaired()
+        nextAgentSaw(); nextAgentSaw()
+        assertEquals("welcome:DESKTOP-DEV", nextEvent())
+        assertTrue(conn!!.setLevel("vol", "main", 35))
+        assertTrue(conn!!.setLevel("vol", null, 7))
+        assertEquals(fixtureCompact("client.setLevel.json"), String(nextAgentSaw() as ByteArray))
+        assertEquals("""{"type":"setLevel","buttonId":"vol","value":7}""", String(nextAgentSaw() as ByteArray))
+    }
+
     @Test fun icon_reaches_listener() {
         startPaired()
         nextAgentSaw(); nextAgentSaw()

@@ -35,4 +35,13 @@ class GridGeometryTest {
         assertEquals(0, g.slotAt(10f, 10f))
         assertNull(g.slotAt(198f, 15f))
     }
+
+    @Test fun rowBoxSpansAllColumnsOfTheSlotsRow() {
+        val b = g.rowBox(7) // row 1
+        val cell = g.box(7)
+        assertEquals(10f, b.left, 0.01f)
+        assertEquals(990f, b.right, 0.01f)
+        assertEquals(cell.top, b.top, 0.01f)
+        assertEquals(cell.bottom, b.bottom, 0.01f)
+    }
 }

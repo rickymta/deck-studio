@@ -1,6 +1,12 @@
 package io.github.rickymta.deckstudio.protocol
 
 import kotlinx.serialization.EncodeDefault
+import kotlinx.serialization.KSerializer
+import kotlinx.serialization.descriptors.PrimitiveKind
+import kotlinx.serialization.descriptors.PrimitiveSerialDescriptor
+import kotlinx.serialization.descriptors.SerialDescriptor
+import kotlinx.serialization.encoding.Decoder
+import kotlinx.serialization.encoding.Encoder
 import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
@@ -68,6 +74,19 @@ data class Cancel(val buttonId: String, val pageId: String? = null) : ClientMess
 @SerialName("iconGet")
 data class IconGet(val hash: String) : ClientMessage
 
+/** Moves a slider (0-100); the agent ignores it if [pageId] is no longer the shown page. */
+@Serializable
+@SerialName("setLevel")
+data class SetLevel(val buttonId: String, val pageId: String? = null, val value: Int) : ClientMessage
+
+/** `mode` values this build knows; anything else decodes as "tap". */
+object ButtonModeSerializer : KSerializer<String> {
+    override val descriptor: SerialDescriptor = PrimitiveSerialDescriptor("ButtonMode", PrimitiveKind.STRING)
+    override fun serialize(encoder: Encoder, value: String) = encoder.encodeString(value)
+    override fun deserialize(decoder: Decoder): String =
+        decoder.decodeString().let { if (it == "hold" || it == "slider") it else "tap" }
+}
+
 /** What a button shows besides its label. */
 @OptIn(ExperimentalSerializationApi::class)
 @Serializable
@@ -95,12 +114,29 @@ data class ButtonView(
     @EncodeDefault val face: FaceView = FaceView.None,
     val bg: String,
     val fg: String,
-    /** "tap" | "hold"; absent from older v2 agents, so defaults to tap. */
-    @EncodeDefault val mode: String = "tap",
+    /** "tap" | "hold" | "slider"; absent or unknown decodes as tap. */
+    @EncodeDefault @Serializable(with = ButtonModeSerializer::class) val mode: String = "tap",
     /** Toggle state (wave B). */
     @EncodeDefault val on: Boolean = false,
     /** Action cannot run right now (wave B). */
     @EncodeDefault val unavailable: Boolean = false,
+    /** Slider position 0-100; only for `mode=slider`. */
+    val level: Int? = null,
+)
+
+/**
+ * Changed state of one button. `on` and `unavailable` are always present; any other field
+ * that is null means "keep what you have".
+ */
+@Serializable
+data class ButtonState(
+    val id: String,
+    val on: Boolean,
+    val unavailable: Boolean,
+    val level: Int? = null,
+    val face: FaceView? = null,
+    val bg: String? = null,
+    val label: String? = null,
 )
 
 @OptIn(ExperimentalSerializationApi::class)
@@ -128,6 +164,10 @@ data class Layout(
     val cols: Int,
     val buttons: List<ButtonView>,
 ) : ServerMessage
+
+@Serializable
+@SerialName("state")
+data class State(val buttons: List<ButtonState>) : ServerMessage
 
 /** `png` is base64url without padding. */
 @Serializable

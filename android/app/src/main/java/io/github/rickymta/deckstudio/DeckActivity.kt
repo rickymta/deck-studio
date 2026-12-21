@@ -33,6 +33,7 @@ import io.github.rickymta.deckstudio.protocol.Icon
 import io.github.rickymta.deckstudio.protocol.Layout
 import io.github.rickymta.deckstudio.protocol.Screen
 import io.github.rickymta.deckstudio.protocol.Slides
+import io.github.rickymta.deckstudio.protocol.State
 import io.github.rickymta.deckstudio.protocol.Stats
 import io.github.rickymta.deckstudio.protocol.StatsHistory
 import io.github.rickymta.deckstudio.protocol.Weather
@@ -153,6 +154,8 @@ class DeckActivity : Activity() {
 
         override fun onLayout(m: Layout) = runOnUiThread { if (current()) grid.setLayout(m) }
 
+        override fun onState(m: State) = runOnUiThread { if (current()) grid.applyState(m) }
+
         override fun onLatency(ms: Long) = runOnUiThread {
             if (current()) latency.text = getString(R.string.latency_ms, ms)
         }
@@ -257,6 +260,7 @@ class DeckActivity : Activity() {
         grid.onButtonPress = { id, page -> conn?.press(id, page) }
         grid.onButtonRelease = { id, page -> conn?.release(id, page) }
         grid.onButtonCancel = { id, page -> conn?.cancel(id, page) }
+        grid.onSetLevel = { id, page, v -> conn?.setLevel(id, page, v) }
         grid.icons = icons
         details = DetailsSlide(this)
         agenda = AgendaSlide(this).apply {
