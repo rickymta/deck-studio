@@ -20,9 +20,12 @@ fn to_message_keeps_slots_and_hides_actions() {
             id: "ptt".into(),
             slot: 5,
             label: "Talk".into(),
+            face: deckstudio_core::protocol::FaceView::None,
             bg: "#B91C1C".into(),
             fg: "#FFFFFF".into(),
             mode: ButtonMode::Hold,
+            on: false,
+            unavailable: false,
         }
     );
     let v = serde_json::to_value(&m).unwrap();

@@ -30,7 +30,7 @@ fn every_fixture_round_trips() {
         assert_eq!(again, original, "{name}");
         seen += 1;
     }
-    assert_eq!(seen, 22);
+    assert_eq!(seen, 24);
 }
 
 #[test]
@@ -90,4 +90,36 @@ fn snapshot_point_projection() {
     assert_eq!((p.down_bps, p.up_bps), (Some(7), Some(3)));
     s.ram.total_mb = 0;
     assert_eq!(StatsPoint::from_snapshot(&s).ram_pct, None);
+}
+
+#[test]
+fn press_without_page_id_still_parses() {
+    for (json, id) in [
+        (r#"{"type":"press","buttonId":"a"}"#, "a"),
+        (r#"{"type":"release","buttonId":"a"}"#, "a"),
+        (r#"{"type":"cancel","buttonId":"a"}"#, "a"),
+    ] {
+        let m: ClientMessage = serde_json::from_str(json).unwrap();
+        match m {
+            ClientMessage::Press { button_id, page_id }
+            | ClientMessage::Release { button_id, page_id }
+            | ClientMessage::Cancel { button_id, page_id } => {
+                assert_eq!(button_id, id);
+                assert_eq!(page_id, None);
+            }
+            other => panic!("{other:?}"),
+        }
+        assert_eq!(
+            serde_json::to_string(&serde_json::from_str::<ClientMessage>(json).unwrap()).unwrap(),
+            json
+        );
+    }
+}
+
+#[test]
+fn layout_button_without_face_defaults() {
+    let json = r##"{"id":"a","slot":0,"label":"A","bg":"#000000","fg":"#FFFFFF","mode":"tap"}"##;
+    let b: deckstudio_core::protocol::ButtonView = serde_json::from_str(json).unwrap();
+    assert_eq!(b.face, deckstudio_core::protocol::FaceView::None);
+    assert!(!b.on && !b.unavailable);
 }

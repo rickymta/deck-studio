@@ -6,7 +6,7 @@ use thiserror::Error;
 
 use crate::keys::{Chord, parse_chord};
 pub use crate::protocol::ButtonMode;
-use crate::protocol::{ButtonView, LayoutMessage};
+use crate::protocol::{ButtonView, FaceView, LayoutMessage};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Action {
@@ -92,9 +92,12 @@ impl Page {
                     id: b.id.clone(),
                     slot: b.slot,
                     label: b.label.clone(),
+                    face: FaceView::None,
                     bg: b.bg.clone(),
                     fg: b.fg.clone(),
                     mode: b.mode,
+                    on: false,
+                    unavailable: false,
                 })
                 .collect(),
         }

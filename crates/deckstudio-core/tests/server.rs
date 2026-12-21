@@ -130,12 +130,14 @@ fn ptt_down_up() -> Vec<InputEvent> {
 fn press(id: &str) -> ClientMessage {
     ClientMessage::Press {
         button_id: id.into(),
+        page_id: None,
     }
 }
 
 fn release(id: &str) -> ClientMessage {
     ClientMessage::Release {
         button_id: id.into(),
+        page_id: None,
     }
 }
 
@@ -224,6 +226,7 @@ async fn cancel_message_over_session_runs_nothing() {
     session
         .send(&ClientMessage::Cancel {
             button_id: "copy".into(),
+            page_id: None,
         })
         .await;
     session.send(&release("copy")).await;

@@ -39,9 +39,15 @@ pub enum ClientMessage {
     },
     Press {
         button_id: String,
+        /// Page the phone was showing; a stale one makes the agent ignore it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        page_id: Option<String>,
     },
     Release {
         button_id: String,
+        /// Page the phone was showing; a stale one makes the agent ignore it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        page_id: Option<String>,
     },
     Ping {
         t: u64,
@@ -49,6 +55,12 @@ pub enum ClientMessage {
     /// The finger on `button_id` turned out to be a swipe: drop that press.
     Cancel {
         button_id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        page_id: Option<String>,
+    },
+    /// Ask for the PNG behind a face `hash` (encrypted phase only).
+    IconGet {
+        hash: String,
     },
     Subscribe {
         stats: bool,
@@ -96,6 +108,11 @@ pub enum ServerMessage {
     Pong {
         t: u64,
     },
+    /// Answer to `iconGet`: `png` is base64url (no padding).
+    Icon {
+        hash: String,
+        png: String,
+    },
     Error {
         code: ErrorCode,
         message: String,
@@ -117,9 +134,31 @@ pub struct ButtonView {
     pub id: String,
     pub slot: u16,
     pub label: String,
+    #[serde(default)]
+    pub face: FaceView,
     pub bg: String,
     pub fg: String,
     pub mode: ButtonMode,
+    /// Reserved for wave B (toggle state).
+    #[serde(default)]
+    pub on: bool,
+    /// Reserved for wave B (action cannot run right now).
+    #[serde(default)]
+    pub unavailable: bool,
+}
+
+/// What a button shows besides its label.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum FaceView {
+    #[default]
+    None,
+    Image {
+        hash: String,
+    },
+    Glyph {
+        text: String,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

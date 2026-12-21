@@ -160,11 +160,15 @@ fn handle_message(
             return Some(error(ErrorCode::BadMessage, "already greeted"));
         }
         ClientMessage::Ping { t } => return Some(ServerMessage::Pong { t }),
-        ClientMessage::Press { button_id } => state.dispatcher.press(session, &button_id),
-        ClientMessage::Release { button_id } => state.dispatcher.release(session, &button_id),
-        ClientMessage::Cancel { button_id } => {
+        ClientMessage::Press { button_id, .. } => state.dispatcher.press(session, &button_id),
+        ClientMessage::Release { button_id, .. } => state.dispatcher.release(session, &button_id),
+        ClientMessage::Cancel { button_id, .. } => {
             state.dispatcher.cancel(session, &button_id);
             return None;
+        }
+        // Wired up in a later task.
+        ClientMessage::IconGet { .. } => {
+            return Some(error(ErrorCode::BadMessage, "icons are not available"));
         }
         ClientMessage::Subscribe { stats } => {
             // The history goes out once, on the off -> on edge, before any `stats`
