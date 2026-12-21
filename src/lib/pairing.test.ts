@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest'
-import { formatLastSeen, formatRemaining, sortDevices } from './pairing'
+import {
+  cancelRevoke,
+  confirmRevoke,
+  formatLastSeen,
+  formatRemaining,
+  requestRevoke,
+  sortDevices,
+} from './pairing'
 
 describe('formatRemaining', () => {
   it('formats minutes and zero-padded seconds', () => {
@@ -73,5 +80,26 @@ describe('sortDevices', () => {
 
   it('handles empty input', () => {
     expect(sortDevices([])).toEqual([])
+  })
+})
+
+describe('revoke confirmation', () => {
+  it('starts with nothing pending and a first click only arms the confirm step', () => {
+    const armed = requestRevoke(null, 'dev-1')
+    expect(armed).toBe('dev-1')
+  })
+
+  it('does not revoke unless the same device was armed first', () => {
+    expect(confirmRevoke(null, 'dev-1')).toEqual({ pending: null, revoke: false })
+    expect(confirmRevoke('dev-2', 'dev-1')).toEqual({ pending: 'dev-2', revoke: false })
+  })
+
+  it('revokes only on confirm of the armed device and then clears pending', () => {
+    expect(confirmRevoke('dev-1', 'dev-1')).toEqual({ pending: null, revoke: true })
+  })
+
+  it('arming another device replaces the pending one; cancel clears', () => {
+    expect(requestRevoke('dev-1', 'dev-2')).toBe('dev-2')
+    expect(cancelRevoke()).toBeNull()
   })
 })

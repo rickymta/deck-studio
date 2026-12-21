@@ -49,3 +49,22 @@ export function sortDevices<T extends { connected: boolean; pairedAt: number }>(
     (a, b) => Number(b.connected) - Number(a.connected) || a.pairedAt - b.pairedAt,
   )
 }
+
+/** Two-step revoke: the first click only arms a device; the call happens on confirm. */
+export type PendingRevoke = string | null
+
+export function requestRevoke(_pending: PendingRevoke, deviceId: string): PendingRevoke {
+  return deviceId
+}
+
+export function cancelRevoke(): PendingRevoke {
+  return null
+}
+
+export function confirmRevoke(
+  pending: PendingRevoke,
+  deviceId: string,
+): { pending: PendingRevoke; revoke: boolean } {
+  if (pending === deviceId) return { pending: null, revoke: true }
+  return { pending, revoke: false }
+}

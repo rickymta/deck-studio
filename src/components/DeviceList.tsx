@@ -1,6 +1,14 @@
 import { invoke } from '@tauri-apps/api/core'
 import { useState } from 'react'
-import { formatLastSeen, sortDevices, type DeviceView } from '../lib/pairing'
+import {
+  cancelRevoke,
+  confirmRevoke,
+  formatLastSeen,
+  requestRevoke,
+  sortDevices,
+  type DeviceView,
+  type PendingRevoke,
+} from '../lib/pairing'
 
 interface Props {
   devices: DeviceView[]
@@ -11,8 +19,12 @@ interface Props {
 export default function DeviceList({ devices, now, onChanged }: Props) {
   const [failure, setFailure] = useState<string | null>(null)
 
+  const [pending, setPending] = useState<PendingRevoke>(null)
+
   const revoke = async (device: DeviceView) => {
-    if (!window.confirm(`Revoke "${device.name}"? This phone will need to pair again.`)) return
+    const step = confirmRevoke(pending, device.deviceId)
+    setPending(step.pending)
+    if (!step.revoke) return
     try {
       await invoke<boolean>('revoke_device', { deviceId: device.deviceId })
       setFailure(null)
@@ -52,13 +64,39 @@ export default function DeviceList({ devices, now, onChanged }: Props) {
                     : `Last seen: ${formatLastSeen(device.lastSeen, now)}`}
                 </span>
               </span>
-              <button
-                type="button"
-                onClick={() => void revoke(device)}
-                className="rounded border border-zinc-600 px-3 py-1 text-sm hover:bg-zinc-800"
-              >
-                Revoke
-              </button>
+              {pending === device.deviceId ? (
+                <span
+                  role="group"
+                  aria-label={`Confirm revoke ${device.name}`}
+                  className="flex items-center gap-2"
+                >
+                  <span className="text-sm text-zinc-300">
+                    Revoke {device.name}? This phone will need to pair again.
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => void revoke(device)}
+                    className="rounded border border-red-500 px-3 py-1 text-sm text-red-200 hover:bg-red-950"
+                  >
+                    Confirm
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setPending(cancelRevoke())}
+                    className="rounded border border-zinc-600 px-3 py-1 text-sm hover:bg-zinc-800"
+                  >
+                    Cancel
+                  </button>
+                </span>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setPending(requestRevoke(pending, device.deviceId))}
+                  className="rounded border border-zinc-600 px-3 py-1 text-sm hover:bg-zinc-800"
+                >
+                  Revoke
+                </button>
+              )}
             </li>
           ))}
         </ul>
