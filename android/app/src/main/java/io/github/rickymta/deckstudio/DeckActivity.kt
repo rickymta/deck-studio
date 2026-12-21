@@ -1,6 +1,11 @@
 package io.github.rickymta.deckstudio
 
 import android.app.Activity
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.os.BatteryManager
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.Typeface
@@ -18,6 +23,8 @@ import android.widget.Button
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
+import io.github.rickymta.deckstudio.alerts.BatteryMonitor
+import io.github.rickymta.deckstudio.alerts.Notifier
 import io.github.rickymta.deckstudio.alerts.ReminderStore
 import io.github.rickymta.deckstudio.alerts.Reminders
 import io.github.rickymta.deckstudio.net.AgentFinder
@@ -93,6 +100,11 @@ class DeckActivity : Activity() {
     /** True from connect() until the current connection reports onClosed. */
     private var live = false
     private var welcomed = false
+
+    private lateinit var batteryMonitor: BatteryMonitor
+    private val batteryReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) = onBatteryIntent(intent)
+    }
 
     /** An `alerts` message arrived on the current connection. */
     private var alertsThisConnection = false
@@ -224,6 +236,12 @@ class DeckActivity : Activity() {
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         store = PrefsAgentStore(getSharedPreferences(PrefsAgentStore.FILE, MODE_PRIVATE))
         finder = AgentFinder(this)
+        batteryMonitor = BatteryMonitor(
+            settings = { ReminderStore.of(this).alerts() },
+            notify = { title, body -> Notifier.battery(this, title, body) },
+            send = { pct, charging -> welcomed && conn?.battery(pct, charging) == true },
+        )
+        registerReceiver(batteryReceiver, IntentFilter(Intent.ACTION_BATTERY_CHANGED))?.let(::onBatteryIntent)
         loop = ReconnectLoop(
             policy,
             scheduler,
@@ -442,8 +460,20 @@ class DeckActivity : Activity() {
         }
     }
 
+    private fun onBatteryIntent(intent: Intent) {
+        val level = intent.getIntExtra(BatteryManager.EXTRA_LEVEL, -1)
+        val scale = intent.getIntExtra(BatteryManager.EXTRA_SCALE, -1)
+        if (level < 0 || scale <= 0) return
+        val status = intent.getIntExtra(BatteryManager.EXTRA_STATUS, -1)
+        val charging = intent.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) != 0 ||
+            status == BatteryManager.BATTERY_STATUS_CHARGING ||
+            status == BatteryManager.BATTERY_STATUS_FULL
+        batteryMonitor.onReading((level * 100 / scale).coerceIn(0, 100), charging)
+    }
+
     private fun onWelcomeUi() {
         welcomed = true
+        batteryMonitor.onWelcomed()
         alertsThisConnection = false
         icons.activate() // the encrypted session is up: icon requests may go out
         subscribed = false // a fresh session starts unsubscribed
@@ -538,6 +568,7 @@ class DeckActivity : Activity() {
         handler.removeCallbacksAndMessages(null)
         loop.cancel()
         grid.cancelAll()
+        unregisterReceiver(batteryReceiver)
         conn?.close()
         super.onDestroy()
     }

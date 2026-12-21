@@ -233,6 +233,14 @@ class DeckConnectionTest {
         assertEquals("""{"type":"todoSet","id":"a1b2c3","done":true}""", String(nextAgentSaw() as ByteArray))
     }
 
+    @Test fun battery_is_encrypted_binary() {
+        startPaired()
+        nextAgentSaw(); nextAgentSaw()
+        assertEquals("welcome:DESKTOP-DEV", nextEvent())
+        assertTrue(conn!!.battery(18, false))
+        assertEquals("""{"type":"battery","pct":18,"charging":false}""", String(nextAgentSaw() as ByteArray))
+    }
+
     @Test fun press_release_cancel_carry_pageId_and_iconGet_is_sent() {
         startPaired()
         nextAgentSaw(); nextAgentSaw()
@@ -387,6 +395,7 @@ class DeckConnectionTest {
         assertFalse(conn!!.press("copy"))
         assertFalse(conn!!.release("copy"))
         assertFalse(conn!!.ping())
+        assertFalse(conn!!.battery(18, false))
         assertNull(agentSaw.poll(300, TimeUnit.MILLISECONDS))
     }
 
