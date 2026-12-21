@@ -37,6 +37,7 @@ Sizes:
 | phone → agent | `cancel` | `buttonId`, `pageId?` | The finger on that button turned out to be a swipe: drop that press (encrypted phase only) |
 | phone → agent | `subscribe` | `stats` (bool) | Start/stop `stats` pushes for this session (encrypted phase only) |
 | phone → agent | `todoSet` | `id`, `done` | Mark a to-do done/undone (encrypted phase only) |
+| phone → agent | `battery` | `pct` (0–100), `charging` | After `welcome`; whenever `pct` or `charging` changes; `pct > 100` → `error badMessage`, connection stays (encrypted phase only) |
 | phone → agent | `ping` | `t` | Latency probe |
 | agent → phone | `paired` | `agentId` | `pair` accepted; the phone now derives the token |
 | agent → phone | `challenge` | `nonceS` | Reply to `hello` |
@@ -49,7 +50,8 @@ Sizes:
 | agent → phone | `statsHistory` | `intervalMs`, `points[]` (≤ 720 `StatsPoint`) | Once, when a session switches to `subscribe stats=true` |
 | agent → phone | `weather` | `place {name,country}`, `current {tempC,code,windKmh,isDay}`, `daily[5] {date,code,maxC,minC}`, `updatedAt` (ms) | After `layout` if data exists; on every successful refresh |
 | agent → phone | `weatherClear` | — | The weather place was cleared or changed; forget the cached weather (a new `weather` follows if there is one). Older phones ignore the unknown type |
-| agent → phone | `agenda` | `todos[]` | After `layout`; whenever the list changes |
+| agent → phone | `agenda` | `todos[]` (each `id`, `title`, `note`, `due`, optional `dueTime` `"HH:MM"` — only with `due`, `done`, `order`) | After `layout`; whenever the list changes |
+| agent → phone | `alerts` | `todoReminders`, `leadMinutes`, `dayTime` (`"HH:MM"`), `batteryAlerts`, `batteryFirst`, `batterySecond` | After `agenda`; whenever the settings change. Older phones ignore the unknown type |
 | agent → phone | `pong` | `t` | Reply to `ping` |
 | agent → phone | `error` | `code`, `message` | Request rejected (see error table) |
 

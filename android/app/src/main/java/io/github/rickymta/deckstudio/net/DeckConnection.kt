@@ -5,7 +5,9 @@ import io.github.rickymta.deckstudio.crypto.B64
 import io.github.rickymta.deckstudio.crypto.FrameCipher
 import io.github.rickymta.deckstudio.crypto.SessionCrypto
 import io.github.rickymta.deckstudio.protocol.Agenda
+import io.github.rickymta.deckstudio.protocol.Alerts
 import io.github.rickymta.deckstudio.protocol.Auth
+import io.github.rickymta.deckstudio.protocol.Battery
 import io.github.rickymta.deckstudio.protocol.Cancel
 import io.github.rickymta.deckstudio.protocol.Challenge
 import io.github.rickymta.deckstudio.protocol.ClientMessage
@@ -83,6 +85,7 @@ class DeckConnection(
         fun onWeather(m: Weather) {}
         fun onWeatherClear() {}
         fun onAgenda(m: Agenda) {}
+        fun onAlerts(m: Alerts) {}
         fun onIcon(m: Icon) {}
     }
 
@@ -123,6 +126,8 @@ class DeckConnection(
     fun subscribe(stats: Boolean): Boolean = sendEncrypted(Subscribe(stats))
 
     fun todoSet(id: String, done: Boolean): Boolean = sendEncrypted(TodoSet(id, done))
+
+    fun battery(pct: Int, charging: Boolean): Boolean = sendEncrypted(Battery(pct, charging))
 
     fun close() {
         socket?.close(1000, "bye")
@@ -249,6 +254,7 @@ class DeckConnection(
                 is Weather -> listener.onWeather(msg)
                 is WeatherClear -> listener.onWeatherClear()
                 is Agenda -> listener.onAgenda(msg)
+                is Alerts -> listener.onAlerts(msg)
                 is Icon -> listener.onIcon(msg)
                 else -> Unit
             }

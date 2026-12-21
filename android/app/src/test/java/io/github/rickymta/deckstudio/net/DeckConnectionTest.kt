@@ -218,7 +218,7 @@ class DeckConnectionTest {
         agentSocket!!.send(sealS2c(fixture("server.stats-nulls.json")))
         agentSocket!!.send(sealS2c(fixture("server.agenda.json")))
         assertEquals("stats:Generic CPU:null", nextEvent())
-        assertEquals("agenda:2", nextEvent())
+        assertEquals("agenda:3", nextEvent())
     }
 
     @Test fun cancel_subscribe_todoSet_are_encrypted_binary() {
@@ -266,7 +266,7 @@ class DeckConnectionTest {
         assertEquals("layout:0", nextEvent())
         agentSocket!!.send(sealS2c("""{"type":"futureThing","x":1}"""))
         agentSocket!!.send(sealS2c(fixture("server.agenda.json")))
-        assertEquals("agenda:2", nextEvent()) // connection survived, no close
+        assertEquals("agenda:3", nextEvent()) // connection survived, no close
         assertTrue(conn!!.ping())
     }
 

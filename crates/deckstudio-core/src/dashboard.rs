@@ -347,6 +347,7 @@ impl DashboardStore {
                 title,
                 note: note.to_string(),
                 due,
+                due_time: None,
                 done: false,
                 order,
             };

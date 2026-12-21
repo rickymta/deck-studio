@@ -384,6 +384,10 @@ fn handle_message(
                 Some(error(ErrorCode::BadMessage, "cannot update the todo"))
             }
         },
+        // Reporting to the desktop is wired in the battery task; for now only validate.
+        ClientMessage::Battery { pct, .. } => {
+            (pct > 100).then(|| error(ErrorCode::BadMessage, "battery percent out of range"))
+        }
     }
 }
 

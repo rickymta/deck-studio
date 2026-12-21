@@ -69,6 +69,11 @@ pub enum ClientMessage {
         id: String,
         done: bool,
     },
+    /// Phone battery level (encrypted phase only); `pct > 100` is a bad message.
+    Battery {
+        pct: u8,
+        charging: bool,
+    },
 }
 
 /// Messages sent by the agent.
@@ -105,6 +110,7 @@ pub enum ServerMessage {
     Agenda {
         todos: Vec<Todo>,
     },
+    Alerts(AlertSettings),
     Pong {
         t: u64,
     },
@@ -303,13 +309,45 @@ pub struct WeatherMessage {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Todo {
     pub id: String,
     pub title: String,
     pub note: String,
     pub due: Option<String>,
+    /// Optional `"HH:MM"`, only together with `due`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub due_time: Option<String>,
     pub done: bool,
     pub order: u32,
+}
+
+/// Lead times (minutes) a timed to-do reminder may use.
+pub const LEAD_CHOICES: [u16; 5] = [5, 15, 30, 60, 120];
+
+/// Reminder and battery-alert settings the agent keeps and pushes to the phone.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct AlertSettings {
+    pub todo_reminders: bool,
+    pub lead_minutes: u16,
+    pub day_time: String,
+    pub battery_alerts: bool,
+    pub battery_first: u8,
+    pub battery_second: u8,
+}
+
+impl Default for AlertSettings {
+    fn default() -> Self {
+        Self {
+            todo_reminders: true,
+            lead_minutes: 30,
+            day_time: "09:00".to_string(),
+            battery_alerts: true,
+            battery_first: 20,
+            battery_second: 10,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

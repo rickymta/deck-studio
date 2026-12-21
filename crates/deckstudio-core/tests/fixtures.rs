@@ -4,8 +4,8 @@ use std::path::Path;
 use deckstudio_core::deck::{TargetOs, default_deck};
 use deckstudio_core::protocol::ButtonMode;
 use deckstudio_core::protocol::{
-    ClientMessage, CpuStats, DiskStats, NetStats, RamStats, ServerMessage, StatsPoint,
-    StatsSnapshot,
+    AlertSettings, ClientMessage, CpuStats, DiskStats, NetStats, RamStats, ServerMessage,
+    StatsPoint, StatsSnapshot,
 };
 use serde_json::Value;
 
@@ -31,7 +31,7 @@ fn every_fixture_round_trips() {
         assert_eq!(again, original, "{name}");
         seen += 1;
     }
-    assert_eq!(seen, 24);
+    assert_eq!(seen, 26);
 }
 
 #[test]
@@ -123,4 +123,18 @@ fn layout_button_without_face_defaults() {
     let b: deckstudio_core::protocol::ButtonView = serde_json::from_str(json).unwrap();
     assert_eq!(b.face, deckstudio_core::protocol::FaceView::None);
     assert!(!b.on && !b.unavailable);
+}
+
+#[test]
+fn alert_settings_default_and_partial() {
+    let d: AlertSettings = serde_json::from_str("{}").unwrap();
+    assert_eq!(d, AlertSettings::default());
+    let p: AlertSettings = serde_json::from_str(r#"{"leadMinutes":5}"#).unwrap();
+    assert_eq!(
+        p,
+        AlertSettings {
+            lead_minutes: 5,
+            ..AlertSettings::default()
+        }
+    );
 }

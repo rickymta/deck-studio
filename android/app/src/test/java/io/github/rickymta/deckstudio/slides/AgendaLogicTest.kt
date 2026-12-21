@@ -8,7 +8,7 @@ import org.junit.Test
 
 class AgendaLogicTest {
     private fun todo(id: String, order: Long, done: Boolean = false, due: String? = null) =
-        Todo(id, "t$id", "", due, done, order)
+        Todo(id, "t$id", "", due, done = done, order = order)
 
     @Test fun orderBeyondIntRangeDecodes() {
         val m = io.github.rickymta.deckstudio.protocol.Protocol.decodeServer(
