@@ -142,6 +142,20 @@ export function validateAlerts(a: AlertSettings): string | null {
   return null
 }
 
+/**
+ * Merge one edit into the draft of the settings form. The draft always holds what the
+ * fields show; `error` is set while the whole draft is invalid, and then nothing may be
+ * saved. `save` is the draft to send when it is valid, otherwise `null`.
+ */
+export function applyAlertsDraft(
+  draft: AlertSettings,
+  patch: Partial<AlertSettings>,
+): { draft: AlertSettings; error: string | null; save: AlertSettings | null } {
+  const next = { ...draft, ...patch }
+  const error = validateAlerts(next)
+  return { draft: next, error, save: error ? null : next }
+}
+
 /** `"2026-12-23 14:30"` with a time, `"2026-12-23"` without, empty without a date. */
 export function formatDue(due: string | null, dueTime: string | null | undefined): string {
   if (!due) return ''

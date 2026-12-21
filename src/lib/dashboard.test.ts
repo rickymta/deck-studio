@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
+  applyAlertsDraft,
   canMove,
   canToggle,
   formatDue,
@@ -251,5 +252,40 @@ describe('formatDue', () => {
   })
   it('is empty without a date', () => {
     expect(formatDue(null, null)).toBe('')
+  })
+})
+
+describe('applyAlertsDraft', () => {
+  const base: AlertSettings = {
+    todoReminders: true,
+    leadMinutes: 30,
+    dayTime: '09:00',
+    batteryAlerts: true,
+    batteryFirst: 20,
+    batterySecond: 10,
+  }
+
+  it('does not save an invalid linked pair and keeps the error until the draft is valid', () => {
+    const a = applyAlertsDraft(base, { batterySecond: 30 })
+    expect(a.save).toBeNull()
+    expect(a.error).toBe(validateAlerts(a.draft))
+    // Raising "warn at" makes the draft valid as a whole: it carries the 30 the field shows.
+    const b = applyAlertsDraft(a.draft, { batteryFirst: 40 })
+    expect(b.error).toBeNull()
+    expect(b.save).toEqual({ ...base, batteryFirst: 40, batterySecond: 30 })
+  })
+
+  it('treats a cleared or half-typed number as invalid', () => {
+    const r = applyAlertsDraft(base, { batteryFirst: NaN })
+    expect(r.save).toBeNull()
+    expect(r.error).not.toBeNull()
+  })
+
+  it('treats an empty time as invalid', () => {
+    expect(applyAlertsDraft(base, { dayTime: '' }).save).toBeNull()
+  })
+
+  it('saves a valid single edit', () => {
+    expect(applyAlertsDraft(base, { leadMinutes: 60 }).save).toEqual({ ...base, leadMinutes: 60 })
   })
 })
