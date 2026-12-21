@@ -7,8 +7,15 @@ import org.junit.Assert.assertSame
 import org.junit.Test
 
 class AgendaLogicTest {
-    private fun todo(id: String, order: Int, done: Boolean = false, due: String? = null) =
+    private fun todo(id: String, order: Long, done: Boolean = false, due: String? = null) =
         Todo(id, "t$id", "", due, done, order)
+
+    @Test fun orderBeyondIntRangeDecodes() {
+        val m = io.github.rickymta.deckstudio.protocol.Protocol.decodeServer(
+            """{"type":"agenda","todos":[{"id":"a","title":"t","note":"","due":null,"done":false,"order":4294967295}]}""",
+        ) as io.github.rickymta.deckstudio.protocol.Agenda
+        assertEquals(4294967295L, m.todos[0].order)
+    }
 
     @Test fun undoneFirstThenByOrder() {
         val sorted = AgendaLogic.sorted(listOf(todo("a", 0, done = true), todo("b", 2), todo("c", 1), todo("d", 3, done = true)))

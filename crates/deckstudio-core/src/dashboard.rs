@@ -268,7 +268,12 @@ impl DashboardStore {
     ) -> Result<Todo, DashboardError> {
         let title = validate_todo(title, note, &due)?;
         self.mutate(DashboardEvent::Agenda, |d| {
-            let order = d.todos.iter().map(|t| t.order + 1).max().unwrap_or(0);
+            let order = d
+                .todos
+                .iter()
+                .map(|t| t.order.saturating_add(1))
+                .max()
+                .unwrap_or(0);
             let mut id = new_todo_id();
             while d.todos.iter().any(|t| t.id == id) {
                 id = new_todo_id();

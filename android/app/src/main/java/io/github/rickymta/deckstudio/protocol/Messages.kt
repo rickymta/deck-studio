@@ -201,7 +201,7 @@ data class Todo(
     val note: String,
     val due: String?,
     val done: Boolean,
-    val order: Int,
+    val order: Long,
 )
 
 @Serializable
