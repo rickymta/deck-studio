@@ -54,6 +54,9 @@ class DeckConnectionTest {
     @Volatile private var pairProofOk: Boolean? = null
     @Volatile private var macOk: Boolean? = null
 
+    /** What the fake agent does when it receives `pair`; true = reply `paired`. */
+    @Volatile private var pairBehavior: (WebSocket) -> Boolean = { true }
+    @Volatile private var forceAuthFailed = false
     /** What the fake agent does when it receives `hello`. */
     @Volatile private var helloBehavior: (WebSocket) -> Boolean = { true } // true = continue handshake
     /** What the fake agent does right after a correct `auth`. */
@@ -86,7 +89,7 @@ class DeckConnectionTest {
                     pairProofOk = B64.decode(m.proof)!!.contentEquals(
                         SessionCrypto.pairProof(secret, m.deviceId, B64.decode(m.nonce)!!),
                     )
-                    webSocket.send(Protocol.encodeServer(Paired(agentId)))
+                    if (pairBehavior(webSocket)) webSocket.send(Protocol.encodeServer(Paired(agentId)))
                 }
                 is Hello -> {
                     pairedEventSeenAtHello = "paired" in eventLog
@@ -97,6 +100,12 @@ class DeckConnectionTest {
                 }
                 is Auth -> {
                     macOk = B64.decode(m.mac)!!.contentEquals(SessionCrypto.authMac(token, nonceC!!, nonceS))
+                    if (macOk != true || forceAuthFailed) {
+                        // Like the Rust agent: plaintext error, then close; no welcome.
+                        webSocket.send("""{"type":"error","code":"authFailed","message":"Authentication failed"}""")
+                        webSocket.close(1008, "auth failed")
+                        return
+                    }
                     val (ck, sk) = SessionCrypto.sessionKeys(token, nonceC!!, nonceS)
                     c2s = FrameCipher(ck)
                     s2c = FrameCipher(sk)
@@ -206,15 +215,48 @@ class DeckConnectionTest {
     }
 
     @Test fun pairing_failed_reports_auth_rejected() {
-        helloBehavior = { true }
+        pairBehavior = { ws ->
+            ws.send("""{"type":"error","code":"pairingFailed","message":"Pairing failed"}""")
+            ws.close(1008, "pairing failed")
+            false
+        }
         start(Credentials.Pairing(secret, "Pixel 7"))
-        // Replace the agent's reply by closing instead of paired: simulated via a bad server below.
-        events.clear()
-        agentSocket!!.send("""{"type":"error","code":"pairingFailed","message":"Pairing failed"}""")
-        agentSocket!!.close(1008, "pairing failed")
-        val seen = generateSequence { events.poll(2, TimeUnit.SECONDS) }.takeWhile { true }.take(3).toList()
-        assertTrue(seen.toString(), "rejected:pairingFailed" in seen)
-        assertEquals(1, seen.count { it.startsWith("closed:") })
+        assertEquals("rejected:pairingFailed", nextEvent())
+        assertTrue(nextEvent().startsWith("closed:"))
+        assertNoMoreEvents()
+        assertTrue(Protocol.decodeClient(nextAgentSaw() as String) is io.github.rickymta.deckstudio.protocol.Pair)
+        assertNull("hello must not follow a rejected pair", agentSaw.poll(300, TimeUnit.MILLISECONDS))
+        assertFalse("onPaired must not be called", "paired" in eventLog)
+    }
+
+    @Test fun auth_failed_reports_auth_rejected() {
+        forceAuthFailed = true
+        startPaired()
+        assertEquals("rejected:authFailed", nextEvent())
+        assertTrue(nextEvent().startsWith("closed:"))
+        assertNoMoreEvents()
+    }
+
+    @Test fun wrong_token_reports_auth_failed_not_protocol_violation() {
+        start(Credentials.Paired(ByteArray(32) { 0x55 })) // a token the agent does not accept
+        assertEquals("rejected:authFailed", nextEvent())
+        val closed = nextEvent()
+        assertTrue(closed, closed.startsWith("closed:") && !closed.contains("protocol violation"))
+        assertNoMoreEvents()
+        assertEquals(false, macOk)
+    }
+
+    @Test fun frames_after_violation_reach_no_listener_callback() {
+        afterAuth = { ws ->
+            ws.send(sealS2c(Protocol.encodeServer(Welcome("DESKTOP-DEV", "0.2.0", agentId))))
+            ws.send("""{"type":"pong","t":1}""") // violation
+            // A genuine, valid encrypted frame right behind it.
+            ws.send(sealS2c("""{"type":"layout","pageId":"main","rows":1,"cols":1,"buttons":[]}"""))
+        }
+        startPaired()
+        assertEquals("welcome:DESKTOP-DEV", nextEvent())
+        assertEquals("closed:protocol violation", nextEvent())
+        assertNoMoreEvents()
     }
 
     @Test fun text_frame_after_auth_closes() {

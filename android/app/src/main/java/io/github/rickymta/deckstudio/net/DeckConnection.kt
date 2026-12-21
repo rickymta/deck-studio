@@ -68,7 +68,7 @@ class DeckConnection(
         fun onClosed(reason: String)
     }
 
-    private enum class Stage { AWAIT_PAIRED, AWAIT_CHALLENGE, AWAIT_WELCOME, READY }
+    private enum class Stage { AWAIT_PAIRED, AWAIT_CHALLENGE, AWAIT_WELCOME, READY, CLOSED }
 
     @Volatile private var socket: WebSocket? = null
     @Volatile private var ready = false
@@ -76,7 +76,7 @@ class DeckConnection(
     private val closedReported = AtomicBoolean(false)
 
     // Touched only from the socket listener thread, except where noted.
-    private var stage = Stage.AWAIT_CHALLENGE
+    @Volatile private var stage = Stage.AWAIT_CHALLENGE
     private var token: ByteArray? = null
     private var nonceC: ByteArray? = null
     private var s2c: FrameCipher? = null
@@ -111,13 +111,13 @@ class DeckConnection(
 
     private fun reportClosed(reason: String) {
         ready = false
+        stage = Stage.CLOSED
         if (closedReported.compareAndSet(false, true)) listener.onClosed(reason)
     }
 
     private fun violation(ws: WebSocket) {
-        ready = false
         reportClosed("protocol violation")
-        ws.close(1000, "protocol violation")
+        ws.cancel() // drop anything still in flight; nothing more may reach the listener
     }
 
     private fun sendHello(ws: WebSocket) {
@@ -146,9 +146,13 @@ class DeckConnection(
         }
 
         override fun onMessage(webSocket: WebSocket, text: String) {
-            // Plaintext is only legal during the handshake.
-            if (stage == Stage.AWAIT_WELCOME || stage == Stage.READY) return violation(webSocket)
-            when (val m = Protocol.decodeServer(text)) {
+            // Plaintext is only legal in the handshake. The encrypted phase starts at welcome
+            // (s2c #0), so a handshake `error` (e.g. authFailed) can still arrive after `auth`.
+            if (stage == Stage.CLOSED) return
+            if (stage == Stage.READY) return violation(webSocket)
+            val m = Protocol.decodeServer(text)
+            if (stage == Stage.AWAIT_WELCOME && m !is ErrorMsg) return violation(webSocket)
+            when (m) {
                 is ErrorMsg -> handshakeError(webSocket, m)
                 is Paired -> onPairedMsg(webSocket, m)
                 is Challenge -> onChallenge(webSocket, m)
@@ -162,6 +166,7 @@ class DeckConnection(
             } else {
                 listener.onServerError(m.code, m.message)
             }
+            stage = Stage.CLOSED
             ws.close(1000, m.code)
         }
 
@@ -187,6 +192,7 @@ class DeckConnection(
         }
 
         override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
+            if (stage == Stage.CLOSED) return
             val cipher = s2c
             if (cipher == null || (stage != Stage.AWAIT_WELCOME && stage != Stage.READY)) {
                 return violation(webSocket)
