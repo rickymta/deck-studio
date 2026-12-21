@@ -1,0 +1,93 @@
+package io.github.rickymta.deckstudio.alerts
+
+import android.content.Context
+import android.content.SharedPreferences
+import io.github.rickymta.deckstudio.protocol.Alerts
+import io.github.rickymta.deckstudio.protocol.Protocol
+import io.github.rickymta.deckstudio.protocol.Todo
+import kotlinx.serialization.builtins.ListSerializer
+import kotlinx.serialization.builtins.serializer
+
+/** Minimal string key-value seam so [ReminderStore] runs in JVM tests. `null` removes the key. */
+interface KeyValue {
+    fun getString(k: String): String?
+    fun putString(k: String, v: String?)
+}
+
+class PrefsKeyValue(private val prefs: SharedPreferences) : KeyValue {
+    override fun getString(k: String): String? = prefs.getString(k, null)
+
+    // Synchronous: a fired mark must survive process death right after it is written.
+    override fun putString(k: String, v: String?) {
+        prefs.edit().apply { if (v == null) remove(k) else putString(k, v) }.commit()
+    }
+}
+
+/**
+ * The last agenda and alert settings from the agent plus the reminders already fired. Kept across
+ * disconnects (offline reminders); everything is dropped when a different agent shows up or on
+ * [wipe]. Unreadable JSON reads as empty/default.
+ */
+class ReminderStore(private val kv: KeyValue) {
+    private val todoList = ListSerializer(Todo.serializer())
+    private val stringList = ListSerializer(String.serializer())
+
+    fun agentId(): String? = kv.getString(AGENT_ID)
+
+    fun todos(): List<Todo> = decode(TODOS, todoList) ?: emptyList()
+
+    fun alerts(): Alerts = decode(ALERTS, Alerts.serializer()) ?: Alerts()
+
+    fun fired(): Set<String> = decode(FIRED, stringList)?.toSet() ?: emptySet()
+
+    fun saveAgenda(agentId: String, todos: List<Todo>) {
+        adopt(agentId)
+        kv.putString(TODOS, Protocol.json.encodeToString(todoList, todos))
+    }
+
+    fun saveAlerts(agentId: String, a: Alerts) {
+        adopt(agentId)
+        kv.putString(ALERTS, Protocol.json.encodeToString(Alerts.serializer(), a))
+    }
+
+    fun saveFired(s: Set<String>) {
+        kv.putString(FIRED, Protocol.json.encodeToString(stringList, s.sorted()))
+    }
+
+    fun wipe() {
+        for (k in arrayOf(AGENT_ID, TODOS, ALERTS, FIRED)) kv.putString(k, null)
+    }
+
+    /** Whether the notification permission prompt was already shown; survives [wipe]. */
+    fun notifAsked(): Boolean = kv.getString(NOTIF_ASKED) == "1"
+
+    fun markNotifAsked() = kv.putString(NOTIF_ASKED, "1")
+
+    /** Data from another agent must never leak into this one's reminders. */
+    private fun adopt(agentId: String) {
+        if (kv.getString(AGENT_ID) == agentId) return
+        wipe()
+        kv.putString(AGENT_ID, agentId)
+    }
+
+    private fun <T> decode(key: String, ser: kotlinx.serialization.KSerializer<T>): T? {
+        val raw = kv.getString(key) ?: return null
+        return try {
+            Protocol.json.decodeFromString(ser, raw)
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    companion object {
+        const val FILE = "reminders"
+        private const val AGENT_ID = "agentId"
+        private const val TODOS = "todos"
+        private const val ALERTS = "alerts"
+        private const val FIRED = "fired"
+        private const val NOTIF_ASKED = "notifAsked"
+
+        fun of(context: Context): ReminderStore =
+            ReminderStore(PrefsKeyValue(context.applicationContext.getSharedPreferences(FILE, Context.MODE_PRIVATE)))
+    }
+}

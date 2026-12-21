@@ -18,6 +18,7 @@ import android.widget.Button
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
+import io.github.rickymta.deckstudio.alerts.Reminders
 import io.github.rickymta.deckstudio.net.AgentFinder
 import io.github.rickymta.deckstudio.net.Credentials
 import io.github.rickymta.deckstudio.net.DeckConnection
@@ -29,6 +30,7 @@ import io.github.rickymta.deckstudio.pairing.AgentSession
 import io.github.rickymta.deckstudio.pairing.PairingUri
 import io.github.rickymta.deckstudio.pairing.PrefsAgentStore
 import io.github.rickymta.deckstudio.protocol.Agenda
+import io.github.rickymta.deckstudio.protocol.Alerts
 import io.github.rickymta.deckstudio.protocol.Icon
 import io.github.rickymta.deckstudio.protocol.Layout
 import io.github.rickymta.deckstudio.protocol.Screen
@@ -183,7 +185,18 @@ class DeckActivity : Activity() {
 
         override fun onWeatherClear() = runOnUiThread { if (current()) agenda.setWeather(null) }
 
-        override fun onAgenda(m: Agenda) = runOnUiThread { if (current()) agenda.setAgenda(m) }
+        override fun onAgenda(m: Agenda) = runOnUiThread {
+            if (!current()) return@runOnUiThread
+            agenda.setAgenda(m)
+            store.load()?.let { Reminders.onAgenda(this@DeckActivity, it.agentId, m.todos) }
+            Reminders.maybeRequestPermission(this@DeckActivity)
+        }
+
+        override fun onAlerts(m: Alerts) = runOnUiThread {
+            if (!current()) return@runOnUiThread
+            store.load()?.let { Reminders.onAlerts(this@DeckActivity, it.agentId, m) }
+            Reminders.maybeRequestPermission(this@DeckActivity)
+        }
 
         override fun onClosed(reason: String) = runOnUiThread { if (current()) handleClosed() }
     }
@@ -261,7 +274,10 @@ class DeckActivity : Activity() {
         details = DetailsSlide(this)
         agenda = AgendaSlide(this).apply {
             canToggle = { welcomed && conn != null }
-            onToggle = { id, done -> conn?.todoSet(id, done) }
+            onToggle = { id, done ->
+                conn?.todoSet(id, done)
+                Reminders.onTodoTick(this@DeckActivity, id, done)
+            }
         }
         pager = SlidePager(this).apply {
             onSwipeStart = { grid.cancelForSwipe() }
