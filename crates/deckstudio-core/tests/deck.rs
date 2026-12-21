@@ -102,11 +102,12 @@ fn slot_zero_on_folder_rejected() {
 #[test]
 fn cycle_rejected() {
     let d = deck(vec![
+        page("r", None, vec![]),
         page("a", Some("b"), vec![]),
         page("b", Some("a"), vec![]),
     ]);
     assert!(matches!(d.validate(), Err(DeckError::Cycle(_))));
-    let own = deck(vec![page("a", Some("a"), vec![])]);
+    let own = deck(vec![page("r", None, vec![]), page("a", Some("a"), vec![])]);
     assert!(matches!(own.validate(), Err(DeckError::Cycle(_))));
 }
 
@@ -314,4 +315,155 @@ fn json_roundtrip_matches_spec_example() {
     })
     .unwrap();
     assert_eq!(v, serde_json::json!({"type":"media","key":"playPause"}));
+}
+
+#[test]
+fn url_rejects_whitespace_controls_and_missing_host() {
+    for bad in [
+        " https://x",
+        "https://x ",
+        "https://x\r\n",
+        "https://x/a b",
+        "https://x\t",
+        "https://x\u{0}",
+        "https://x\u{7f}",
+        "http:///",
+        "https://#",
+        "https://?x",
+        "https:///path",
+        "JavaScript:alert(1)",
+    ] {
+        let d = single(btn("a", 0, ActionDef::Url { url: bad.into() }));
+        assert!(
+            matches!(d.validate(), Err(DeckError::BadUrl { .. })),
+            "{bad:?}"
+        );
+    }
+    for ok in [
+        "HTTPS://Example.com/a?b#c",
+        "http://x",
+        "https://x?q",
+        "https://x#f",
+    ] {
+        single(btn("a", 0, ActionDef::Url { url: ok.into() }))
+            .validate()
+            .unwrap_or_else(|e| panic!("{ok}: {e}"));
+    }
+}
+
+#[test]
+fn glyph_total_length_capped_at_32_chars() {
+    let glyph = |t: &str| {
+        let mut b = btn("a", 0, hk("ctrl+c"));
+        b.face = Face::Glyph { text: t.into() };
+        single(b).validate()
+    };
+    // A ZWJ chain counts as one symbol but is still bounded by raw length.
+    let long = format!("👨{}", "\u{200D}👩".repeat(20));
+    assert!(matches!(glyph(&long), Err(DeckError::BadGlyph { .. })));
+    let ok = format!("A{}", "\u{FE0F}".repeat(31)); // 32 chars
+    glyph(&ok).unwrap();
+    let over = format!("A{}", "\u{FE0F}".repeat(32)); // 33 chars
+    assert!(matches!(glyph(&over), Err(DeckError::BadGlyph { .. })));
+}
+
+#[test]
+fn home_must_not_be_a_folder() {
+    let d = DeckConfig {
+        version: 1,
+        home: "sub".into(),
+        pages: vec![
+            page("main", None, vec![]),
+            page("sub", Some("main"), vec![]),
+        ],
+    };
+    assert_eq!(d.validate(), Err(DeckError::HomeIsFolder("sub".into())));
+}
+
+#[test]
+fn back_op_must_not_have_target() {
+    let with_target = single(btn("a", 0, goto(PageOp::Back, "main")));
+    assert!(matches!(
+        with_target.validate(),
+        Err(DeckError::BackHasTarget { .. })
+    ));
+    single(btn(
+        "a",
+        0,
+        ActionDef::Page {
+            op: PageOp::Back,
+            target: None,
+        },
+    ))
+    .validate()
+    .unwrap();
+}
+
+#[test]
+fn cycle_not_through_checked_page_rejected() {
+    // c -> a, a -> b, b -> a: c itself is not on the cycle.
+    let d = DeckConfig {
+        version: 1,
+        home: "r".into(),
+        pages: vec![
+            page("r", None, vec![]),
+            page("c", Some("a"), vec![]),
+            page("a", Some("b"), vec![]),
+            page("b", Some("a"), vec![]),
+        ],
+    };
+    assert!(matches!(d.validate(), Err(DeckError::Cycle(_))));
+}
+
+#[test]
+fn long_chain_is_valid() {
+    let mut pages = vec![page("p0", None, vec![])];
+    for i in 1..=20 {
+        pages.push(page(&format!("p{i}"), Some(&format!("p{}", i - 1)), vec![]));
+    }
+    deck(pages).validate().unwrap();
+}
+
+#[test]
+fn to_layout_unknown_page_falls_back_to_home() {
+    let d = deck(vec![page("main", None, vec![btn("a", 0, hk("ctrl+c"))])]);
+    let l = d.to_layout("nope", &|_| None);
+    assert_eq!(l.page_id, "main");
+    assert_eq!(l.buttons.len(), 1);
+}
+
+#[test]
+fn reserved_id_rejected() {
+    let d = single(btn(BACK_ID, 1, hk("ctrl+c")));
+    assert_eq!(d.validate(), Err(DeckError::ReservedId(BACK_ID.into())));
+}
+
+#[test]
+fn bad_grid_rejected() {
+    for (rows, cols) in [(0, 5), (3, 0), (9, 5), (3, 9)] {
+        let mut p = page("main", None, vec![]);
+        p.rows = rows;
+        p.cols = cols;
+        assert!(
+            matches!(deck(vec![p]).validate(), Err(DeckError::BadGrid { .. })),
+            "{rows}x{cols}"
+        );
+    }
+}
+
+#[test]
+fn bad_volume_rejected() {
+    let sound = |volume| {
+        single(btn(
+            "a",
+            0,
+            ActionDef::Sound {
+                hash: "0123456789abcdef".into(),
+                volume,
+            },
+        ))
+        .validate()
+    };
+    sound(100).unwrap();
+    assert!(matches!(sound(101), Err(DeckError::BadVolume { .. })));
 }

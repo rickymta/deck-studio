@@ -13,6 +13,8 @@ use crate::protocol::{ButtonMode, ButtonView, FaceView, LayoutMessage};
 pub const BACK_ID: &str = "__back";
 const BACK_BG: &str = "#374151";
 const GLYPH_MAX: usize = 4;
+/// Hard cap on the raw glyph string, so a ZWJ chain cannot smuggle in a long text.
+const GLYPH_MAX_CHARS: usize = 32;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -116,6 +118,8 @@ pub enum DeckError {
     NoPages,
     #[error("home page `{0}` does not exist")]
     MissingHome(String),
+    #[error("home page `{0}` must not be a folder")]
+    HomeIsFolder(String),
     #[error("duplicate page id `{0}`")]
     DuplicatePage(String),
     #[error("page `{page}`: grid {rows}x{cols} is outside 1..=8")]
@@ -156,6 +160,8 @@ pub enum DeckError {
     BadVolume { button: String, volume: u8 },
     #[error("button `{button}`: page action needs a target")]
     PageTargetRequired { button: String },
+    #[error("button `{button}`: `back` must not have a target")]
+    BackHasTarget { button: String },
     #[error("button `{button}`: target page `{target}` does not exist")]
     MissingTarget { button: String, target: String },
     #[error("button `{button}`: `open` target `{target}` is not a folder")]
@@ -213,6 +219,24 @@ fn glyph_len(s: &str) -> usize {
     count
 }
 
+/// Strict `http(s)` URL check on the stored string: no whitespace or control
+/// characters anywhere (nothing is trimmed), and a non-empty authority right
+/// after the scheme, before any of `/ ? #`.
+fn is_valid_url(url: &str) -> bool {
+    if url.chars().any(|c| c.is_whitespace() || c.is_control()) {
+        return false;
+    }
+    let lower = url.to_ascii_lowercase();
+    let Some(rest) = lower
+        .strip_prefix("https://")
+        .or_else(|| lower.strip_prefix("http://"))
+    else {
+        return false;
+    };
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+    !authority.is_empty()
+}
+
 fn back_button() -> &'static ButtonDef {
     static BACK: OnceLock<ButtonDef> = OnceLock::new();
     BACK.get_or_init(|| ButtonDef {
@@ -260,8 +284,12 @@ impl DeckConfig {
                 return Err(DeckError::DuplicatePage(p.id.clone()));
             }
         }
-        if !pages.contains_key(self.home.as_str()) {
-            return Err(DeckError::MissingHome(self.home.clone()));
+        match pages.get(self.home.as_str()) {
+            None => return Err(DeckError::MissingHome(self.home.clone())),
+            Some(home) if home.parent.is_some() => {
+                return Err(DeckError::HomeIsFolder(self.home.clone()));
+            }
+            Some(_) => {}
         }
         for p in &self.pages {
             if let Some(parent) = &p.parent
@@ -342,7 +370,7 @@ impl DeckConfig {
             }
             if let Face::Glyph { text } = &b.face {
                 let n = glyph_len(text);
-                if !(1..=GLYPH_MAX).contains(&n) {
+                if !(1..=GLYPH_MAX).contains(&n) || text.chars().count() > GLYPH_MAX_CHARS {
                     return Err(DeckError::BadGlyph {
                         button: b.id.clone(),
                     });
@@ -363,11 +391,7 @@ impl DeckConfig {
                 })?;
             }
             ActionDef::Url { url } => {
-                let lower = url.trim().to_ascii_lowercase();
-                let rest = lower
-                    .strip_prefix("https://")
-                    .or_else(|| lower.strip_prefix("http://"));
-                if rest.is_none_or(str::is_empty) {
+                if !is_valid_url(url) {
                     return Err(DeckError::BadUrl {
                         button: b.id.clone(),
                         url: url.clone(),
@@ -381,6 +405,14 @@ impl DeckConfig {
                 return Err(DeckError::BadVolume {
                     button: b.id.clone(),
                     volume: *volume,
+                });
+            }
+            ActionDef::Page {
+                op: PageOp::Back,
+                target: Some(_),
+            } => {
+                return Err(DeckError::BackHasTarget {
+                    button: b.id.clone(),
                 });
             }
             ActionDef::Page {
