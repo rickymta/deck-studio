@@ -30,6 +30,8 @@ type HmacSha256 = Hmac<Sha256>;
 pub enum CryptoError {
     #[error("frame could not be decrypted")]
     Decrypt,
+    #[error("frame could not be encrypted")]
+    Encrypt,
     #[error("frame counter exhausted")]
     CounterExhausted,
 }
@@ -136,7 +138,7 @@ impl FrameCipher {
                     aad: FRAME_AAD,
                 },
             )
-            .map_err(|_| CryptoError::Decrypt)?;
+            .map_err(|_| CryptoError::Encrypt)?;
         self.counter = next;
         Ok(out)
     }

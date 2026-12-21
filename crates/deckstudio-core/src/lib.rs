@@ -6,6 +6,7 @@ pub mod dispatcher;
 pub mod input;
 pub mod keys;
 pub mod layout;
+pub mod netfilter;
 pub mod pairing;
 pub mod protocol;
 pub mod server;
