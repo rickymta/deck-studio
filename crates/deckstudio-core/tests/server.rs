@@ -253,6 +253,30 @@ async fn v1_hello_gets_unsupported_protocol_and_close() {
     assert_eq!(h.state.connected(), 0);
 }
 
+/// The literal phase-1 `client.hello.json` (no `nonceC`): a real v1 client must get
+/// `unsupportedProtocol`, not `helloRequired`.
+const PHASE1_HELLO: &str = r#"{"type":"hello","protocol":1,"deviceId":"7d9f3c2e-1b4a-4c8e-9f00-2a6b5d1e3c47","appVersion":"0.1.0","screen":{"width":1280,"height":720}}"#;
+
+#[tokio::test]
+async fn literal_phase1_hello_gets_unsupported_protocol_and_close() {
+    let h = start().await;
+    let mut ws = connect(&h.url).await;
+    ws.send(Message::text(PHASE1_HELLO)).await.unwrap();
+    expect_error(&mut ws, ErrorCode::UnsupportedProtocol).await;
+    assert_eq!(h.state.connected(), 0);
+}
+
+#[tokio::test]
+async fn protocol2_hello_without_nonce_c_is_bad_message_and_close() {
+    let h = start().await;
+    h.pair_phone("dev1").await;
+    let mut ws = connect(&h.url).await;
+    let hello = r#"{"type":"hello","protocol":2,"deviceId":"dev1","appVersion":"0.1.0","screen":{"width":1280,"height":720}}"#;
+    ws.send(Message::text(hello)).await.unwrap();
+    expect_error(&mut ws, ErrorCode::BadMessage).await;
+    assert_eq!(h.state.connected(), 0);
+}
+
 #[tokio::test]
 async fn unknown_device_gets_unknown_device_and_close() {
     let h = start().await;

@@ -30,6 +30,8 @@ pub enum ClientMessage {
         device_id: String,
         app_version: String,
         screen: Screen,
+        /// Absent in phase-1 hellos; the protocol check rejects those first.
+        #[serde(default)]
         nonce_c: String,
     },
     Auth {

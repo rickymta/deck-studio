@@ -2,7 +2,8 @@
 
 WebSocket at `GET /ws` (default port `8787`, override with `DECKSTUDIO_PORT`). Every message is a
 JSON object with a `type` field; field names are camelCase. `PROTOCOL_VERSION = 2`. A client that
-sends `hello` with `protocol: 1` receives `error unsupportedProtocol` and is disconnected.
+sends `hello` with `protocol: 1` (the phase-1 hello has no `nonceC`) receives
+`error unsupportedProtocol` and is disconnected; the protocol version is checked before `nonceC`.
 Unknown `type` values must be ignored by the phone app.
 
 The files in [`fixtures/`](fixtures/) are the shared contract: both the Rust agent and the

@@ -53,4 +53,5 @@ Notes on the agent:
 - Tray: closing the window keeps the agent running in the system tray (tooltip shows the connection
   count; menu: Open DeckStudio, Add device…, Quit). Use **Quit** to stop it. An option starts it with the system.
 - Protocol v2 is not compatible with phase 1: after upgrading, the phone app must be **paired again**
-  (a v1 client gets `unsupportedProtocol`).
+  (a real v1 hello, which has no `nonceC`, gets `unsupportedProtocol`; covered by
+  `literal_phase1_hello_gets_unsupported_protocol_and_close`).
