@@ -220,7 +220,7 @@ fn validate_alerts(a: &AlertSettings) -> Result<(), DashboardError> {
 }
 
 /// Strict `YYYY-MM-DD` that is a real calendar date.
-fn is_valid_date(s: &str) -> bool {
+pub fn is_valid_date(s: &str) -> bool {
     let b = s.as_bytes();
     if b.len() != 10 || b[4] != b'-' || b[7] != b'-' {
         return false;

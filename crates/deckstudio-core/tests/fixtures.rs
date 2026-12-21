@@ -16,8 +16,8 @@ fn every_fixture_round_trips() {
     for entry in fs::read_dir(&dir).unwrap() {
         let path = entry.unwrap().path();
         let name = path.file_name().unwrap().to_string_lossy().into_owned();
-        if name == "crypto.vectors.json" {
-            continue; // cross-language crypto vectors, checked in tests/crypto.rs
+        if name == "crypto.vectors.json" || name == "alerts.cases.json" {
+            continue; // not messages: crypto vectors (tests/crypto.rs), alert rule cases (tests/alerts.rs)
         }
         let original: Value = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
         let again = if name.starts_with("client.") {

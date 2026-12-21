@@ -1,0 +1,282 @@
+{
+  "reminders": [
+    {
+      "name": "date-only day before at 09:00",
+      "todos": [{"id": "a", "title": "Pay rent", "note": "", "due": "2026-12-24", "done": false, "order": 0}],
+      "fired": [],
+      "now": "2026-12-23T09:00",
+      "expect": [{"todoId": "a", "kind": "dayBefore", "title": "Due tomorrow: Pay rent", "body": "", "mark": ["a|2026-12-24||dayBefore"]}],
+      "next": "2026-12-24T09:00"
+    },
+    {
+      "name": "date-only before the day-before point → nothing",
+      "todos": [{"id": "a", "title": "Pay rent", "note": "", "due": "2026-12-24", "done": false, "order": 0}],
+      "fired": [],
+      "now": "2026-12-23T08:59",
+      "expect": [],
+      "next": "2026-12-23T09:00"
+    },
+    {
+      "name": "date-only due day at 09:00",
+      "todos": [{"id": "a", "title": "Pay rent", "note": "Bring the contract\nsecond line", "due": "2026-12-23", "done": false, "order": 0}],
+      "fired": ["a|2026-12-23||dayBefore"],
+      "now": "2026-12-23T09:00",
+      "expect": [{"todoId": "a", "kind": "dueDay", "title": "Due today: Pay rent", "body": "Bring the contract", "mark": ["a|2026-12-23||dayBefore", "a|2026-12-23||dueDay"]}],
+      "next": null
+    },
+    {
+      "name": "catch-up on due day fires only dueDay and marks dayBefore",
+      "todos": [{"id": "a", "title": "Pay rent", "note": "", "due": "2026-12-23", "done": false, "order": 0}],
+      "fired": [],
+      "now": "2026-12-23T11:00",
+      "expect": [{"todoId": "a", "kind": "dueDay", "title": "Due today: Pay rent", "body": "", "mark": ["a|2026-12-23||dayBefore", "a|2026-12-23||dueDay"]}],
+      "next": null
+    },
+    {
+      "name": "past deadline → nothing",
+      "todos": [{"id": "a", "title": "Pay rent", "note": "", "due": "2026-12-22", "done": false, "order": 0}],
+      "fired": [],
+      "now": "2026-12-23T00:00",
+      "expect": [],
+      "next": null
+    },
+    {
+      "name": "custom dayTime 18:30",
+      "settings": {"dayTime": "18:30"},
+      "todos": [{"id": "a", "title": "Call mum", "note": "", "due": "2026-12-24", "done": false, "order": 0}],
+      "fired": [],
+      "now": "2026-12-23T18:30",
+      "expect": [{"todoId": "a", "kind": "dayBefore", "title": "Due tomorrow: Call mum", "body": "", "mark": ["a|2026-12-24||dayBefore"]}],
+      "next": "2026-12-24T18:30"
+    },
+    {
+      "name": "timed lead 30 min",
+      "todos": [{"id": "a", "title": "Standup", "note": "", "due": "2026-12-23", "dueTime": "14:30", "done": false, "order": 0}],
+      "fired": [],
+      "now": "2026-12-23T14:00",
+      "expect": [{"todoId": "a", "kind": "lead", "title": "Due in 30 min: Standup", "body": "Today at 14:30", "mark": ["a|2026-12-23|14:30|lead"]}],
+      "next": null
+    },
+    {
+      "name": "timed before the lead point → nothing",
+      "todos": [{"id": "a", "title": "Standup", "note": "", "due": "2026-12-23", "dueTime": "14:30", "done": false, "order": 0}],
+      "fired": [],
+      "now": "2026-12-23T13:59",
+      "expect": [],
+      "next": "2026-12-23T14:00"
+    },
+    {
+      "name": "timed late within grace",
+      "todos": [{"id": "a", "title": "Standup", "note": "", "due": "2026-12-23", "dueTime": "14:30", "done": false, "order": 0}],
+      "fired": [],
+      "now": "2026-12-23T14:40",
+      "expect": [{"todoId": "a", "kind": "lead", "title": "Due now: Standup", "body": "Was due at 14:30", "mark": ["a|2026-12-23|14:30|lead"]}],
+      "next": null
+    },
+    {
+      "name": "timed late but still before due shows remaining minutes",
+      "todos": [{"id": "a", "title": "Standup", "note": "", "due": "2026-12-23", "dueTime": "14:30", "done": false, "order": 0}],
+      "fired": [],
+      "now": "2026-12-23T14:18",
+      "expect": [{"todoId": "a", "kind": "lead", "title": "Due in 12 min: Standup", "body": "Today at 14:30", "mark": ["a|2026-12-23|14:30|lead"]}],
+      "next": null
+    },
+    {
+      "name": "timed after grace → nothing",
+      "todos": [{"id": "a", "title": "Standup", "note": "", "due": "2026-12-23", "dueTime": "14:30", "done": false, "order": 0}],
+      "fired": [],
+      "now": "2026-12-23T14:45",
+      "expect": [],
+      "next": null
+    },
+    {
+      "name": "timed 00:10 from previous evening",
+      "todos": [{"id": "a", "title": "Backup", "note": "", "due": "2026-12-24", "dueTime": "00:10", "done": false, "order": 0}],
+      "fired": [],
+      "now": "2026-12-23T23:40",
+      "expect": [{"todoId": "a", "kind": "lead", "title": "Due in 30 min: Backup", "body": "Tomorrow at 00:10", "mark": ["a|2026-12-24|00:10|lead"]}],
+      "next": null
+    },
+    {
+      "name": "timed lead 120 across midnight says Tomorrow",
+      "settings": {"leadMinutes": 120},
+      "todos": [{"id": "a", "title": "Flight", "note": "", "due": "2026-12-26", "dueTime": "01:00", "done": false, "order": 0}],
+      "fired": [],
+      "now": "2026-12-25T23:00",
+      "expect": [{"todoId": "a", "kind": "lead", "title": "Due in 2 h: Flight", "body": "Tomorrow at 01:00", "mark": ["a|2026-12-26|01:00|lead"]}],
+      "next": null
+    },
+    {
+      "name": "lead 120 → \"Due in 2 h\"",
+      "settings": {"leadMinutes": 120},
+      "todos": [{"id": "a", "title": "Dentist", "note": "", "due": "2026-12-23", "dueTime": "15:00", "done": false, "order": 0}],
+      "fired": [],
+      "now": "2026-12-23T13:00",
+      "expect": [{"todoId": "a", "kind": "lead", "title": "Due in 2 h: Dentist", "body": "Today at 15:00", "mark": ["a|2026-12-23|15:00|lead"]}],
+      "next": null
+    },
+    {
+      "name": "lead 60 → \"Due in 1 h\"",
+      "settings": {"leadMinutes": 60},
+      "todos": [{"id": "a", "title": "Dentist", "note": "", "due": "2026-12-23", "dueTime": "15:00", "done": false, "order": 0}],
+      "fired": [],
+      "now": "2026-12-23T14:00",
+      "expect": [{"todoId": "a", "kind": "lead", "title": "Due in 1 h: Dentist", "body": "Today at 15:00", "mark": ["a|2026-12-23|15:00|lead"]}],
+      "next": null
+    },
+    {
+      "name": "lead 120 seen late at 13:45 for 15:00 → \"Due in 1 h 15 min\"",
+      "settings": {"leadMinutes": 120},
+      "todos": [{"id": "a", "title": "Dentist", "note": "", "due": "2026-12-23", "dueTime": "15:00", "done": false, "order": 0}],
+      "fired": [],
+      "now": "2026-12-23T13:45",
+      "expect": [{"todoId": "a", "kind": "lead", "title": "Due in 1 h 15 min: Dentist", "body": "Today at 15:00", "mark": ["a|2026-12-23|15:00|lead"]}],
+      "next": null
+    },
+    {
+      "name": "done → nothing",
+      "todos": [{"id": "a", "title": "Pay rent", "note": "", "due": "2026-12-23", "done": true, "order": 0}],
+      "fired": [],
+      "now": "2026-12-23T11:00",
+      "expect": [],
+      "next": null
+    },
+    {
+      "name": "no due → nothing",
+      "todos": [{"id": "a", "title": "Someday", "note": "", "due": null, "done": false, "order": 0}],
+      "fired": [],
+      "now": "2026-12-23T11:00",
+      "expect": [],
+      "next": null
+    },
+    {
+      "name": "reminders off → nothing",
+      "settings": {"todoReminders": false},
+      "todos": [{"id": "a", "title": "Pay rent", "note": "", "due": "2026-12-23", "done": false, "order": 0}],
+      "fired": [],
+      "now": "2026-12-23T11:00",
+      "expect": [],
+      "next": null
+    },
+    {
+      "name": "already fired → nothing",
+      "todos": [{"id": "a", "title": "Standup", "note": "", "due": "2026-12-23", "dueTime": "14:30", "done": false, "order": 0}],
+      "fired": ["a|2026-12-23|14:30|lead"],
+      "now": "2026-12-23T14:10",
+      "expect": [],
+      "next": null
+    },
+    {
+      "name": "date changed re-arms",
+      "todos": [{"id": "a", "title": "Pay rent", "note": "", "due": "2026-12-25", "done": false, "order": 0}],
+      "fired": ["a|2026-12-23||dayBefore", "a|2026-12-23||dueDay"],
+      "now": "2026-12-24T09:00",
+      "expect": [{"todoId": "a", "kind": "dayBefore", "title": "Due tomorrow: Pay rent", "body": "", "mark": ["a|2026-12-25||dayBefore"]}],
+      "next": "2026-12-25T09:00"
+    },
+    {
+      "name": "day before across year end",
+      "todos": [{"id": "a", "title": "New year", "note": "", "due": "2027-01-01", "done": false, "order": 0}],
+      "fired": [],
+      "now": "2026-12-31T09:00",
+      "expect": [{"todoId": "a", "kind": "dayBefore", "title": "Due tomorrow: New year", "body": "", "mark": ["a|2027-01-01||dayBefore"]}],
+      "next": "2027-01-01T09:00"
+    },
+    {
+      "name": "day before across month end",
+      "todos": [{"id": "a", "title": "Rent", "note": "", "due": "2026-03-01", "done": false, "order": 0}],
+      "fired": [],
+      "now": "2026-02-28T09:00",
+      "expect": [{"todoId": "a", "kind": "dayBefore", "title": "Due tomorrow: Rent", "body": "", "mark": ["a|2026-03-01||dayBefore"]}],
+      "next": "2026-03-01T09:00"
+    },
+    {
+      "name": "leap day",
+      "todos": [{"id": "a", "title": "Leap", "note": "", "due": "2028-02-29", "done": false, "order": 0}],
+      "fired": [],
+      "now": "2028-02-28T09:00",
+      "expect": [{"todoId": "a", "kind": "dayBefore", "title": "Due tomorrow: Leap", "body": "", "mark": ["a|2028-02-29||dayBefore"]}],
+      "next": "2028-02-29T09:00"
+    },
+    {
+      "name": "long title and note truncated",
+      "todos": [{"id": "a", "title": "012345678901234567890123456789012345678901234567890123456789ABCDEFGHIJ", "note": "  abcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghij  \nsecond line", "due": "2026-12-23", "dueTime": "14:30", "done": false, "order": 0}],
+      "fired": [],
+      "now": "2026-12-23T14:00",
+      "expect": [{"todoId": "a", "kind": "lead", "title": "Due in 30 min: 01234567890123456789012345678901234567890123456789012345678…", "body": "Today at 14:30 · abcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghi…", "mark": ["a|2026-12-23|14:30|lead"]}],
+      "next": null
+    },
+    {
+      "name": "title of exactly 60 chars and note of exactly 80 chars are kept",
+      "todos": [{"id": "a", "title": "012345678901234567890123456789012345678901234567890123456789", "note": "abcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghij", "due": "2026-12-23", "done": false, "order": 0}],
+      "fired": [],
+      "now": "2026-12-23T09:00",
+      "expect": [{"todoId": "a", "kind": "dueDay", "title": "Due today: 012345678901234567890123456789012345678901234567890123456789", "body": "abcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghij", "mark": ["a|2026-12-23||dayBefore", "a|2026-12-23||dueDay"]}],
+      "next": null
+    },
+    {
+      "name": "multiple todos are reported in order",
+      "todos": [
+        {"id": "a", "title": "Second", "note": "", "due": "2026-12-23", "done": false, "order": 1},
+        {"id": "b", "title": "First", "note": "", "due": "2026-12-23", "done": false, "order": 0}
+      ],
+      "fired": [],
+      "now": "2026-12-23T09:00",
+      "expect": [
+        {"todoId": "b", "kind": "dueDay", "title": "Due today: First", "body": "", "mark": ["b|2026-12-23||dayBefore", "b|2026-12-23||dueDay"]},
+        {"todoId": "a", "kind": "dueDay", "title": "Due today: Second", "body": "", "mark": ["a|2026-12-23||dayBefore", "a|2026-12-23||dueDay"]}
+      ],
+      "next": null
+    },
+    {
+      "name": "next point skips fired",
+      "todos": [
+        {"id": "a", "title": "Pay rent", "note": "", "due": "2026-12-23", "done": false, "order": 0},
+        {"id": "b", "title": "Standup", "note": "", "due": "2026-12-23", "dueTime": "18:00", "done": false, "order": 1}
+      ],
+      "fired": ["a|2026-12-23||dayBefore"],
+      "now": "2026-12-22T10:00",
+      "expect": [],
+      "next": "2026-12-23T09:00"
+    }
+  ],
+  "battery": [
+    {
+      "name": "20 then 10 then recharge then 20 again",
+      "readings": [[25, false], [20, false], [19, false], [10, false], [50, true], [20, false]],
+      "expect": [null, "first", null, "second", null, "first"]
+    },
+    {
+      "name": "start at 8% fires only second",
+      "readings": [[8, false], [7, false]],
+      "expect": ["second", null]
+    },
+    {
+      "name": "no repeat after second",
+      "readings": [[10, false], [9, false], [5, false]],
+      "expect": ["second", null, null]
+    },
+    {
+      "name": "charging resets",
+      "readings": [[20, false], [15, true], [20, false]],
+      "expect": ["first", null, "first"]
+    },
+    {
+      "name": "jump above first resets",
+      "readings": [[20, false], [60, false], [18, false]],
+      "expect": ["first", null, "first"]
+    },
+    {
+      "name": "alerts off → none",
+      "settings": {"batteryAlerts": false},
+      "readings": [[20, false], [10, false]],
+      "expect": [null, null]
+    },
+    {
+      "name": "custom 30/15",
+      "settings": {"batteryFirst": 30, "batterySecond": 15},
+      "readings": [[35, false], [30, false], [16, false], [15, false], [5, false]],
+      "expect": [null, "first", null, "second", null]
+    }
+  ]
+}
