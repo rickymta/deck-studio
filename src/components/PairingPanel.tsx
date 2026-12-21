@@ -28,6 +28,13 @@ export default function PairingPanel({ devices }: Props) {
   const requestRef = useRef(0)
 
   const qrShown = phase.kind === 'qr'
+  // Mirrors of `busy`/`qrShown` for the tray listener, which must not restart pairing.
+  const busyRef = useRef(false)
+  const qrRef = useRef(false)
+  useEffect(() => {
+    busyRef.current = busy
+    qrRef.current = qrShown
+  })
 
   useEffect(() => {
     if (!qrShown) return
@@ -83,6 +90,27 @@ export default function PairingPanel({ devices }: Props) {
       if (request === requestRef.current) setBusy(false)
     }
   }
+
+  // Latest `start`, so the tray listener (attached once) never calls a stale closure.
+  const startRef = useRef(start)
+  useEffect(() => {
+    startRef.current = start
+  })
+
+  useEffect(() => {
+    let active = true
+    let unlisten: (() => void) | undefined
+    void listen('tray-add-device', () => {
+      if (!busyRef.current && !qrRef.current) void startRef.current()
+    }).then((fn) => {
+      if (active) unlisten = fn
+      else fn()
+    })
+    return () => {
+      active = false
+      unlisten?.()
+    }
+  }, [])
 
   const cancel = async () => {
     requestRef.current += 1

@@ -14,6 +14,7 @@ use tauri::{Emitter, Manager, State};
 use tokio::sync::broadcast::error::RecvError;
 
 mod pairing_cmd;
+mod tray;
 
 const DEFAULT_PORT: u16 = 8787;
 
@@ -161,6 +162,7 @@ pub fn run() {
                     (None, None, Some(message))
                 }
             };
+            tray::setup(app.handle(), state.as_ref())?;
             app.manage(Agent {
                 state,
                 port,
@@ -169,6 +171,19 @@ pub fn run() {
             });
             Ok(())
         })
+        .plugin(tauri_plugin_autostart::init(
+            tauri_plugin_autostart::MacosLauncher::LaunchAgent,
+            None,
+        ))
+        .on_window_event(|window, event| {
+            // Closing the window keeps the agent running in the tray; "Quit" exits.
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                api.prevent_close();
+                if let Err(e) = window.hide() {
+                    tracing::warn!("cannot hide window: {e}");
+                }
+            }
+        })
         .invoke_handler(tauri::generate_handler![
             server_info,
             pairing_cmd::start_pairing,
@@ -176,6 +191,15 @@ pub fn run() {
             pairing_cmd::list_devices,
             pairing_cmd::revoke_device
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running DeckStudio");
+        .build(tauri::generate_context!())
+        .expect("error while building DeckStudio")
+        .run(|app, event| {
+            // macOS: clicking the Dock icon while the window is hidden brings it back.
+            #[cfg(target_os = "macos")]
+            if let tauri::RunEvent::Reopen { .. } = event {
+                tray::show_main_window(app);
+            }
+            #[cfg(not(target_os = "macos"))]
+            let _ = (app, event);
+        });
 }

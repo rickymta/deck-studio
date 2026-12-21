@@ -1,5 +1,6 @@
 import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
+import { disable, enable, isEnabled } from '@tauri-apps/plugin-autostart'
 import { useCallback, useEffect, useState } from 'react'
 import DeviceList from './components/DeviceList'
 import PairingPanel from './components/PairingPanel'
@@ -13,6 +14,8 @@ export default function App() {
   const [failure, setFailure] = useState<string | null>(null)
   const [devices, setDevices] = useState<DeviceView[]>([])
   const [deviceFailure, setDeviceFailure] = useState<string | null>(null)
+  const [autostart, setAutostart] = useState<boolean | null>(null)
+  const [autostartFailure, setAutostartFailure] = useState<string | null>(null)
   const [now, setNow] = useState(() => Date.now())
 
   const refreshDevices = useCallback(() => {
@@ -40,6 +43,27 @@ export default function App() {
       clearInterval(timer)
     }
   }, [refreshDevices])
+
+  useEffect(() => {
+    let active = true
+    isEnabled()
+      .then((enabled) => {
+        if (active) setAutostart(enabled)
+      })
+      .catch((e: unknown) => {
+        if (active) setAutostartFailure(String(e))
+      })
+    return () => {
+      active = false
+    }
+  }, [])
+
+  const toggleAutostart = (next: boolean) => {
+    setAutostartFailure(null)
+    ;(next ? enable() : disable())
+      .then(() => setAutostart(next))
+      .catch((e: unknown) => setAutostartFailure(String(e)))
+  }
 
   useEffect(() => {
     let active = true
@@ -99,6 +123,25 @@ export default function App() {
           </ul>
         ) : (
           !error && <p className="mt-2 text-zinc-400">No network address found.</p>
+        )}
+      </section>
+      <section className="mt-8">
+        <label className="flex items-center gap-2">
+          <input
+            type="checkbox"
+            checked={autostart ?? false}
+            disabled={autostart === null}
+            onChange={(e) => toggleAutostart(e.target.checked)}
+          />
+          Start with system
+        </label>
+        {autostartFailure && (
+          <div
+            role="alert"
+            className="mt-3 rounded-lg border border-red-500 bg-red-950 p-3 text-red-200"
+          >
+            {autostartFailure}
+          </div>
         )}
       </section>
       <p className="mt-8 text-lg">
