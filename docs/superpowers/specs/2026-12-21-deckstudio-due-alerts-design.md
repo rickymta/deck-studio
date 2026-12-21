@@ -1,6 +1,6 @@
 # DeckStudio — Due-date reminders and low-phone-battery alerts
 
-Date: 2026-12-21 · Status: draft for approval (builder check done) · Branch: `feature/quandh/due_alerts`
+Date: 2026-12-21 · Status: implemented · Branch: `feature/quandh/due_alerts`
 
 ## 1. Intent
 
