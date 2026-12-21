@@ -672,11 +672,13 @@ async fn encrypted_phase<I, O>(
         rx: FrameCipher::new(auth.keys.c2s),
         tx: FrameCipher::new(auth.keys.s2c),
     };
+    // `biased`: a revoked session must never be polled first and dispatch buffered input.
     tokio::select! {
+        biased;
         () = cancel.cancelled() => {
             tracing::info!("device {} revoked; closing its session", auth.device_id);
         }
-        () = session_loop(state, &auth.device_id, &mut active.session, &mut channel, incoming, outgoing) => {}
+        () = session_loop(state, &cancel, &auth.device_id, &mut active.session, &mut channel, incoming, outgoing) => {}
     }
     // `active` drops here: keys released, session unregistered.
 }
@@ -690,6 +692,7 @@ struct Channel {
 
 async fn session_loop<I, O>(
     state: &AgentState,
+    cancel: &CancellationToken,
     device_id: &str,
     session: &mut DeviceSession,
     channel: &mut Channel,
@@ -699,6 +702,9 @@ async fn session_loop<I, O>(
     I: Stream<Item = Incoming> + Unpin,
     O: Sink<Outgoing> + Unpin,
 {
+    if cancel.is_cancelled() {
+        return;
+    }
     let welcome = ServerMessage::Welcome {
         agent_name: state.agent_name.clone(),
         agent_version: state.agent_version.clone(),
@@ -728,6 +734,10 @@ async fn session_loop<I, O>(
                 return;
             }
         };
+        // Revoked while frames were buffered: do not act on them.
+        if cancel.is_cancelled() {
+            return;
+        }
         let reply = match serde_json::from_slice::<ClientMessage>(&plain) {
             Err(e) => Some(error(
                 ErrorCode::BadMessage,

@@ -502,17 +502,17 @@ async fn hello_after_paired_times_out() {
 async fn replayed_frame_closes_session() {
     let h = start().await;
     let (_, mut session) = h.login("dev1").await;
-    session.send(&press("copy")).await;
-    let release_frame = session.send(&release("copy")).await;
+    // `ptt` is a hold button: a replayed *press* would be a visible action if accepted.
+    let press_frame = session.send(&press("ptt")).await;
+    session.send(&release("ptt")).await;
     session.send(&ClientMessage::Ping { t: 1 }).await;
     assert_eq!(session.recv().await, ServerMessage::Pong { t: 1 });
-    let after_one_tap = h.backend.events();
-    assert_eq!(after_one_tap.len(), 4);
+    assert_eq!(h.backend.events(), ptt_down_up());
 
-    session.send_raw_binary(release_frame).await; // replay
+    session.send_raw_binary(press_frame).await; // replay
     session.expect_closed().await; // no error frame, just a close
     eventually(|| h.state.connected() == 0).await;
-    assert_eq!(h.backend.events(), after_one_tap, "replay must not act");
+    assert_eq!(h.backend.events(), ptt_down_up(), "replay must not act");
 }
 
 #[tokio::test]
@@ -642,6 +642,56 @@ async fn revoking_connected_device_closes_session_and_releases_keys() {
     let mut ws = connect(&h.url).await;
     send_plain(&mut ws, &hello_message(&phone.device_id, &nonce_c())).await;
     expect_error(&mut ws, ErrorCode::UnknownDevice).await;
+}
+
+#[tokio::test]
+async fn revoke_between_challenge_and_auth_gives_no_session() {
+    use deckstudio_core::crypto::{auth_mac, b64d_array};
+    let h = start().await;
+    let phone = h.pair_phone("dev1").await;
+    let mut ws = connect(&h.url).await;
+    let nc = nonce_c();
+    send_plain(&mut ws, &hello_message("dev1", &nc)).await;
+    let ServerMessage::Challenge { nonce_s } = recv_plain(&mut ws).await else {
+        panic!("expected challenge");
+    };
+    let ns = b64d_array::<16>(&nonce_s).unwrap();
+    // Handshake is mid-flight (token already looked up) when the device is revoked.
+    assert!(h.state.revoke_device("dev1").unwrap());
+    send_plain(
+        &mut ws,
+        &ClientMessage::Auth {
+            mac: b64e(&auth_mac(&phone.token.unwrap(), &nc, &ns)),
+        },
+    )
+    .await;
+    // Correct mac, but no welcome and no session: the socket just closes.
+    expect_closed(&mut ws).await;
+    assert_eq!(h.state.connected(), 0);
+    assert!(h.state.connected_devices().is_empty());
+    assert!(h.backend.events().is_empty());
+}
+
+#[tokio::test]
+async fn revoke_with_buffered_presses_stops_dispatching() {
+    let h = start().await;
+    let (_, mut session) = h.login("dev1").await;
+    // Pipeline a large burst of taps (each release types a chord), then revoke at once.
+    for _ in 0..400 {
+        session.send(&press("copy")).await;
+        session.send(&release("copy")).await;
+    }
+    assert!(h.state.revoke_device("dev1").unwrap());
+    let at_revoke = h.backend.events().len();
+    session.expect_closed().await;
+    eventually(|| h.state.connected() == 0).await;
+    let after = h.backend.events().len();
+    // At most the one tap that was already in flight when revoke returned.
+    assert!(
+        after <= at_revoke + 4,
+        "input kept flowing after revoke: {at_revoke} -> {after}"
+    );
+    assert!(after < 400 * 4, "whole burst was processed");
 }
 
 #[tokio::test]
