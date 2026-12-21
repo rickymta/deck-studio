@@ -6,7 +6,7 @@ import android.graphics.Paint
 import io.github.rickymta.deckstudio.protocol.Stats
 import kotlin.math.min
 
-/** Style A "Bảng chi tiết": CPU and GPU cards (temperature gauge + 4 tiles), then RAM, disk, network. */
+/** The computer-stats slide: CPU and GPU cards (temperature gauge + 4 tiles), then RAM, disk, and a last-hour network chart. */
 class DetailsSlide(context: Context) : DashView(context) {
     private var stats: Stats? = null
     private var buf: StatsBuffer? = null
@@ -37,8 +37,9 @@ class DetailsSlide(context: Context) : DashView(context) {
         cpuLoad = b?.series(5) { it.cpuLoadPct }
         gpuLoad = b?.series(5) { it.gpuLoadPct }
         if (b != null) {
-            val d = b.series(5) { it.downBps }
-            val upv = b.series(5) { it.upBps }
+            // The network chart shows the whole buffer (720 points x 5 s = the last hour).
+            val d = b.series { it.downBps }
+            val upv = b.series { it.upBps }
             down = d
             up = upv
             netHi = maxOf(d, upv).coerceAtLeast(1024f)
@@ -194,13 +195,14 @@ class DetailsSlide(context: Context) : DashView(context) {
         card(c, l, t, l + w, t + h)
         val p = u(12f)
         text(c, "NETWORK", l + p, t + p + u(8f), 10f, DashTheme.MUTED)
-        text(c, "↓ ${Format.rate(s?.net?.downBps)} · ↑ ${Format.rate(s?.net?.upBps)}", l + w - p, t + p + u(8f), 10f, DashTheme.MUTED,
-            align = Paint.Align.RIGHT, maxW = w - 2 * p - u(60f))
+        text(c, "Last hour", l + w - p, t + p + u(8f), 10f, DashTheme.MUTED, align = Paint.Align.RIGHT)
+        text(c, "↓ ${Format.rate(s?.net?.downBps)} · ↑ ${Format.rate(s?.net?.upBps)}", l + p, t + p + u(21f), 10f, DashTheme.TEXT,
+            maxW = w - 2 * p)
         val d = down
         val u2 = up
         if (d != null && u2 != null) {
-            spark(c, d, l + p, t + p + u(18f), l + w - p, t + h - p, DashTheme.NET, 0f, netHi, true)
-            spark(c, u2, l + p, t + p + u(18f), l + w - p, t + h - p, DashTheme.MUTED, 0f, netHi, false, 1f)
+            spark(c, d, l + p, t + p + u(28f), l + w - p, t + h - p, DashTheme.NET, 0f, netHi, true)
+            spark(c, u2, l + p, t + p + u(28f), l + w - p, t + h - p, DashTheme.MUTED, 0f, netHi, false, 1f)
         }
     }
 }
