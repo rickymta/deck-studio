@@ -1,0 +1,1 @@
+{"type":"layout","pageId":"main","rows":3,"cols":5,"buttons":[{"id":"copy","slot":0,"label":"Copy","bg":"#1F2937","fg":"#FFFFFF"},{"id":"ptt","slot":5,"label":"Talk","bg":"#B91C1C","fg":"#FFFFFF"}]}

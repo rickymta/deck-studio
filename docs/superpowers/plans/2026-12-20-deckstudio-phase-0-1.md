@@ -364,6 +364,8 @@ Luồng mỗi kết nối:
 
 Mỗi kết nối xử lý message tuần tự trong một task, nên thứ tự bấm được giữ nguyên.
 
+Logic phiên (bước 1–5) viết thành một hàm không phụ thuộc axum, ví dụ `async fn run_session(state: &AgentState, incoming: impl Stream<Item = Incoming>, outgoing: impl Sink<ServerMessage>)` với `enum Incoming { Text(String), Binary, Closed }`. Handler WebSocket chỉ chuyển frame thành `Incoming` và `ServerMessage` thành text. Mục đích: giai đoạn 8 thêm Bluetooth mà dùng lại được nguyên logic này (thiết kế mục 8 "Đường truyền"). Không viết đường truyền nào khác ở task này. Tên và kiểu cụ thể do người làm quyết định; test vẫn đi qua WebSocket thật.
+
 - [ ] **Step 1: Viết test.** Helper `start() -> (String /*ws url*/, Arc<RecordingBackend>, AgentState)` bind `127.0.0.1:0`, `hello_timeout` 200 ms, `tokio::spawn(serve(..))`. Helper `handshake(url) -> WsStream` gửi hello hợp lệ, đọc bỏ welcome và layout. Các test `#[tokio::test]`:
 
 ```rust
