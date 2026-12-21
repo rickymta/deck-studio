@@ -178,6 +178,8 @@ impl Dispatcher {
                     .toggle(&button.id, &path, *volume)
                     .map_err(|e| DispatchError::Sound(e.to_string()))?;
             }
+            // Run by the OBS / system-audio backends once they are wired in.
+            (_, ActionDef::Obs { .. } | ActionDef::System { .. }) => {}
             (_, ActionDef::Page { op, target }) => {
                 let dest = match op {
                     PageOp::Goto | PageOp::Open => target.clone(),

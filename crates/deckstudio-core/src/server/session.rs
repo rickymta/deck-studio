@@ -13,6 +13,7 @@ use crate::dashboard::{DashboardError, DashboardEvent};
 use crate::deck::Face;
 use crate::dispatcher::{DeviceSession, DispatchError, Dispatcher, Nav};
 use crate::history::HISTORY_INTERVAL_MS;
+use crate::live::LiveSnapshot;
 use crate::protocol::{ClientMessage, ErrorCode, ServerMessage};
 use crate::push::Mailbox;
 
@@ -196,10 +197,14 @@ pub(super) async fn session_loop<I, O>(
 fn layout_message(state: &AgentState, session: &mut DeviceSession) -> ServerMessage {
     let deck = state.dispatcher.sync_page(session);
     let icons = &state.icons;
-    let layout = deck.to_layout(&session.page_id, &|face| match face {
-        Face::Builtin { name } => icons.builtin_hash(name),
-        _ => None,
-    });
+    let layout = deck.to_layout(
+        &session.page_id,
+        &|face| match face {
+            Face::Builtin { name } => icons.builtin_hash(name),
+            _ => None,
+        },
+        &LiveSnapshot::default(),
+    );
     session.page_id.clone_from(&layout.page_id);
     ServerMessage::Layout(layout)
 }

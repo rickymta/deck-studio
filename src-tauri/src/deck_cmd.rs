@@ -211,6 +211,9 @@ impl DeckApi {
                     .map_err(|e| e.to_string())
             }
             ActionDef::Page { .. } => Err("Page actions only work on the phone.".to_owned()),
+            ActionDef::Obs { .. } | ActionDef::System { .. } => {
+                Err("OBS and system actions are not available here yet.".to_owned())
+            }
         }
     }
 

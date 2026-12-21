@@ -212,7 +212,7 @@ fn to_layout_adds_back_on_folder() {
         Face::Builtin { name } if name == "back" => Some("h_back".to_string()),
         _ => None,
     };
-    let l = d.to_layout("sub", &resolve);
+    let l = d.to_layout("sub", &resolve, &Default::default());
     assert_eq!((l.page_id.as_str(), l.rows, l.cols), ("sub", 3, 5));
     let back = &l.buttons[0];
     assert_eq!((back.id.as_str(), back.slot), (BACK_ID, 0));
@@ -234,7 +234,11 @@ fn to_layout_adds_back_on_folder() {
     assert_eq!(l.buttons[2].face, FaceView::Glyph { text: "★".into() });
     assert_eq!(l.buttons[3].face, FaceView::None);
     // Home page gets no Back button.
-    assert!(d.to_layout("main", &resolve).buttons.is_empty());
+    assert!(
+        d.to_layout("main", &resolve, &Default::default())
+            .buttons
+            .is_empty()
+    );
     // Virtual Back is findable only on folders.
     assert_eq!(
         d.find_button("sub", BACK_ID).unwrap().action,
@@ -427,7 +431,7 @@ fn long_chain_is_valid() {
 #[test]
 fn to_layout_unknown_page_falls_back_to_home() {
     let d = deck(vec![page("main", None, vec![btn("a", 0, hk("ctrl+c"))])]);
-    let l = d.to_layout("nope", &|_| None);
+    let l = d.to_layout("nope", &|_| None, &Default::default());
     assert_eq!(l.page_id, "main");
     assert_eq!(l.buttons.len(), 1);
 }
@@ -547,4 +551,180 @@ fn glyph_allows_tag_flags_but_not_stray_tags() {
             "{bad:?}"
         );
     }
+}
+
+// ---- wave B: obs / system / slider / state ----
+
+fn obs(op: ObsOp, scene: Option<&str>, source: Option<&str>) -> ActionDef {
+    ActionDef::Obs {
+        op,
+        scene: scene.map(Into::into),
+        source: source.map(Into::into),
+    }
+}
+
+fn with_state(mut b: ButtonDef, source: Option<&str>) -> ButtonDef {
+    b.state = Some(StateDef {
+        source: source.map(Into::into),
+        ..StateDef::default()
+    });
+    b
+}
+
+#[test]
+fn obs_actions_require_their_fields() {
+    let ok = [
+        obs(ObsOp::SetScene, Some("Cam"), None),
+        obs(ObsOp::ToggleRecord, None, None),
+        obs(ObsOp::ToggleStream, None, None),
+        obs(ObsOp::ToggleMute, None, Some("Mic")),
+        obs(ObsOp::ToggleSource, Some("Cam"), Some("Logo")),
+    ];
+    for a in ok {
+        single(btn("b", 0, a)).validate().unwrap();
+    }
+    let bad = [
+        (obs(ObsOp::SetScene, None, None), "scene"),
+        (obs(ObsOp::SetScene, Some(""), None), "scene"),
+        (obs(ObsOp::ToggleMute, Some("Cam"), None), "source"),
+        (obs(ObsOp::ToggleSource, None, Some("Logo")), "scene"),
+        (obs(ObsOp::ToggleSource, Some("Cam"), None), "source"),
+    ];
+    for (a, want) in bad {
+        match single(btn("b", 0, a.clone())).validate() {
+            Err(DeckError::ObsMissingField { button, field }) => {
+                assert_eq!((button.as_str(), field), ("b", want), "{a:?}");
+            }
+            other => panic!("{a:?}: {other:?}"),
+        }
+    }
+}
+
+#[test]
+fn slider_only_with_system_volume() {
+    let vol = ActionDef::System {
+        op: SystemOp::Volume,
+    };
+    let mut slider = btn("v", 0, vol.clone());
+    slider.mode = ButtonMode::Slider;
+    single(slider).validate().unwrap();
+    // volume without slider
+    assert_eq!(
+        single(btn("v", 0, vol)).validate(),
+        Err(DeckError::VolumeNeedsSlider("v".into()))
+    );
+    // slider with another action
+    for a in [
+        hk("ctrl+c"),
+        ActionDef::System { op: SystemOp::Mute },
+        obs(ObsOp::ToggleRecord, None, None),
+    ] {
+        let mut b = btn("s", 0, a);
+        b.mode = ButtonMode::Slider;
+        assert_eq!(
+            single(b).validate(),
+            Err(DeckError::SliderNeedsVolume("s".into()))
+        );
+    }
+    // mute / micMute use tap
+    for op in [SystemOp::Mute, SystemOp::MicMute] {
+        single(btn("m", 0, ActionDef::System { op }))
+            .validate()
+            .unwrap();
+    }
+}
+
+#[test]
+fn state_source_forms() {
+    for ok in [
+        "obs.recording",
+        "obs.streaming",
+        "obs.sourceMuted:Mic",
+        "obs.scene:Cam",
+    ] {
+        single(with_state(btn("b", 0, hk("ctrl+c")), Some(ok)))
+            .validate()
+            .unwrap_or_else(|e| panic!("{ok}: {e}"));
+    }
+    for bad in [
+        "obs.scene:",
+        "obs.recording:x",
+        "obs.sourceVisible:Cam",
+        "obs.bogus",
+        "",
+    ] {
+        assert!(
+            matches!(
+                single(with_state(btn("b", 0, hk("ctrl+c")), Some(bad))).validate(),
+                Err(DeckError::BadStateSource { .. })
+            ),
+            "{bad}"
+        );
+    }
+}
+
+#[test]
+fn scene_name_with_colon_is_kept() {
+    assert_eq!(
+        parse_state_source("obs.scene:Cam: 1"),
+        Ok(StateSource::Scene("Cam: 1".into()))
+    );
+    assert_eq!(
+        parse_state_source("obs.sourceMuted:a:b/ü c"),
+        Ok(StateSource::SourceMuted("a:b/ü c".into()))
+    );
+}
+
+#[test]
+fn state_colors_and_faces_are_validated() {
+    let mut b = btn("b", 0, hk("ctrl+c"));
+    b.state = Some(StateDef {
+        on_bg: Some("#B91C1C".into()),
+        on_face: Some(Face::Glyph {
+            text: "🔴".into()
+        }),
+        ..StateDef::default()
+    });
+    single(b.clone()).validate().unwrap();
+    for bad in ["B91C1C", "#B91C1", "#GGGGGG", "red"] {
+        b.state.as_mut().unwrap().on_bg = Some(bad.into());
+        assert!(
+            matches!(
+                single(b.clone()).validate(),
+                Err(DeckError::BadStateColor { .. })
+            ),
+            "{bad}"
+        );
+    }
+    b.state.as_mut().unwrap().on_bg = None;
+    b.state.as_mut().unwrap().on_face = Some(Face::Glyph {
+        text: "toolong".into(),
+    });
+    assert!(matches!(
+        single(b).validate(),
+        Err(DeckError::BadGlyph { .. })
+    ));
+}
+
+#[test]
+fn old_deck_with_null_state_still_loads() {
+    let json = r##"{ "version": 1, "home": "main", "pages": [
+      { "id": "main", "name": "Main", "parent": null, "rows": 3, "cols": 5, "buttons": [
+        { "id": "a", "slot": 0, "label": "A", "face": {"kind":"none"}, "bg": "#000000", "fg": "#ffffff",
+          "mode": "tap", "action": {"type":"hotkey","chord":"ctrl+c"}, "state": null },
+        { "id": "r", "slot": 1, "label": "R", "face": {"kind":"none"}, "bg": "#000000", "fg": "#ffffff",
+          "mode": "tap", "action": {"type":"obs","op":"toggleRecord"},
+          "state": {"onBg":"#B91C1C"} } ] } ] }"##;
+    let d: DeckConfig = serde_json::from_str(json).unwrap();
+    d.validate().unwrap();
+    assert_eq!(d.pages[0].buttons[0].state, None);
+    assert_eq!(
+        d.pages[0].buttons[1]
+            .state
+            .as_ref()
+            .unwrap()
+            .on_bg
+            .as_deref(),
+        Some("#B91C1C")
+    );
 }

@@ -50,7 +50,7 @@ fn error_codes_serialize_camel_case() {
 
 #[test]
 fn layout_buttons_carry_mode() {
-    let m = default_deck(TargetOs::Windows).to_layout("main", &|_| None);
+    let m = default_deck(TargetOs::Windows).to_layout("main", &|_| None, &Default::default());
     let mode = |id: &str| m.buttons.iter().find(|b| b.id == id).unwrap().mode;
     assert_eq!(mode("ptt"), ButtonMode::Hold);
     assert_eq!(mode("copy"), ButtonMode::Tap);

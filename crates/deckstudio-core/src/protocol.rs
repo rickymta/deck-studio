@@ -150,10 +150,10 @@ pub struct ButtonView {
     pub bg: String,
     pub fg: String,
     pub mode: ButtonMode,
-    /// Reserved for wave B (toggle state).
+    /// Live state of the button (e.g. recording, muted); `false` while `unavailable`.
     #[serde(default)]
     pub on: bool,
-    /// Reserved for wave B (action cannot run right now).
+    /// The action cannot run right now (OBS not connected, no audio device).
     #[serde(default)]
     pub unavailable: bool,
     /// Slider position 0-100 (slider buttons only).

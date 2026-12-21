@@ -12,6 +12,7 @@ pub mod icon_store;
 pub mod input;
 pub mod keys;
 pub mod launcher;
+pub mod live;
 pub mod netfilter;
 pub mod pairing;
 pub mod persist;
