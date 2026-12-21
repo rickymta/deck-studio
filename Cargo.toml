@@ -23,6 +23,7 @@ hkdf = "0.13"
 hmac = "0.13"
 local-ip-address = "0.6"
 mdns-sd = "0.23"
+qrcode = { version = "0.15", default-features = false, features = ["svg"] }
 rand = "0.10"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

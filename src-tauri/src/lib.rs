@@ -4,12 +4,16 @@ use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::sync::Arc;
 
 use deckstudio_core::devices::DeviceStore;
+use deckstudio_core::discovery::{Advertiser, advertise};
 use deckstudio_core::layout::default_page;
 use deckstudio_core::pairing::PairingManager;
 use deckstudio_core::server::{AgentState, bind, serve};
 use deckstudio_input::EnigoBackend;
 use serde::Serialize;
-use tauri::{Manager, State};
+use tauri::{Emitter, Manager, State};
+use tokio::sync::broadcast::error::RecvError;
+
+mod pairing_cmd;
 
 const DEFAULT_PORT: u16 = 8787;
 
@@ -20,6 +24,7 @@ pub struct ServerInfo {
     pub port: u16,
     pub connected: usize,
     pub error: Option<String>,
+    pub agent_id: Option<String>,
 }
 
 /// Shared with the UI: the running server (if any) plus the port and any startup error.
@@ -27,6 +32,8 @@ struct Agent {
     state: Option<AgentState>,
     port: u16,
     error: Option<String>,
+    /// Keeps the mDNS advertisement alive for the app lifetime.
+    _advertiser: Option<Advertiser>,
 }
 
 fn port_from_env() -> u16 {
@@ -37,13 +44,13 @@ fn port_from_env() -> u16 {
 }
 
 /// Non-loopback IPv4 addresses of this machine.
-fn lan_addresses() -> Vec<String> {
+fn lan_ipv4_addresses() -> Vec<Ipv4Addr> {
     local_ip_address::list_afinet_netifas()
         .map(|ifaces| {
             ifaces
                 .into_iter()
                 .filter_map(|(_, ip)| match ip {
-                    IpAddr::V4(v4) if !v4.is_loopback() => Some(v4.to_string()),
+                    IpAddr::V4(v4) if !v4.is_loopback() => Some(v4),
                     _ => None,
                 })
                 .collect()
@@ -51,8 +58,15 @@ fn lan_addresses() -> Vec<String> {
         .unwrap_or_default()
 }
 
+fn lan_addresses() -> Vec<String> {
+    lan_ipv4_addresses()
+        .iter()
+        .map(Ipv4Addr::to_string)
+        .collect()
+}
+
 /// Starts the server. Failures are returned as the message shown in the UI.
-fn start_server(port: u16) -> Result<AgentState, String> {
+fn start_server(port: u16) -> Result<(AgentState, Option<Advertiser>), String> {
     let devices_path = dirs::config_dir()
         .ok_or_else(|| "Cannot find the user configuration folder".to_owned())?
         .join("DeckStudio")
@@ -68,7 +82,7 @@ fn start_server(port: u16) -> Result<AgentState, String> {
         Arc::new(backend),
         Arc::new(devices),
         Arc::new(PairingManager::new()),
-        name,
+        name.clone(),
         env!("CARGO_PKG_VERSION").to_string(),
     );
     let serving = state.clone();
@@ -77,7 +91,36 @@ fn start_server(port: u16) -> Result<AgentState, String> {
             tracing::error!("server stopped: {e}");
         }
     });
-    Ok(state)
+    let advertiser = match advertise(&state.devices().agent_id(), &name, port) {
+        Ok(advertiser) => Some(advertiser),
+        Err(e) => {
+            tracing::warn!("mDNS advertisement failed: {e}");
+            None
+        }
+    };
+    Ok((state, advertiser))
+}
+
+/// Forwards agent events to the UI as `devices-changed`.
+fn forward_events(app: tauri::AppHandle, state: &AgentState) {
+    let mut events = state.subscribe();
+    tauri::async_runtime::spawn(async move {
+        loop {
+            match events.recv().await {
+                Ok(event) => {
+                    if let Err(e) = app.emit("devices-changed", pairing_cmd::event_payload(&event))
+                    {
+                        tracing::debug!("cannot emit devices-changed: {e}");
+                    }
+                }
+                // Missed some events: the UI refreshes the whole list anyway.
+                Err(RecvError::Lagged(_)) => {
+                    let _ = app.emit("devices-changed", serde_json::json!({ "kind": "lagged" }));
+                }
+                Err(RecvError::Closed) => break,
+            }
+        }
+    });
 }
 
 #[tauri::command]
@@ -87,6 +130,7 @@ fn server_info(agent: State<'_, Agent>) -> ServerInfo {
         port: agent.port,
         connected: agent.state.as_ref().map_or(0, AgentState::connected),
         error: agent.error.clone(),
+        agent_id: agent.state.as_ref().map(|s| s.devices().agent_id()),
     }
 }
 
@@ -106,18 +150,32 @@ pub fn run() {
     tauri::Builder::default()
         .setup(|app| {
             let port = port_from_env();
-            let (state, error) = match start_server(port) {
-                Ok(state) => (Some(state), None),
+            let (state, advertiser, error) = match start_server(port) {
+                Ok((state, advertiser)) => {
+                    forward_events(app.handle().clone(), &state);
+                    (Some(state), advertiser, None)
+                }
                 Err(message) => {
                     tracing::error!("{message}");
                     eprintln!("deckstudio: {message}");
-                    (None, Some(message))
+                    (None, None, Some(message))
                 }
             };
-            app.manage(Agent { state, port, error });
+            app.manage(Agent {
+                state,
+                port,
+                error,
+                _advertiser: advertiser,
+            });
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![server_info])
+        .invoke_handler(tauri::generate_handler![
+            server_info,
+            pairing_cmd::start_pairing,
+            pairing_cmd::cancel_pairing,
+            pairing_cmd::list_devices,
+            pairing_cmd::revoke_device
+        ])
         .run(tauri::generate_context!())
         .expect("error while running DeckStudio");
 }
