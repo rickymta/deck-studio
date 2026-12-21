@@ -17,14 +17,28 @@ class ReconnectPolicy(private val random: Random = Random()) {
         return (base * jitter).toLong()
     }
 
+    /** Delay after a working session dropped: restarts the schedule at 1 s without counting a failure. */
+    fun firstDelayMs(): Long = (BASE_MS[0] * (1.0 - JITTER + random.nextDouble() * 2 * JITTER)).toLong()
+
     fun failures(): Int = failures
 
     fun onConnected() {
         failures = 0
+        discoverConsumedAt = -1
     }
 
-    /** True after the 2nd consecutive failure, then after every 4th failure beyond that. */
-    fun shouldDiscover(): Boolean = failures >= DISCOVER_FIRST && (failures - DISCOVER_FIRST) % DISCOVER_EVERY == 0
+    private var discoverConsumedAt = -1
+
+    /**
+     * True once when failures() reaches 2, then once per 4 further failures (6, 10, …); the
+     * answer is consumed on read, so a second call for the same failure returns false.
+     */
+    fun shouldDiscover(): Boolean {
+        val due = failures >= DISCOVER_FIRST && (failures - DISCOVER_FIRST) % DISCOVER_EVERY == 0
+        if (!due || discoverConsumedAt == failures) return false
+        discoverConsumedAt = failures
+        return true
+    }
 
     private companion object {
         val BASE_MS = longArrayOf(1000, 2000, 4000, 8000, 15000)

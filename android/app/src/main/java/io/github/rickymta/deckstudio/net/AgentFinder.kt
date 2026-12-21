@@ -21,13 +21,13 @@ object AgentMatcher {
  * resolved one at a time because concurrent resolveService calls fail on older Android.
  * No multicast permission is needed: NsdManager talks to the system mDNS daemon (INTERNET only).
  */
-class AgentFinder(context: Context) {
+class AgentFinder(context: Context) : AgentDiscovery {
     private val nsd = context.applicationContext.getSystemService(Context.NSD_SERVICE) as NsdManager
     private val main = Handler(Looper.getMainLooper())
     private var run: Run? = null
 
     /** Starts one search; any earlier one is stopped. [callback] fires once on the main thread. */
-    fun find(agentId: String, timeoutMs: Long = 5000, callback: (FoundService?) -> Unit) {
+    override fun find(agentId: String, timeoutMs: Long, callback: (FoundService?) -> Unit) {
         stop()
         val r = Run(agentId, callback)
         run = r
@@ -37,7 +37,7 @@ class AgentFinder(context: Context) {
         r.start()
     }
 
-    fun stop() {
+    override fun stop() {
         run?.finish(null, notify = false)
         run = null
     }
@@ -47,6 +47,7 @@ class AgentFinder(context: Context) {
         var timeout: Runnable? = null
         private val pending = ArrayDeque<NsdServiceInfo>()
         private var resolving = false
+        private val retried = mutableSetOf<NsdServiceInfo>()
         private val found = mutableListOf<FoundService>()
 
         private val discovery = object : NsdManager.DiscoveryListener {
@@ -81,7 +82,21 @@ class AgentFinder(context: Context) {
             val info = pending.removeFirst()
             val listener = object : NsdManager.ResolveListener {
                 override fun onResolveFailed(serviceInfo: NsdServiceInfo, errorCode: Int) {
-                    main.post { resolving = false; resolveNext() }
+                    main.post {
+                        if (done) return@post
+                        if (errorCode == NsdManager.FAILURE_ALREADY_ACTIVE && retried.add(info)) {
+                            // A leftover resolve (API < 34) is still running: try this one again shortly.
+                            main.postDelayed({
+                                if (done) return@postDelayed
+                                resolving = false
+                                pending.addFirst(info)
+                                resolveNext()
+                            }, RETRY_MS)
+                        } else {
+                            resolving = false
+                            resolveNext()
+                        }
+                    }
                 }
                 override fun onServiceResolved(serviceInfo: NsdServiceInfo) {
                     main.post {
@@ -110,6 +125,7 @@ class AgentFinder(context: Context) {
         fun finish(result: FoundService?, notify: Boolean = true) {
             if (done) return
             done = true
+            pending.clear()
             timeout?.let { main.removeCallbacks(it) }
             try {
                 nsd.stopServiceDiscovery(discovery)
@@ -122,6 +138,7 @@ class AgentFinder(context: Context) {
     }
 
     companion object {
+        private const val RETRY_MS = 500L
         const val SERVICE_TYPE = "_deckstudio._tcp."
     }
 }

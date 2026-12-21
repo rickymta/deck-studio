@@ -59,11 +59,22 @@ class ReconnectPolicyTest {
     }
 
     @Test
-    fun shouldDiscoverIsStableUntilNextFailure() {
+    fun shouldDiscoverIsConsumedOncePerQualifyingFailure() {
         val p = ReconnectPolicy(Random(5))
         p.nextDelayMs()
+        assertFalse(p.shouldDiscover())
         p.nextDelayMs()
         assertTrue(p.shouldDiscover())
+        assertFalse(p.shouldDiscover())
+        repeat(3) { p.nextDelayMs(); assertFalse(p.shouldDiscover()) }
+        p.nextDelayMs() // failure 6
         assertTrue(p.shouldDiscover())
+    }
+
+    @Test
+    fun firstDelayDoesNotCountAsFailure() {
+        val p = ReconnectPolicy(Random(5))
+        assertTrue(within(1000L, p.firstDelayMs()))
+        assertEquals(0, p.failures())
     }
 }

@@ -19,7 +19,9 @@ import android.widget.TextView
 import io.github.rickymta.deckstudio.net.AgentFinder
 import io.github.rickymta.deckstudio.net.Credentials
 import io.github.rickymta.deckstudio.net.DeckConnection
+import io.github.rickymta.deckstudio.net.ReconnectLoop
 import io.github.rickymta.deckstudio.net.ReconnectPolicy
+import io.github.rickymta.deckstudio.net.Scheduler
 import io.github.rickymta.deckstudio.pairing.AgentStore
 import io.github.rickymta.deckstudio.pairing.AgentSession
 import io.github.rickymta.deckstudio.pairing.PairingUri
@@ -32,10 +34,14 @@ import java.util.concurrent.TimeUnit
 import okhttp3.OkHttpClient
 
 class DeckActivity : Activity() {
-    private val client = OkHttpClient.Builder().pingInterval(0, TimeUnit.SECONDS).build()
+    private val client = OkHttpClient.Builder()
+        .pingInterval(0, TimeUnit.SECONDS)
+        .connectTimeout(5, TimeUnit.SECONDS) // a dead IP must not stall each retry for the 10 s default
+        .build()
     private val handler = Handler(Looper.getMainLooper())
     private val policy = ReconnectPolicy()
     private lateinit var finder: AgentFinder
+    private lateinit var loop: ReconnectLoop
     private lateinit var store: AgentStore
     private lateinit var grid: DeckGridView
     private lateinit var latency: TextView
@@ -68,7 +74,18 @@ class DeckActivity : Activity() {
             handler.postDelayed(this, PING_MS)
         }
     }
-    private val reconnectRunnable = Runnable { connect() }
+    private val scheduler = object : Scheduler {
+        private var pendingAction: Runnable? = null
+        override fun post(delayMs: Long, action: Runnable) {
+            cancel()
+            pendingAction = action
+            handler.postDelayed(action, delayMs)
+        }
+        override fun cancel() {
+            pendingAction?.let { handler.removeCallbacks(it) }
+            pendingAction = null
+        }
+    }
 
     /** Forwards one connection's callbacks, dropping them once a newer connection exists. */
     private inner class ConnListener(private val gen: Int) : DeckConnection.Listener {
@@ -122,6 +139,15 @@ class DeckActivity : Activity() {
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         store = PrefsAgentStore(getSharedPreferences(PrefsAgentStore.FILE, MODE_PRIVATE))
         finder = AgentFinder(this)
+        loop = ReconnectLoop(
+            policy,
+            scheduler,
+            finder,
+            agent = { store.load()?.let { it.agentId to (it.host to it.port) } },
+            updateAddress = { h, p -> store.updateAddress(h, p) },
+            dial = { if (!destroyed && !paused && !terminal) connect() },
+            onWaiting = { showOverlay(getString(R.string.reconnecting, it), null, true) },
+        )
         // The pairing secret is single-use: only the first creation may use the intent extra.
         // A recreated instance (config change, process death) always has savedInstanceState and
         // must not re-send a secret that was already consumed.
@@ -150,9 +176,8 @@ class DeckActivity : Activity() {
 
     override fun onPause() {
         paused = true
-        handler.removeCallbacks(reconnectRunnable)
+        loop.cancel()
         handler.removeCallbacks(pinger)
-        finder.stop()
         // Cheap stuck-key guard: a finger can be lifted while we are backgrounded.
         grid.cancelAll()
         super.onPause()
@@ -212,9 +237,8 @@ class DeckActivity : Activity() {
 
     @Suppress("DEPRECATION") // getRealMetrics: Display API for API 21 compatibility
     private fun connect() {
-        handler.removeCallbacks(reconnectRunnable)
+        loop.cancel()
         handler.removeCallbacks(pinger)
-        finder.stop()
         val gen = ++generation // invalidates every callback of the connection we are replacing
         conn?.close()
         conn = null
@@ -263,6 +287,7 @@ class DeckActivity : Activity() {
     /** The current connection ended without being rejected. Main thread, current generation only. */
     private fun handleClosed() {
         live = false
+        val wasWelcomed = welcomed
         welcomed = false
         conn = null
         handler.removeCallbacks(pinger)
@@ -275,26 +300,7 @@ class DeckActivity : Activity() {
             return
         }
         if (paused) return // onResume reconnects immediately
-        scheduleReconnect()
-    }
-
-    private fun scheduleReconnect() {
-        val delay = policy.nextDelayMs()
-        showOverlay(getString(R.string.reconnecting, policy.failures()), null, true)
-        handler.removeCallbacks(reconnectRunnable)
-        handler.postDelayed(reconnectRunnable, delay)
-        if (policy.shouldDiscover()) discover()
-    }
-
-    private fun discover() {
-        val saved = store.load() ?: return
-        finder.find(saved.agentId) { found ->
-            if (destroyed || paused || terminal || found == null) return@find
-            if (found.host != saved.host || found.port != saved.port) {
-                store.updateAddress(found.host, found.port)
-                connect() // cancels the pending timer and any in-flight attempt
-            }
-        }
+        loop.onClosed(wasWelcomed)
     }
 
     private fun showRejected(code: String) {
@@ -311,8 +317,7 @@ class DeckActivity : Activity() {
     /** Stops every retry path and shows [text]; [action] is the way forward (null: change address). */
     private fun showTerminal(text: String, action: Action?) {
         terminal = true
-        handler.removeCallbacks(reconnectRunnable)
-        finder.stop()
+        loop.cancel()
         conn?.close()
         showOverlay(text, action, action == null)
     }
@@ -360,7 +365,7 @@ class DeckActivity : Activity() {
         destroyed = true
         generation++
         handler.removeCallbacksAndMessages(null)
-        finder.stop()
+        loop.cancel()
         grid.cancelAll()
         conn?.close()
         super.onDestroy()
