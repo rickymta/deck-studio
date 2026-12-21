@@ -1,12 +1,13 @@
 mod support;
 
 use std::net::SocketAddr;
-use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 use deckstudio_core::crypto::{Key32, Nonce16, b64e, random_bytes};
 use deckstudio_core::devices::DeviceStore;
-use deckstudio_core::input::{InputEvent, RecordingBackend};
+use deckstudio_core::input::{InputBackend, InputError, InputEvent, RecordingBackend};
 use deckstudio_core::keys::Key;
 use deckstudio_core::layout::default_page;
 use deckstudio_core::pairing::PairingManager;
@@ -39,9 +40,21 @@ async fn start_with_store(
     f: impl FnOnce(AgentState) -> AgentState,
 ) -> Harness {
     let backend = Arc::new(RecordingBackend::default());
+    start_with_backend(devices, backend.clone(), backend, f).await
+}
+
+/// `recording` is what the harness reports; `input` is what the agent actually drives
+/// (the same backend, or a wrapper around it).
+async fn start_with_backend(
+    devices: Arc<DeviceStore>,
+    recording: Arc<RecordingBackend>,
+    input: Arc<dyn InputBackend>,
+    f: impl FnOnce(AgentState) -> AgentState,
+) -> Harness {
+    let backend = recording;
     let state = AgentState::new(
         Arc::new(default_page()),
-        backend.clone(),
+        input,
         devices,
         Arc::new(PairingManager::new()),
         "TEST-PC".into(),
@@ -91,6 +104,17 @@ async fn eventually(mut cond: impl FnMut() -> bool) {
     })
     .await
     .expect("condition not met within 1 s");
+}
+
+/// Like [`eventually`] but with room for a loaded CI machine.
+async fn eventually_long(mut cond: impl FnMut() -> bool) {
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while !cond() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("condition not met within 5 s");
 }
 
 fn ptt_down_up() -> Vec<InputEvent> {
@@ -726,26 +750,96 @@ async fn revoke_between_challenge_and_auth_gives_no_session() {
     assert!(h.backend.events().is_empty());
 }
 
-#[tokio::test]
+/// Records through `inner`, but the very first call blocks until [`GatedBackend::open`].
+struct GatedBackend {
+    inner: Arc<RecordingBackend>,
+    entered: AtomicBool,
+    open: Mutex<bool>,
+    opened: Condvar,
+}
+
+impl GatedBackend {
+    fn new(inner: Arc<RecordingBackend>) -> Self {
+        Self {
+            inner,
+            entered: AtomicBool::new(false),
+            open: Mutex::new(false),
+            opened: Condvar::new(),
+        }
+    }
+
+    fn gate(&self) {
+        if self.entered.swap(true, Ordering::SeqCst) {
+            return; // only the first dispatched call waits
+        }
+        let mut open = self.open.lock().unwrap();
+        while !*open {
+            open = self.opened.wait(open).unwrap();
+        }
+    }
+
+    fn open(&self) {
+        *self.open.lock().unwrap() = true;
+        self.opened.notify_all();
+    }
+}
+
+impl InputBackend for GatedBackend {
+    fn key_down(&self, key: Key) -> Result<(), InputError> {
+        self.gate();
+        self.inner.key_down(key)
+    }
+    fn key_up(&self, key: Key) -> Result<(), InputError> {
+        self.gate();
+        self.inner.key_up(key)
+    }
+    fn type_text(&self, text: &str) -> Result<(), InputError> {
+        self.gate();
+        self.inner.type_text(text)
+    }
+}
+
+// The backend blocks a worker thread, so the runtime needs a second one for the test itself.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn revoke_with_buffered_presses_stops_dispatching() {
-    let h = start().await;
+    let recording = Arc::new(RecordingBackend::default());
+    let gated = Arc::new(GatedBackend::new(recording.clone()));
+    let h = start_with_backend(
+        Arc::new(DeviceStore::in_memory()),
+        recording,
+        gated.clone(),
+        |s| s,
+    )
+    .await;
     let (_, mut session) = h.login("dev1").await;
-    // Pipeline a large burst of taps (each release types a chord), then revoke at once.
+    // Pipeline a burst of taps (each release types a ctrl+c chord).
     for _ in 0..400 {
         session.send(&press("copy")).await;
         session.send(&release("copy")).await;
     }
-    assert!(h.state.revoke_device("dev1").unwrap());
-    let at_revoke = h.backend.events().len();
-    session.expect_closed().await;
-    eventually(|| h.state.connected() == 0).await;
-    let after = h.backend.events().len();
-    // At most the one tap that was already in flight when revoke returned.
+    // The session is now inside its first dispatch, blocked in the backend.
+    eventually_long(|| gated.entered.load(Ordering::SeqCst)).await;
     assert!(
-        after <= at_revoke + 4,
-        "input kept flowing after revoke: {at_revoke} -> {after}"
+        h.backend.events().is_empty(),
+        "gate must hold the first call"
     );
-    assert!(after < 400 * 4, "whole burst was processed");
+
+    assert!(h.state.revoke_device("dev1").unwrap());
+    gated.open(); // the tap that was already in flight may finish; nothing after it may run
+
+    session.expect_closed().await;
+    eventually_long(|| h.state.connected() == 0).await;
+    // Once connected() is 0 the session task is gone: the count below is final.
+    assert_eq!(
+        h.backend.events(),
+        vec![
+            InputEvent::Down(Key::Ctrl),
+            InputEvent::Down(Key::Char('c')),
+            InputEvent::Up(Key::Char('c')),
+            InputEvent::Up(Key::Ctrl),
+        ],
+        "only the in-flight tap may complete after revoke"
+    );
 }
 
 #[tokio::test]
