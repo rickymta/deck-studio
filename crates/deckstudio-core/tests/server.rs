@@ -611,6 +611,36 @@ async fn hold_press_then_drop_releases_keys() {
 }
 
 #[tokio::test]
+async fn shutdown_releases_held_keys_and_closes_sessions() {
+    let h = start().await;
+    let (_, mut session) = h.login("dev1").await;
+    session.send(&press("ptt")).await;
+    session.send(&ClientMessage::Ping { t: 1 }).await;
+    assert_eq!(session.recv().await, ServerMessage::Pong { t: 1 });
+    assert_eq!(h.backend.events(), vec![InputEvent::Down(Key::F(13))]);
+
+    h.state.shutdown();
+    tokio::time::timeout(Duration::from_millis(500), async {
+        while h.state.connected() != 0 || h.backend.events() != ptt_down_up() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("shutdown must release the key and drop the session within 500 ms");
+    session.expect_closed().await;
+}
+
+#[tokio::test]
+async fn shutdown_refuses_new_sessions() {
+    let h = start().await;
+    let phone = h.pair_phone("dev1").await;
+    h.state.shutdown();
+    let mut session = phone.authenticate(connect(&h.url).await).await;
+    session.expect_closed().await; // closed without a welcome
+    assert_eq!(h.state.connected(), 0);
+}
+
+#[tokio::test]
 async fn connected_counts_sessions() {
     let h = start().await;
     let phone = h.pair_phone("dev1").await;

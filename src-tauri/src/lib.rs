@@ -1,7 +1,9 @@
 //! DeckStudio desktop shell: runs the agent server and exposes its status to the UI.
 
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
-use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use deckstudio_core::devices::DeviceStore;
 use deckstudio_core::discovery::{Advertiser, advertise};
@@ -34,8 +36,49 @@ struct Agent {
     state: Option<AgentState>,
     port: u16,
     error: Option<String>,
-    /// Keeps the mDNS advertisement alive for the app lifetime.
-    _advertiser: Option<Advertiser>,
+    /// Keeps the mDNS advertisement alive; dropped on quit so the goodbye packet goes out.
+    advertiser: Mutex<Option<Advertiser>>,
+    /// Set once the orderly shutdown has started.
+    exiting: AtomicBool,
+    /// Set when the shutdown finished and the next exit request may proceed.
+    exit_ready: AtomicBool,
+}
+
+/// Longest the quit waits for sessions to release their keys.
+const SHUTDOWN_WAIT: Duration = Duration::from_secs(1);
+/// Extra time after the last session left, for the main-thread key releases to run.
+const SHUTDOWN_SETTLE: Duration = Duration::from_millis(200);
+
+/// First exit request: release held keys, say goodbye on mDNS, then exit for real.
+/// The event loop keeps running meanwhile (key releases go through the main thread).
+fn begin_shutdown(app: &tauri::AppHandle) {
+    let agent = app.state::<Agent>();
+    if agent.exiting.swap(true, Ordering::SeqCst) {
+        return; // already shutting down; the pending exit will follow
+    }
+    if let Some(state) = &agent.state {
+        state.shutdown();
+    }
+    drop(
+        agent
+            .advertiser
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take(),
+    );
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let agent = app.state::<Agent>();
+        let deadline = tokio::time::Instant::now() + SHUTDOWN_WAIT;
+        if let Some(state) = &agent.state {
+            while state.connected() > 0 && tokio::time::Instant::now() < deadline {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        }
+        tokio::time::sleep(SHUTDOWN_SETTLE).await;
+        agent.exit_ready.store(true, Ordering::SeqCst);
+        app.exit(0);
+    });
 }
 
 fn port_from_env() -> u16 {
@@ -187,7 +230,9 @@ pub fn run() {
                 state,
                 port,
                 error,
-                _advertiser: advertiser,
+                advertiser: Mutex::new(advertiser),
+                exiting: AtomicBool::new(false),
+                exit_ready: AtomicBool::new(false),
             });
             Ok(())
         })
@@ -214,12 +259,20 @@ pub fn run() {
         .build(tauri::generate_context!())
         .expect("error while building DeckStudio")
         .run(|app, event| {
+            // Every exit path (tray Quit, Cmd+Q, app.exit) lands here first: hold it back
+            // until sessions released their keys, then let the second request through.
+            if let tauri::RunEvent::ExitRequested { api, .. } = &event
+                && app
+                    .try_state::<Agent>()
+                    .is_some_and(|agent| !agent.exit_ready.load(Ordering::SeqCst))
+            {
+                api.prevent_exit();
+                begin_shutdown(app);
+            }
             // macOS: clicking the Dock icon while the window is hidden brings it back.
             #[cfg(target_os = "macos")]
             if let tauri::RunEvent::Reopen { .. } = event {
                 tray::show_main_window(app);
             }
-            #[cfg(not(target_os = "macos"))]
-            let _ = (app, event);
         });
 }

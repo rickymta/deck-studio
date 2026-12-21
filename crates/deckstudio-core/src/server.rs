@@ -10,7 +10,7 @@
 
 use std::collections::HashMap;
 use std::net::SocketAddr;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -76,6 +76,7 @@ pub struct AgentState {
     hello_timeout: Duration,
     idle_timeout: Duration,
     connected: Arc<AtomicUsize>,
+    shutting_down: Arc<AtomicBool>,
     sessions: Arc<Mutex<Registry>>,
     events: broadcast::Sender<AgentEvent>,
 }
@@ -99,6 +100,7 @@ impl AgentState {
             hello_timeout: DEFAULT_HELLO_TIMEOUT,
             idle_timeout: DEFAULT_IDLE_TIMEOUT,
             connected: Arc::new(AtomicUsize::new(0)),
+            shutting_down: Arc::new(AtomicBool::new(false)),
             sessions: Arc::new(Mutex::new(Registry::default())),
             events: broadcast::channel(EVENT_CAPACITY).0,
         }
@@ -160,6 +162,22 @@ impl AgentState {
             self.emit(AgentEvent::Revoked(device_id.to_owned()));
         }
         Ok(removed)
+    }
+
+    /// Starts an orderly stop: refuses new sessions and cancels every live one, so each
+    /// session task unwinds and releases the keys it holds. Returns immediately; watch
+    /// [`connected`](Self::connected) reach 0 to know the sessions are gone.
+    pub fn shutdown(&self) {
+        self.shutting_down.store(true, Ordering::SeqCst);
+        let tokens: Vec<CancellationToken> = self
+            .registry()
+            .by_device
+            .values()
+            .flat_map(|m| m.values().cloned())
+            .collect();
+        for token in tokens {
+            token.cancel();
+        }
     }
 
     fn emit(&self, event: AgentEvent) {
@@ -610,10 +628,12 @@ impl<'a> ActiveSession<'a> {
                 .insert(id, cancel.clone());
             id
         };
-        if !state
-            .devices
-            .get(device_id)
-            .is_some_and(|d| d.token == *token)
+        // A shutdown that started before the insert above would have missed this token.
+        if state.shutting_down.load(Ordering::SeqCst)
+            || !state
+                .devices
+                .get(device_id)
+                .is_some_and(|d| d.token == *token)
         {
             unregister(state, device_id, id);
             return None;
