@@ -18,6 +18,7 @@ import android.widget.Button
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
+import io.github.rickymta.deckstudio.alerts.ReminderStore
 import io.github.rickymta.deckstudio.alerts.Reminders
 import io.github.rickymta.deckstudio.net.AgentFinder
 import io.github.rickymta.deckstudio.net.Credentials
@@ -93,6 +94,12 @@ class DeckActivity : Activity() {
     private var live = false
     private var welcomed = false
 
+    /** An `alerts` message arrived on the current connection. */
+    private var alertsThisConnection = false
+    private val askWithDefaults = Runnable {
+        if (!destroyed) Reminders.maybeRequestPermission(this, Alerts())
+    }
+
     /** The current connection sends `pair` with a QR secret; [pairSaved] once `paired` was stored. */
     @Volatile private var pairingAttempt = false
     @Volatile private var pairSaved = false
@@ -129,6 +136,9 @@ class DeckActivity : Activity() {
                 runOnUiThread { if (current()) showTerminal(getString(R.string.wrong_computer), Action.ScanAgain) }
             } else {
                 pairSaved = true
+                // Pairing with a different agent: its reminders must not keep firing meanwhile.
+                val reminders = ReminderStore.of(this@DeckActivity)
+                if (reminders.agentId() != agentId) Reminders.forget(this@DeckActivity)
             }
         }
 
@@ -189,13 +199,19 @@ class DeckActivity : Activity() {
             if (!current()) return@runOnUiThread
             agenda.setAgenda(m)
             store.load()?.let { Reminders.onAgenda(this@DeckActivity, it.agentId, m.todos) }
-            Reminders.maybeRequestPermission(this@DeckActivity)
+            // Fallback for agents that never send `alerts`: wait briefly for them, then use defaults.
+            if (!alertsThisConnection && !ReminderStore.of(this@DeckActivity).hasAlerts()) {
+                handler.removeCallbacks(askWithDefaults)
+                handler.postDelayed(askWithDefaults, ALERTS_WAIT_MS)
+            }
         }
 
         override fun onAlerts(m: Alerts) = runOnUiThread {
             if (!current()) return@runOnUiThread
+            alertsThisConnection = true
+            handler.removeCallbacks(askWithDefaults)
             store.load()?.let { Reminders.onAlerts(this@DeckActivity, it.agentId, m) }
-            Reminders.maybeRequestPermission(this@DeckActivity)
+            Reminders.maybeRequestPermission(this@DeckActivity, m)
         }
 
         override fun onClosed(reason: String) = runOnUiThread { if (current()) handleClosed() }
@@ -428,6 +444,7 @@ class DeckActivity : Activity() {
 
     private fun onWelcomeUi() {
         welcomed = true
+        alertsThisConnection = false
         icons.activate() // the encrypted session is up: icon requests may go out
         subscribed = false // a fresh session starts unsubscribed
         syncSubscription()
@@ -538,6 +555,7 @@ class DeckActivity : Activity() {
     companion object {
         const val EXTRA_PAIRING = "pairing"
         private const val PING_MS = 2000L
+        private const val ALERTS_WAIT_MS = 2000L
         private const val ICON_CAP_PX = 256
         private const val UI_PREFS = "deckstudio_ui"
         private const val KEY_SLIDE = "slide"

@@ -12,14 +12,23 @@ import kotlinx.serialization.builtins.serializer
 interface KeyValue {
     fun getString(k: String): String?
     fun putString(k: String, v: String?)
+
+    /** Writes several keys; [PrefsKeyValue] does it in one commit. */
+    fun putAll(values: Map<String, String?>) {
+        for ((k, v) in values) putString(k, v)
+    }
 }
 
 class PrefsKeyValue(private val prefs: SharedPreferences) : KeyValue {
     override fun getString(k: String): String? = prefs.getString(k, null)
 
     // Synchronous: a fired mark must survive process death right after it is written.
-    override fun putString(k: String, v: String?) {
-        prefs.edit().apply { if (v == null) remove(k) else putString(k, v) }.commit()
+    override fun putString(k: String, v: String?) = putAll(mapOf(k to v))
+
+    override fun putAll(values: Map<String, String?>) {
+        val e = prefs.edit()
+        for ((k, v) in values) if (v == null) e.remove(k) else e.putString(k, v)
+        e.commit()
     }
 }
 
@@ -40,22 +49,21 @@ class ReminderStore(private val kv: KeyValue) {
 
     fun fired(): Set<String> = decode(FIRED, stringList)?.toSet() ?: emptySet()
 
-    fun saveAgenda(agentId: String, todos: List<Todo>) {
-        adopt(agentId)
-        kv.putString(TODOS, Protocol.json.encodeToString(todoList, todos))
-    }
+    /** True once the agent has sent settings (otherwise [alerts] is just the defaults). */
+    fun hasAlerts(): Boolean = kv.getString(ALERTS) != null
 
-    fun saveAlerts(agentId: String, a: Alerts) {
-        adopt(agentId)
-        kv.putString(ALERTS, Protocol.json.encodeToString(Alerts.serializer(), a))
-    }
+    fun saveAgenda(agentId: String, todos: List<Todo>) =
+        save(agentId, TODOS, Protocol.json.encodeToString(todoList, todos))
+
+    fun saveAlerts(agentId: String, a: Alerts) =
+        save(agentId, ALERTS, Protocol.json.encodeToString(Alerts.serializer(), a))
 
     fun saveFired(s: Set<String>) {
         kv.putString(FIRED, Protocol.json.encodeToString(stringList, s.sorted()))
     }
 
     fun wipe() {
-        for (k in arrayOf(AGENT_ID, TODOS, ALERTS, FIRED)) kv.putString(k, null)
+        kv.putAll(arrayOf(AGENT_ID, TODOS, ALERTS, FIRED).associateWith { null })
     }
 
     /** Whether the notification permission prompt was already shown; survives [wipe]. */
@@ -63,11 +71,15 @@ class ReminderStore(private val kv: KeyValue) {
 
     fun markNotifAsked() = kv.putString(NOTIF_ASKED, "1")
 
-    /** Data from another agent must never leak into this one's reminders. */
-    private fun adopt(agentId: String) {
-        if (kv.getString(AGENT_ID) == agentId) return
-        wipe()
-        kv.putString(AGENT_ID, agentId)
+    /** One commit per save; data from another agent must never leak into this one's reminders. */
+    private fun save(agentId: String, key: String, json: String) {
+        val w = LinkedHashMap<String, String?>()
+        if (kv.getString(AGENT_ID) != agentId) {
+            for (k in arrayOf(TODOS, ALERTS, FIRED)) w[k] = null
+            w[AGENT_ID] = agentId
+        }
+        w[key] = json
+        kv.putAll(w)
     }
 
     private fun <T> decode(key: String, ser: kotlinx.serialization.KSerializer<T>): T? {

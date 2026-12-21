@@ -47,7 +47,7 @@ object Notifier {
                 if (channel == CHANNEL_BATTERY) Notification.PRIORITY_HIGH else Notification.PRIORITY_DEFAULT,
             )
         }
-        val n = b.setSmallIcon(R.drawable.ic_launcher_foreground)
+        val n = b.setSmallIcon(R.drawable.ic_stat_deck)
             .setContentTitle(title)
             .setContentText(body)
             .setStyle(Notification.BigTextStyle().bigText(body))

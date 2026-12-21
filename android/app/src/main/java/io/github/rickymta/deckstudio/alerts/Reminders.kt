@@ -61,11 +61,10 @@ object Reminders {
         schedule(context.applicationContext, null)
     }
 
-    /** Asks for POST_NOTIFICATIONS (API 33+) once, when any switch is on. */
-    fun maybeRequestPermission(activity: Activity) {
+    /** Asks for POST_NOTIFICATIONS (API 33+) once, when any switch of [a] is on. */
+    fun maybeRequestPermission(activity: Activity, a: Alerts) {
         if (Build.VERSION.SDK_INT < 33) return
         val store = ReminderStore.of(activity)
-        val a = store.alerts()
         if (store.notifAsked() || !(a.todoReminders || a.batteryAlerts)) return
         if (activity.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) ==
             PackageManager.PERMISSION_GRANTED
