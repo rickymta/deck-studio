@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use rodio::{Decoder, Source};
 use sha2::{Digest, Sha256};
@@ -17,6 +17,9 @@ use thiserror::Error;
 
 pub const MAX_SOUND_BYTES: usize = 10 * 1024 * 1024;
 pub const MAX_SOUND_SECS: u64 = 60;
+/// How long the output device stays open after the last sound ended, so the
+/// tail in the OS buffer is not clipped and rapid re-triggers reuse it.
+const DEVICE_IDLE_GRACE: Duration = Duration::from_secs(2);
 const EXTENSIONS: [&str; 3] = ["wav", "mp3", "ogg"];
 
 /// Temp files older than this are leftovers of a crashed write.
@@ -318,8 +321,14 @@ impl AudioOut for RodioOut {
                 reply,
             })
             .map_err(|_| SoundError::NoDevice)?;
-        rx.recv_timeout(Duration::from_secs(10))
-            .map_err(|_| SoundError::NoDevice)??;
+        match rx.recv_timeout(Duration::from_secs(10)) {
+            Ok(result) => result?,
+            Err(_) => {
+                // Queued behind the Play: stops it if it starts late.
+                let _ = self.tx.send(Cmd::Stop(id));
+                return Err(SoundError::NoDevice);
+            }
+        }
         Ok(Box::new(RodioPlaying {
             id,
             tx: self.tx.clone(),
@@ -332,6 +341,7 @@ fn audio_thread(rx: Receiver<Cmd>) {
     use std::panic::{AssertUnwindSafe, catch_unwind};
     let mut sink: Option<rodio::MixerDeviceSink> = None;
     let mut active: HashMap<u64, (rodio::Player, Arc<AtomicBool>)> = HashMap::new();
+    let mut empty_since: Option<Instant> = None;
     loop {
         let cmd = match rx.recv_timeout(Duration::from_millis(50)) {
             Ok(cmd) => Some(cmd),
@@ -343,6 +353,9 @@ fn audio_thread(rx: Receiver<Cmd>) {
         };
         let step = catch_unwind(AssertUnwindSafe(|| {
             if let Some(cmd) = cmd {
+                if matches!(cmd, Cmd::Play { .. }) {
+                    empty_since = None;
+                }
                 handle(cmd, &mut sink, &mut active);
             }
             active.retain(|_, (player, flag)| {
@@ -352,20 +365,35 @@ fn audio_thread(rx: Receiver<Cmd>) {
                 }
                 !done
             });
-            // Release the device when idle so the next play reopens the
-            // current default output (e.g. after a Windows device switch).
+            // Release the device after a quiet spell so the next play reopens
+            // the current default output (e.g. after a Windows device switch).
             if active.is_empty() {
-                sink = None;
+                let since = *empty_since.get_or_insert_with(Instant::now);
+                if should_release(Some(since), Instant::now()) {
+                    sink = None;
+                }
+            } else {
+                empty_since = None;
             }
         }));
-        if step.is_err() {
-            tracing::error!("audio thread: panic while handling a command; continuing");
+        if let Err(payload) = step {
+            let msg = payload
+                .downcast_ref::<&str>()
+                .map(|s| (*s).to_string())
+                .or_else(|| payload.downcast_ref::<String>().cloned())
+                .unwrap_or_else(|| "unknown panic".into());
+            tracing::error!("audio thread: panic while handling a command: {msg}; continuing");
             for (_, (player, flag)) in active.drain() {
                 player.stop();
                 flag.store(true, Ordering::SeqCst);
             }
         }
     }
+}
+
+/// True once the player set has been empty for at least [`DEVICE_IDLE_GRACE`].
+fn should_release(empty_since: Option<Instant>, now: Instant) -> bool {
+    empty_since.is_some_and(|t| now.saturating_duration_since(t) >= DEVICE_IDLE_GRACE)
 }
 
 fn handle(
@@ -427,4 +455,21 @@ fn start(
     player.set_volume(volume);
     player.append(source);
     Ok(player)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn release_only_after_grace() {
+        let t0 = Instant::now();
+        assert!(!should_release(None, t0));
+        assert!(!should_release(Some(t0), t0));
+        assert!(!should_release(
+            Some(t0),
+            t0 + DEVICE_IDLE_GRACE - Duration::from_millis(1)
+        ));
+        assert!(should_release(Some(t0), t0 + DEVICE_IDLE_GRACE));
+    }
 }
