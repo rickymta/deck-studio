@@ -392,8 +392,13 @@ mod tests {
     fn first_cpu_sample_is_unknown_then_known() {
         let mut src = SystemSource::new();
         let first = src.sample(0);
-        assert_eq!(first.cpu.load_pct, None);
-        assert!(first.cpu.core_load_pct.is_empty());
+        // On a slow machine (e.g. a CI runner) building the source can itself take longer
+        // than MINIMUM_CPU_UPDATE_INTERVAL; then the first load is already valid. Either way it
+        // is never a bogus value: unknown, or a real percentage.
+        match first.cpu.load_pct {
+            None => assert!(first.cpu.core_load_pct.is_empty()),
+            Some(p) => assert!((0.0..=100.0).contains(&p), "load {p}"),
+        }
         std::thread::sleep(MINIMUM_CPU_UPDATE_INTERVAL + Duration::from_millis(50));
         let second = src.sample(1);
         assert!(second.cpu.load_pct.is_some());
