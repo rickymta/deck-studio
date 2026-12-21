@@ -26,6 +26,9 @@ Checks (also run by the CI workflow): `pnpm lint`, `pnpm test`, `pnpm build`, `c
 `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace`; on Android
 `./gradlew test lint assembleDebug`.
 
+Keep the npm `@tauri-apps/api` minor version equal to the `tauri` crate's minor version (`pnpm tauri build` fails on a
+mismatch); `package.json` pins it with `~`.
+
 Notes on the agent:
 
 - The agent listens on port `8787` by default; set `DECKSTUDIO_PORT` to change it.
