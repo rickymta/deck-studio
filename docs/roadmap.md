@@ -86,7 +86,7 @@ cập nhật ngay không cần cài lại app.
 - `volume` và mute mic qua Windows Core Audio, có nguồn trạng thái.
 - OBS qua obs-websocket v5: đổi scene, bật/tắt ghi/stream; trạng thái OBS hiện trên nút.
 - Nhấn giữ (long press) gán được hành động riêng.
-- **Slide thông số phần cứng** (đã triển khai): một slide thông số (Chi tiết; slide Tổng quan đã gộp vào ngày 2026-12-21) (CPU/GPU %, RAM, nhiệt độ, công suất, mạng
+- **Slide thông số phần cứng** (đã triển khai): một slide thông số Chi tiết (slide Tổng quan đã gộp vào đây ngày 2026-12-21; CPU/GPU %, RAM, nhiệt độ, công suất, mạng
   lên/xuống, ổ đĩa, lịch sử), agent đẩy số liệu 1 giây một lần chỉ khi có điện thoại đang xem; thứ tự và bật/tắt slide do app
   desktop quyết định. Kèm slide **Lịch & việc** (đồng hồ, thời tiết Open-Meteo 5 ngày, lịch tháng, việc cần làm) — đã triển khai.
 

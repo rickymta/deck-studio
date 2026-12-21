@@ -229,7 +229,11 @@ impl DashboardStore {
                 };
                 if migrated {
                     // Persist the migrated form right away so the retired id is gone.
-                    write_atomic(&path, &data)?;
+                    // A failed write-back (read-only dir, full disk) must not stop the
+                    // agent: keep the migrated data in memory; the next mutation retries.
+                    if let Err(e) = write_atomic(&path, &data) {
+                        tracing::warn!("could not persist migrated dashboard.json: {e}");
+                    }
                 }
                 Ok(Self::with(Some(path), data))
             }

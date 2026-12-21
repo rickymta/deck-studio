@@ -294,3 +294,49 @@ fn old_file_with_only_overview_enabled_enables_details() {
     assert_eq!(s.enabled_order(), vec![SlideId::Details]);
     assert_eq!(s.slides().len(), 3);
 }
+
+#[test]
+fn migration_appends_missing_id_enabled() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("dashboard.json");
+    let old = r#"{"version":1,"place":null,"slides":[{"id":"overview","enabled":true},{"id":"details","enabled":false},{"id":"deck","enabled":true}],"todos":[]}"#;
+    std::fs::write(&path, old).unwrap();
+    let s = DashboardStore::load_or_create(path).unwrap();
+    assert_eq!(
+        s.slides(),
+        vec![
+            SlideSetting {
+                id: SlideId::Details,
+                enabled: false
+            },
+            SlideSetting {
+                id: SlideId::Deck,
+                enabled: true
+            },
+            SlideSetting {
+                id: SlideId::Agenda,
+                enabled: true
+            },
+        ]
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn migration_survives_unwritable_dir() {
+    use std::os::unix::fs::PermissionsExt;
+    struct Restore(std::path::PathBuf);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            let _ = std::fs::set_permissions(&self.0, std::fs::Permissions::from_mode(0o755));
+        }
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("dashboard.json");
+    std::fs::write(&path, OLD_FOUR).unwrap();
+    let _guard = Restore(dir.path().to_path_buf());
+    std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o555)).unwrap();
+    let s = DashboardStore::load_or_create(path.clone()).unwrap();
+    assert_eq!(s.slides().len(), 3);
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), OLD_FOUR);
+}
