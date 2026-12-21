@@ -18,7 +18,9 @@ function BuiltinTile({
   icon,
   selected,
   onPick,
+  prefix,
 }: {
+  prefix: string
   icon: BuiltinIcon
   selected: boolean
   onPick: () => void
@@ -39,7 +41,7 @@ function BuiltinTile({
     <button
       type="button"
       title={icon.name}
-      aria-label={icon.name}
+      aria-label={`${prefix}${icon.name}`}
       aria-pressed={selected}
       onClick={onPick}
       className={`flex h-10 w-10 items-center justify-center rounded bg-zinc-800 ${selected ? 'ring-2 ring-sky-400' : 'hover:bg-zinc-700'}`}
@@ -52,9 +54,11 @@ function BuiltinTile({
 export default function FacePicker({
   face,
   onChange,
+  legend = 'Face',
 }: {
   face: Face
   onChange: (f: Face) => void
+  legend?: string
 }) {
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
@@ -115,16 +119,18 @@ export default function FacePicker({
     setError(null)
   }
 
+  const prefix = legend === 'Face' ? '' : `${legend}: `
   return (
     <fieldset>
-      <legend className="text-xs uppercase tracking-wide text-zinc-400">Face</legend>
-      <div role="radiogroup" aria-label="Face type" className="mt-1 flex gap-1">
+      <legend className="text-xs uppercase tracking-wide text-zinc-400">{legend}</legend>
+      <div role="radiogroup" aria-label={`${legend} type`} className="mt-1 flex gap-1">
         {KINDS.map((k) => (
           <button
             key={k}
             type="button"
             role="radio"
             aria-checked={face.kind === k}
+            aria-label={`${prefix}${LABELS[k]}`}
             onClick={() => switchKind(k)}
             className={`rounded px-2 py-1 text-sm ${face.kind === k ? 'bg-zinc-600 text-white' : 'bg-zinc-800 text-zinc-300 hover:bg-zinc-700'}`}
           >
@@ -140,6 +146,7 @@ export default function FacePicker({
           <div className="text-sm">
             <button
               type="button"
+              aria-label={`${prefix}${busy ? 'Importing…' : 'Choose image…'}`}
               disabled={busy}
               onClick={() => void choose()}
               className="rounded bg-zinc-700 px-3 py-1 hover:bg-zinc-600 disabled:opacity-50"
@@ -152,7 +159,7 @@ export default function FacePicker({
       )}
       {face.kind === 'glyph' && (
         <input
-          aria-label="Glyph text"
+          aria-label={`${prefix}Glyph text`}
           value={face.text}
           maxLength={16}
           placeholder="1–4 characters or an emoji"
@@ -165,6 +172,7 @@ export default function FacePicker({
           {icons.map((i) => (
             <BuiltinTile
               key={i.name}
+              prefix={prefix}
               icon={i}
               selected={face.name === i.name}
               onPick={() => onChange({ kind: 'builtin', name: i.name })}

@@ -1,6 +1,7 @@
-import type { ButtonDef, DeckConfig } from '../../lib/deck'
+import { changeAction, mergeState, type ButtonDef, type DeckConfig } from '../../lib/deck'
 import ActionForm from './ActionForm'
 import FacePicker from './FacePicker'
+import StateEditor from './StateEditor'
 
 export default function Inspector({
   button,
@@ -11,7 +12,9 @@ export default function Inspector({
   onMoveTo,
   onChange,
   onDelete,
+  focusField,
 }: {
+  focusField?: 'scene' | 'source' | null
   button: ButtonDef | null
   deck: DeckConfig
   slot: number | null
@@ -71,36 +74,41 @@ export default function Inspector({
       <fieldset>
         <legend className="text-xs uppercase tracking-wide text-zinc-400">Mode</legend>
         <div role="radiogroup" aria-label="Mode" className="mt-1 flex gap-1">
-          {(['tap', 'hold'] as const).map((m) => (
-            <button
-              key={m}
-              type="button"
-              role="radio"
-              aria-checked={button.mode === m}
-              disabled={m === 'hold' && button.action.type !== 'hotkey'}
-              onClick={() => onChange({ mode: m })}
-              className={`rounded px-3 py-1 text-sm disabled:opacity-40 ${button.mode === m ? 'bg-zinc-600 text-white' : 'bg-zinc-800 text-zinc-300 hover:bg-zinc-700'}`}
-            >
-              {m === 'tap' ? 'Tap' : 'Hold'}
-            </button>
-          ))}
+          {(button.mode === 'slider' ? (['slider'] as const) : (['tap', 'hold'] as const)).map(
+            (m) => (
+              <button
+                key={m}
+                type="button"
+                role="radio"
+                aria-checked={button.mode === m}
+                disabled={m === 'slider' || (m === 'hold' && button.action.type !== 'hotkey')}
+                onClick={() => onChange({ mode: m })}
+                className={`rounded px-3 py-1 text-sm disabled:opacity-40 ${button.mode === m ? 'bg-zinc-600 text-white' : 'bg-zinc-800 text-zinc-300 hover:bg-zinc-700'}`}
+              >
+                {m === 'tap' ? 'Tap' : m === 'hold' ? 'Hold' : 'Slider'}
+              </button>
+            ),
+          )}
         </div>
-        {button.action.type !== 'hotkey' && (
-          <p className="mt-1 text-xs text-zinc-500">Hold is only available for hotkeys.</p>
+        {button.mode === 'slider' ? (
+          <p className="mt-1 text-xs text-zinc-500">The volume action is always a slider.</p>
+        ) : (
+          button.action.type !== 'hotkey' && (
+            <p className="mt-1 text-xs text-zinc-500">Hold is only available for hotkeys.</p>
+          )
         )}
       </fieldset>
       <ActionForm
         action={button.action}
         deck={deck}
+        focusField={focusField}
         onPatchAction={(f) => onChange((b) => ({ action: f(b.action) }))}
-        onChange={(action, key) =>
-          onChange(
-            {
-              action,
-              ...(action.type !== 'hotkey' && button.mode === 'hold' ? { mode: 'tap' } : {}),
-            },
-            key,
-          )
+        onChange={(action, key) => onChange((b) => changeAction(b, action), key)}
+      />
+      <StateEditor
+        button={button}
+        onChange={(patch, key) =>
+          onChange((b) => ({ state: mergeState(b.state, patch) }), key && `state:${key}`)
         }
       />
       <fieldset>

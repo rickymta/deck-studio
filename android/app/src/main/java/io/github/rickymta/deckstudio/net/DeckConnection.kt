@@ -23,7 +23,9 @@ import io.github.rickymta.deckstudio.protocol.Press
 import io.github.rickymta.deckstudio.protocol.Protocol
 import io.github.rickymta.deckstudio.protocol.Release
 import io.github.rickymta.deckstudio.protocol.Screen
+import io.github.rickymta.deckstudio.protocol.SetLevel
 import io.github.rickymta.deckstudio.protocol.Slides
+import io.github.rickymta.deckstudio.protocol.State
 import io.github.rickymta.deckstudio.protocol.Stats
 import io.github.rickymta.deckstudio.protocol.StatsHistory
 import io.github.rickymta.deckstudio.protocol.Subscribe
@@ -87,6 +89,7 @@ class DeckConnection(
         fun onAgenda(m: Agenda) {}
         fun onAlerts(m: Alerts) {}
         fun onIcon(m: Icon) {}
+        fun onState(m: State) {}
     }
 
     private enum class Stage { AWAIT_PAIRED, AWAIT_CHALLENGE, AWAIT_WELCOME, READY, CLOSED }
@@ -122,6 +125,10 @@ class DeckConnection(
 
     /** Asks for the PNG of a face hash; false (nothing sent) until the encrypted session is up. */
     fun iconGet(hash: String): Boolean = sendEncrypted(IconGet(hash))
+
+    /** Slider moved to [value] (0-100); the agent drops it if [pageId] is stale. */
+    fun setLevel(buttonId: String, pageId: String? = null, value: Int): Boolean =
+        sendEncrypted(SetLevel(buttonId, pageId, value))
 
     fun subscribe(stats: Boolean): Boolean = sendEncrypted(Subscribe(stats))
 
@@ -256,6 +263,7 @@ class DeckConnection(
                 is Agenda -> listener.onAgenda(msg)
                 is Alerts -> listener.onAlerts(msg)
                 is Icon -> listener.onIcon(msg)
+                is State -> listener.onState(msg)
                 else -> Unit
             }
         }

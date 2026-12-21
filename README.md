@@ -80,6 +80,29 @@ has Office and Stream templates; OBS templates are not in wave A. Saving pushes 
 - Images only travel inside the encrypted session (`iconGet` → `icon`); the agent opens no HTTP route.
 - Verification: [docs/verification/2026-12-21-button-editor.md](docs/verification/2026-12-21-button-editor.md).
 
+## OBS, system volume and microphone (wave B)
+
+Buttons can control OBS and the computer's sound, and they light up (or dim) with the real state, also when you change
+something on the computer.
+
+- **OBS** (obs-websocket v5, built into OBS 28+): in OBS open **Tools → WebSocket Server Settings**, enable the WebSocket
+  server and set a password. In the DeckStudio window, **Buttons** tab → **OBS…** panel: turn OBS on, enter host/port
+  (default `127.0.0.1:4455`) and the password, and press Test. Actions: switch scene, toggle record, toggle stream, mute an
+  input, show/hide a source in a scene. While OBS is not connected (it reconnects by itself after 2 s, 4 s, … up to 30 s)
+  OBS buttons are dimmed and do nothing; other buttons that only show OBS state are dimmed but still run their own
+  action.
+- **System sound**: `volume` (a slider button: touch it and a bar covers the whole row, drag to set 0–100 %), speaker `mute`
+  and microphone mute. A button without a sound device is dimmed. Windows is the main target (Core Audio); macOS works;
+  on Linux system sound reports "not supported".
+- **Two-state buttons**: a button's `state` sets how it looks while on (face, colour, label). The state comes from the action
+  (record → recording, scene → current scene, mute → muted, …); a source can also be set explicitly (`obs.recording`,
+  `obs.streaming`, `obs.sourceMuted:<input>`, `obs.scene:<scene>`), e.g. a hotkey button that lights while OBS records.
+- **Files and secrets**: the host/port/enabled flag live in `obs.json` next to `deck.json`. The OBS **password is never
+  written there** (nor to `deck.json`, logs, the phone or the UI): it is kept in the OS secret store (macOS Keychain, Windows
+  Credential Manager). Without a usable secret store it falls back to a private file `obs.secret` (0600 on macOS/Linux; on Windows it inherits the config folder's permissions) and the OBS panel
+  shows a warning.
+- Verification: [docs/verification/2026-12-21-wave-b.md](docs/verification/2026-12-21-wave-b.md).
+
 ## Dashboard (slides)
 
 The phone shows up to three slides you swipe between (page dots at the bottom): **Details**

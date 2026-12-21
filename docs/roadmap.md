@@ -71,8 +71,7 @@ khởi động lại agent thì điện thoại tự kết nối lại mà khôn
 > (Rust 280, Android 183, vitest 87) và đã kiểm đầu-cuối trên emulator API 36 với agent harness (7 ca PASS);
 > chi tiết và các ca NOT RUN (UI tab Buttons trên app thật, phím media/`launch` thật trên Windows, âm thanh qua loa thật,
 > thiết bị thật) ở [docs/verification/2026-12-21-button-editor.md](verification/2026-12-21-button-editor.md).
-> **Đợt B còn lại:** mẫu và nút OBS (Record/Stream/Scene/Mute source), trạng thái hai chiều trên nút (`state`), hành động
-> `command`. Slide vuốt ngang đã làm ở phần slide của giai đoạn 4.
+> **Đợt B (OBS, nút hai trạng thái, âm lượng/mic) đã triển khai, chờ kiểm trên OBS/Windows/thiết bị thật** (nhánh `feature/quandh/obs`): hành động `obs` (scene, ghi, stream, mute nguồn, ẩn/hiện nguồn) qua obs-websocket v5, hành động `system` (thanh trượt âm lượng, mute loa, tắt mic), `state` hai chiều trên nút (sáng/mờ, đổi mặt/màu/nhãn khi bật, theo cả thao tác trên máy tính), mật khẩu OBS trong Keychain/Credential Manager. Build/test xanh (Rust 432, Android 237, vitest 116) và đã kiểm đầu-cuối trên emulator API 36 với agent harness (7 ca PASS, máy chủ OBS giả + FakeAudio); NOT RUN: OBS thật, Core Audio thật trên Windows (kể cả tắt mic trong Teams/Zoom), kho bí mật Windows, thiết bị thật, UI desktop trên app thật — xem [docs/verification/2026-12-21-wave-b.md](verification/2026-12-21-wave-b.md). Còn lại: hành động `command`. Slide vuốt ngang đã làm ở phần slide của giai đoạn 4.
 
 - Mô hình cấu hình: profile → page → button; lưu JSON trong thư mục config người dùng.
 - UI: lưới nút, kéo-thả, nhãn, màu, icon (nhập ảnh → agent thu nhỏ và lưu theo hash), chọn số hàng/cột.
@@ -104,7 +103,7 @@ cập nhật ngay không cần cài lại app.
 > lịch sử 1 giờ), slide Lịch & việc (đồng hồ, thời tiết Open-Meteo, lịch tháng, việc cần làm) và mục Dashboard trên app desktop.
 > Build/test xanh (Rust 157, Android 146, vitest 41) và đã kiểm đầu-cuối trên emulator API 36 với agent harness
 > (chi tiết và các ca NOT RUN ở [docs/verification/2026-12-21-slides.md](verification/2026-12-21-slides.md)).
-> Phần OBS/volume/toggle/long press của giai đoạn này vẫn chưa làm.
+> OBS, volume/mic và nút hai trạng thái đã làm ở đợt B (xem giai đoạn 3); `multi` và long press vẫn chưa làm.
 
 **Xong khi**: nút "Ghi hình" trên điện thoại đổi màu đúng khi bắt đầu/dừng ghi, kể cả khi bấm trong
 chính OBS chứ không phải từ điện thoại.

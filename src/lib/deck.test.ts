@@ -4,6 +4,17 @@ import {
   classifyRemote,
   updateButtonById,
   chordFromKeyEvent,
+  buttonFromPreset,
+  defaultAction,
+  firstMissingObsField,
+  modeForAction,
+  normalizeState,
+  changeAction,
+  mergeState,
+  stateSourceKind,
+  buildStateSource,
+  obsRequiredFields,
+  parseStateSource,
   filterPresets,
   History,
   moveButton,
@@ -437,5 +448,201 @@ describe('updateButtonById', () => {
     const r = updateButtonById(moved, 'main', 'a', (b) => ({ label: `${b.label}!` }))
     expect(r.pages[0].buttons.find((b) => b.id === 'a')).toMatchObject({ slot: 5, label: 'a!' })
     expect(updateButtonById(moved, 'main', 'gone', { label: 'x' })).toBe(moved)
+  })
+})
+
+describe('obs / system / state validation (parity with Rust)', () => {
+  const withBtn = (b: ButtonDef): DeckConfig => {
+    const d = deck()
+    d.pages[0].buttons = [b]
+    return d
+  }
+  const vol = (over: Partial<ButtonDef> = {}) =>
+    btn('v', 0, { action: { type: 'system', op: 'volume' }, mode: 'slider', ...over })
+
+  it('slider <=> system.volume', () => {
+    expect(msgs(withBtn(vol()))).toEqual([])
+    expect(msgs(withBtn(vol({ mode: 'tap' })))).toEqual([
+      'button `v`: the system volume action requires slider mode',
+    ])
+    expect(msgs(withBtn(btn('m', 0, { mode: 'slider' })))).toEqual([
+      'button `m`: slider mode requires the system volume action',
+    ])
+    expect(msgs(withBtn(btn('m', 0, { action: { type: 'system', op: 'mute' } })))).toEqual([])
+  })
+
+  it('obs missing field per op', () => {
+    const o = (action: ButtonDef['action']) => msgs(withBtn(btn('o', 0, { action })))
+    expect(o({ type: 'obs', op: 'toggleRecord' })).toEqual([])
+    expect(o({ type: 'obs', op: 'toggleStream' })).toEqual([])
+    expect(o({ type: 'obs', op: 'setScene' })).toEqual(['button `o`: OBS action needs `scene`'])
+    expect(o({ type: 'obs', op: 'setScene', scene: '' })).toEqual([
+      'button `o`: OBS action needs `scene`',
+    ])
+    expect(o({ type: 'obs', op: 'toggleMute' })).toEqual(['button `o`: OBS action needs `source`'])
+    expect(o({ type: 'obs', op: 'toggleSource', source: 'Cam' })).toEqual([
+      'button `o`: OBS action needs `scene`',
+    ])
+    expect(o({ type: 'obs', op: 'toggleSource', scene: 'S', source: 'Cam' })).toEqual([])
+  })
+
+  it('obs-scene template blocks save until scene chosen', () => {
+    const tpl = buttonFromPreset({
+      id: 'obs-scene',
+      name: 'Scene',
+      group: 'stream',
+      face: { kind: 'none' },
+      action: { type: 'obs', op: 'setScene', scene: '' },
+      bg: '#3B1F4F',
+      mode: 'tap',
+    })
+    expect(msgs(withBtn({ ...tpl, slot: 0 }))).toEqual([
+      'button `obs-scene`: OBS action needs `scene`',
+    ])
+    expect(firstMissingObsField(tpl.action)).toBe('scene')
+    const done = {
+      ...tpl,
+      slot: 0,
+      action: { type: 'obs', op: 'setScene', scene: 'Game' },
+    } as ButtonDef
+    expect(msgs(withBtn(done))).toEqual([])
+    expect(firstMissingObsField(done.action)).toBeNull()
+  })
+
+  it('maps op to required fields', () => {
+    expect(obsRequiredFields('setScene')).toEqual({ scene: true, source: false })
+    expect(obsRequiredFields('toggleRecord')).toEqual({ scene: false, source: false })
+    expect(obsRequiredFields('toggleStream')).toEqual({ scene: false, source: false })
+    expect(obsRequiredFields('toggleMute')).toEqual({ scene: false, source: true })
+    expect(obsRequiredFields('toggleSource')).toEqual({ scene: true, source: true })
+  })
+
+  it('state source forms (name may contain colons)', () => {
+    const s = (source: string) =>
+      msgs(withBtn(btn('s', 0, { state: { source } }))).filter((m) => m.includes('state source'))
+    for (const ok of [
+      'obs.recording',
+      'obs.streaming',
+      'obs.sourceMuted:Mic/Aux',
+      'obs.scene:Game: Part 2',
+      'obs.scene:  Ünï cödé ',
+    ])
+      expect(s(ok)).toEqual([])
+    for (const bad of ['', 'obs.recording:x', 'obs.scene', 'obs.scene:', 'obs.foo:x', 'recording'])
+      expect(s(bad)).toEqual([`button \`s\`: state source \`${bad}\` is not valid`])
+    expect(parseStateSource('obs.scene:A:B')).toEqual({ kind: 'scene', name: 'A:B' })
+    expect(parseStateSource('obs.sourceMuted:x')).toEqual({ kind: 'sourceMuted', name: 'x' })
+    expect(parseStateSource('obs.recording')).toEqual({ kind: 'recording' })
+    expect(parseStateSource('nope')).toBeNull()
+  })
+
+  it('a slider cannot have a state source, but may have look overrides', () => {
+    expect(msgs(withBtn(vol({ state: { source: 'obs.recording' } })))).toEqual([
+      'button `v`: a slider button cannot have a state source',
+    ])
+    expect(msgs(withBtn(vol({ state: { onBg: '#112233', onLabel: 'x' } })))).toEqual([])
+  })
+
+  it('a system button cannot have a state source', () => {
+    for (const op of ['mute', 'micMute'] as const) {
+      const b = btn('m', 0, { action: { type: 'system', op }, state: { source: 'obs.recording' } })
+      expect(msgs(withBtn(b))).toEqual([
+        'button `m`: a system button has its own state and cannot have a state source',
+      ])
+    }
+  })
+
+  it('onBg hex', () => {
+    const c = (onBg: string) => msgs(withBtn(btn('k', 0, { state: { onBg } })))
+    expect(c('#B91C1C')).toEqual([])
+    expect(c('#b91c1c')).toEqual([])
+    for (const bad of ['red', '#FFF', '#GGGGGG', 'B91C1C0', '#B91C1C1'])
+      expect(c(bad)).toEqual([`button \`k\`: state color \`${bad}\` must look like #RRGGBB`])
+  })
+
+  it('onFace glyph is validated like a face', () => {
+    expect(msgs(withBtn(btn('g', 0, { state: { onFace: { kind: 'glyph', text: '' } } })))).toEqual([
+      'button `g`: glyph is not allowed: it must be 1 to 4 characters',
+    ])
+  })
+
+  it('modeForAction locks slider to volume', () => {
+    expect(modeForAction({ type: 'system', op: 'volume' }, 'tap')).toBe('slider')
+    expect(modeForAction({ type: 'system', op: 'mute' }, 'slider')).toBe('tap')
+    expect(modeForAction({ type: 'text', text: '' }, 'slider')).toBe('tap')
+    expect(modeForAction({ type: 'text', text: '' }, 'hold')).toBe('tap')
+    expect(modeForAction({ type: 'hotkey', chord: 'a' }, 'hold')).toBe('hold')
+  })
+
+  it('defaults for new action types and presets carry mode/state', () => {
+    expect(defaultAction('obs', deck())).toEqual({ type: 'obs', op: 'toggleRecord' })
+    expect(defaultAction('system', deck())).toEqual({ type: 'system', op: 'mute' })
+    const b = buttonFromPreset({
+      id: 'system-volume',
+      name: 'Volume',
+      group: 'stream',
+      face: { kind: 'none' },
+      action: { type: 'system', op: 'volume' },
+      bg: '#3B1F4F',
+      mode: 'slider',
+      state: { onBg: '#B91C1C' },
+    })
+    expect(b.mode).toBe('slider')
+    expect(b.state).toEqual({ onBg: '#B91C1C' })
+  })
+})
+
+describe('state editor helpers', () => {
+  it('stateSourceKind / buildStateSource round-trip, names keep colons', () => {
+    expect(stateSourceKind(null)).toEqual({ kind: 'auto', name: '' })
+    expect(stateSourceKind(undefined)).toEqual({ kind: 'auto', name: '' })
+    expect(stateSourceKind('obs.recording')).toEqual({ kind: 'recording', name: '' })
+    expect(stateSourceKind('obs.streaming')).toEqual({ kind: 'streaming', name: '' })
+    expect(stateSourceKind('obs.scene:A:B')).toEqual({ kind: 'scene', name: 'A:B' })
+    expect(stateSourceKind('obs.sourceMuted:')).toEqual({ kind: 'sourceMuted', name: '' })
+    expect(stateSourceKind('weird')).toEqual({ kind: 'other', name: 'weird' })
+    expect(buildStateSource('auto', '')).toBeNull()
+    expect(buildStateSource('recording', 'ignored')).toBe('obs.recording')
+    expect(buildStateSource('scene', 'A:B')).toBe('obs.scene:A:B')
+    expect(buildStateSource('sourceMuted', '')).toBe('obs.sourceMuted:')
+  })
+
+  it('normalizeState drops empties and returns null when nothing is left', () => {
+    expect(normalizeState({})).toBeNull()
+    expect(normalizeState({ source: null, onFace: null, onBg: null, onLabel: '' })).toBeNull()
+    expect(normalizeState({ onFace: { kind: 'none' } })).toEqual({ onFace: { kind: 'none' } })
+    expect(normalizeState({ source: 'obs.recording', onLabel: 'REC' })).toEqual({
+      source: 'obs.recording',
+      onLabel: 'REC',
+    })
+    expect(normalizeState({ onBg: '#B91C1C' })).toEqual({ onBg: '#B91C1C' })
+  })
+})
+
+describe('changeAction / mergeState', () => {
+  it('switching to volume locks slider and drops state.source, keeping the look', () => {
+    const b = btn('r', 0, {
+      action: { type: 'obs', op: 'toggleRecord' },
+      state: { source: 'obs.recording', onBg: '#B91C1C' },
+    })
+    const r = changeAction(b, { type: 'system', op: 'volume' })
+    expect(r.mode).toBe('slider')
+    expect(r.state).toEqual({ onBg: '#B91C1C' })
+    const d = deck()
+    d.pages[0].buttons = [{ ...b, ...r } as ButtonDef]
+    expect(msgs(d)).toEqual([])
+  })
+  it('leaving volume goes back to tap; plain changes keep state', () => {
+    const v = btn('v', 0, { action: { type: 'system', op: 'volume' }, mode: 'slider' })
+    expect(changeAction(v, { type: 'system', op: 'mute' }).mode).toBe('tap')
+    const s = btn('s', 0, { state: { source: 'obs.streaming' } })
+    expect(changeAction(s, { type: 'text', text: 'x' }).state).toBeUndefined()
+  })
+  it('mergeState merges onto the current state', () => {
+    expect(mergeState({ onBg: '#112233' }, { onLabel: 'x' })).toEqual({
+      onBg: '#112233',
+      onLabel: 'x',
+    })
+    expect(mergeState(null, { onBg: null })).toBeNull()
   })
 })

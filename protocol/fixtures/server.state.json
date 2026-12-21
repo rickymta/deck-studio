@@ -1,0 +1,1 @@
+{"type":"state","buttons":[{"id":"rec","on":true,"unavailable":false,"face":{"kind":"glyph","text":"●"},"bg":"#B91C1C","label":"Recording"},{"id":"vol","on":false,"unavailable":false,"level":35},{"id":"mic","on":false,"unavailable":true}]}

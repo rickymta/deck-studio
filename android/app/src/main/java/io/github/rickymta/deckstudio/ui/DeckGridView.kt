@@ -13,12 +13,16 @@ import android.view.View
 import io.github.rickymta.deckstudio.protocol.ButtonView
 import io.github.rickymta.deckstudio.protocol.FaceView
 import io.github.rickymta.deckstudio.protocol.Layout
+import io.github.rickymta.deckstudio.protocol.State
 
 class DeckGridView(context: Context) : View(context) {
     /** (buttonId, pageId of the layout the finger touched). */
     var onButtonPress: (String, String?) -> Unit = { _, _ -> }
     var onButtonRelease: (String, String?) -> Unit = { _, _ -> }
     var onButtonCancel: (String, String?) -> Unit = { _, _ -> }
+
+    /** (buttonId, pageId of the current layout, value 0-100); already throttled to 20 Hz. */
+    var onSetLevel: (String, String?, Int) -> Unit = { _, _, _ -> }
 
     /** Where `image` faces come from; a miss asks the agent and redraws when the icon lands. */
     var icons: IconCache<Bitmap>? = null
@@ -54,16 +58,69 @@ class DeckGridView(context: Context) : View(context) {
         },
     ).also { it.modeOf = ::modeOf }
 
+    private val slider: SliderController = SliderController(
+        now = { android.os.SystemClock.elapsedRealtime() },
+        send = { id, v ->
+            setButtonLevel(id, v)
+            onSetLevel(id, layout?.pageId, v)
+        },
+        onChange = {
+            invalidate()
+            if (slider.isOpen()) scheduleTick()
+        },
+        touchSlop = android.view.ViewConfiguration.get(context).scaledTouchSlop.toFloat(),
+    )
+    private var tickScheduled = false
+    private val tick = Runnable {
+        tickScheduled = false
+        slider.tick()
+        if (slider.isOpen()) scheduleTick()
+    }
+
+    private fun scheduleTick() {
+        if (tickScheduled) return
+        tickScheduled = true
+        postDelayed(tick, TICK_MS)
+    }
+
+    private fun setButtonLevel(id: String, v: Int) {
+        val l = layout ?: return
+        layout = l.copy(buttons = l.buttons.map { if (it.id == id) it.copy(level = v) else it })
+    }
+
+    /** Applies the agent's `state`; ids not in the layout are ignored. */
+    fun applyState(m: State) {
+        val l = layout ?: return
+        layout = StateMerge.apply(l, m, slider::acceptRemote)
+        val open = slider.openId
+        if (open != null) {
+            val s = m.buttons.firstOrNull { it.id == open }
+            if (s != null) {
+                if (s.unavailable) slider.close() else s.level?.let { slider.remoteLevel(open, it) }
+            }
+        }
+        invalidate()
+    }
+
     fun setLayout(m: Layout) {
+        slider.layoutChanged() // flush the last value (old pageId, layout not replaced yet), then close
         // Other page or other buttons: touches on the old one are cancelled (not released, which
         // would run the action) and still carry the old pageId because `layout` is replaced after.
         if (LayoutChange.requiresCancel(layout, m)) tracker.cancelAllForLayoutChange()
-        layout = m
+        // A level the finger owns (dragging or just released) is not overwritten by the new layout.
+        val old = layout
+        layout = if (old == null) m else m.copy(buttons = m.buttons.map { b ->
+            val prev = old.buttons.firstOrNull { it.id == b.id }
+            if (prev != null && !slider.acceptRemote(b.id)) b.copy(level = prev.level) else b
+        })
         rebuildGeometry()
         invalidate()
     }
 
-    fun cancelAll() = tracker.cancelAll()
+    fun cancelAll() {
+        tracker.cancelAll()
+        slider.cancelTouch()
+    }
 
     /** "tap" | "hold" for a button of the current layout; null if unknown. */
     fun modeOf(buttonId: String): String? = layout?.buttons?.firstOrNull { it.id == buttonId }?.mode
@@ -72,11 +129,12 @@ class DeckGridView(context: Context) : View(context) {
     fun cancelForSwipe() = tracker.cancelForSwipe()
 
     /** True while a `mode=hold` button is held (swipes must be blocked). */
-    fun holdingHold(): Boolean = tracker.holdingHold(::modeOf)
+    fun holdingHold(): Boolean = tracker.holdingHold(::modeOf) || slider.dragging()
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         super.onSizeChanged(w, h, oldw, oldh)
         tracker.cancelAll()
+        slider.close()
         rebuildGeometry()
     }
 
@@ -86,9 +144,9 @@ class DeckGridView(context: Context) : View(context) {
         else GridGeometry(l.rows, l.cols, width.toFloat(), height - dotsInset, gap) // bottom strip stays free for the page dots
     }
 
-    private fun buttonAt(x: Float, y: Float): String? {
+    private fun buttonAt(x: Float, y: Float): ButtonView? {
         val slot = geometry?.slotAt(x, y) ?: return null
-        return layout?.buttons?.firstOrNull { it.slot == slot }?.id
+        return layout?.buttons?.firstOrNull { it.slot == slot }
     }
 
     @Suppress("ClickableViewAccessibility") // not a click target; press/release are the semantics
@@ -96,22 +154,50 @@ class DeckGridView(context: Context) : View(context) {
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 tracker.cancelAll() // drop anything left over from a lost UP
+                slider.cancelTouch()
                 downAt(event, 0)
             }
             MotionEvent.ACTION_POINTER_DOWN -> downAt(event, event.actionIndex)
-            MotionEvent.ACTION_UP, MotionEvent.ACTION_POINTER_UP ->
-                tracker.up(event.getPointerId(event.actionIndex))
-            MotionEvent.ACTION_CANCEL -> tracker.cancelAll()
+            MotionEvent.ACTION_MOVE -> for (i in 0 until event.pointerCount) {
+                slider.move(event.getPointerId(i), event.getX(i), event.getY(i))
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_POINTER_UP -> {
+                val id = event.getPointerId(event.actionIndex)
+                slider.up(id)
+                tracker.up(id)
+            }
+            MotionEvent.ACTION_CANCEL -> {
+                tracker.cancelAll()
+                slider.cancelTouch()
+            }
         }
         return true
     }
 
     private fun downAt(event: MotionEvent, index: Int) {
-        tracker.down(event.getPointerId(index), buttonAt(event.getX(index), event.getY(index)))
+        val pid = event.getPointerId(index)
+        val x = event.getX(index)
+        val y = event.getY(index)
+        // An open slider owns every touch: inside its row it sets the value, outside it closes
+        // and that touch presses nothing.
+        if (slider.down(pid, x, y) == SliderController.Down.CONSUMED) return
+        val b = buttonAt(x, y)
+        when (TouchRouting.routeDown(b)) {
+            TouchRouting.Route.NONE -> tracker.down(pid, null)
+            TouchRouting.Route.SLIDER -> {
+                val g = geometry ?: return
+                slider.open(b!!.id, g.rowBox(b.slot), b.level ?: 0, pid, x) // a tap only opens
+                performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+            }
+            TouchRouting.Route.PRESS -> tracker.down(pid, b!!.id)
+        }
     }
 
     override fun onDetachedFromWindow() {
         tracker.cancelAll()
+        slider.close()
+        removeCallbacks(tick)
+        tickScheduled = false
         super.onDetachedFromWindow()
     }
 
@@ -119,6 +205,39 @@ class DeckGridView(context: Context) : View(context) {
         val g = geometry ?: return
         val l = layout ?: return
         for (b in l.buttons) drawButton(canvas, g, b)
+        slider.openId?.let { id -> l.buttons.firstOrNull { it.id == id }?.let { drawSliderOverlay(canvas, it) } }
+    }
+
+    private fun drawSliderOverlay(canvas: Canvas, b: ButtonView) {
+        val r = slider.row ?: return
+        rect.set(r.left, r.top, r.right, r.bottom)
+        val bg = parseColor(b.bg, Color.DKGRAY)
+        fill.alpha = 255
+        fill.color = bg
+        canvas.drawRoundRect(rect, radius, radius, fill)
+        val level = slider.level
+        val barRight = rect.left + rect.width() * level / 100f
+        dst.set(rect.left, rect.top, barRight, rect.bottom)
+        canvas.save()
+        canvas.clipRect(dst)
+        fill.color = lighten(lighten(bg))
+        canvas.drawRoundRect(rect, radius, radius, fill)
+        canvas.restore()
+        val fg = parseColor(b.fg, Color.WHITE)
+        text.color = fg
+        text.alpha = 255
+        text.typeface = Typeface.DEFAULT_BOLD
+        text.textSize = minOf(rect.height() * 0.45f, 56f * density)
+        canvas.drawText(FaceRenderer.levelText(level), rect.centerX(), rect.centerY() - (text.ascent() + text.descent()) / 2, text)
+        text.typeface = Typeface.DEFAULT
+        text.textSize = 12f * density
+        canvas.drawText(b.label, rect.centerX(), rect.top + gap + text.textSize, text)
+        border.color = Color.WHITE
+        border.alpha = 255
+        border.strokeWidth = 3f * density
+        val inset = border.strokeWidth / 2
+        dst.set(rect.left + inset, rect.top + inset, rect.right - inset, rect.bottom - inset)
+        canvas.drawRoundRect(dst, radius, radius, border)
     }
 
     private val border = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
@@ -180,6 +299,8 @@ class DeckGridView(context: Context) : View(context) {
             canvas.drawText(plan.label, rect.centerX(), baseline, text)
         }
 
+        if (b.mode == "slider") drawLevelBar(canvas, b, alpha, fg)
+
         if (b.on) {
             border.color = Color.WHITE
             border.alpha = alpha
@@ -188,6 +309,29 @@ class DeckGridView(context: Context) : View(context) {
             dst.set(rect.left + inset, rect.top + inset, rect.right - inset, rect.bottom - inset)
             canvas.drawRoundRect(dst, radius, radius, border)
         }
+    }
+
+    /** Thin level bar at the bottom of a slider button plus its percentage in the top right. */
+    private fun drawLevelBar(canvas: Canvas, b: ButtonView, alpha: Int, fg: Int) {
+        val level = (b.level ?: 0).coerceIn(0, 100)
+        val h = 4f * density
+        val left = rect.left + gap
+        val right = rect.right - gap
+        val top = rect.bottom - gap / 2 - h
+        fill.color = fg
+        fill.alpha = alpha / 3
+        dst.set(left, top, right, top + h)
+        canvas.drawRoundRect(dst, h / 2, h / 2, fill)
+        fill.alpha = alpha
+        dst.set(left, top, left + (right - left) * level / 100f, top + h)
+        canvas.drawRoundRect(dst, h / 2, h / 2, fill)
+        text.color = fg
+        text.alpha = alpha
+        text.typeface = Typeface.DEFAULT
+        text.textSize = 11f * density
+        text.textAlign = Paint.Align.RIGHT
+        canvas.drawText(FaceRenderer.levelText(level), rect.right - gap, rect.top + gap + text.textSize, text)
+        text.textAlign = Paint.Align.CENTER
     }
 
     private fun parseColor(s: String, fallback: Int): Int =
@@ -204,5 +348,6 @@ class DeckGridView(context: Context) : View(context) {
 
     private companion object {
         const val UNAVAILABLE_ALPHA = 90
+        const val TICK_MS = 50L
     }
 }

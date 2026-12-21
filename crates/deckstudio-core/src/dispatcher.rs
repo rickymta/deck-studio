@@ -3,15 +3,55 @@
 use std::collections::HashSet;
 use std::sync::Arc;
 
+use deckstudio_audio::AudioControl;
 use deckstudio_sound::{SoundPlayer, SoundStore};
 use thiserror::Error;
 
-use crate::deck::{ActionDef, ButtonDef, DeckConfig, PageOp};
+use crate::deck::{ActionDef, ButtonDef, DeckConfig, ObsOp, PageOp, SystemOp};
 use crate::deck_store::DeckStore;
 use crate::input::{InputBackend, InputError};
 use crate::keys::{Chord, Key, parse_chord};
 pub use crate::launcher::{Launcher, SystemLauncher};
+use crate::live::{LiveHub, live_view};
+use crate::obs::{ObsClient, ObsCommand};
 pub use crate::protocol::ButtonMode;
+
+/// Sends commands to OBS. Called from the blocking pool (the dispatcher never runs on an
+/// async worker), so an implementation may block.
+pub trait ObsControl: Send + Sync {
+    fn command(&self, c: ObsCommand) -> Result<(), String>;
+}
+
+/// Test/support double: an [`ObsControl`] for when OBS is not wired in; every command fails.
+pub struct NoObs;
+
+impl ObsControl for NoObs {
+    fn command(&self, _: ObsCommand) -> Result<(), String> {
+        Err("OBS is not connected".into())
+    }
+}
+
+/// The real [`ObsControl`]: runs the client's async `command` on a tokio runtime.
+/// `command` must be called from a thread that is not a runtime worker (the blocking
+/// pool is fine), because it blocks on the runtime handle.
+pub struct ObsClientControl {
+    client: Arc<ObsClient>,
+    handle: tokio::runtime::Handle,
+}
+
+impl ObsClientControl {
+    pub fn new(client: Arc<ObsClient>, handle: tokio::runtime::Handle) -> Self {
+        Self { client, handle }
+    }
+}
+
+impl ObsControl for ObsClientControl {
+    fn command(&self, c: ObsCommand) -> Result<(), String> {
+        self.handle
+            .block_on(self.client.command(c))
+            .map_err(|e| e.to_string())
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum DispatchError {
@@ -26,6 +66,13 @@ pub enum DispatchError {
     Launch(String),
     #[error("{0}")]
     Sound(String),
+    #[error("OBS: {0}")]
+    Obs(String),
+    #[error("system audio: {0}")]
+    System(String),
+    /// A well-formed message that makes no sense for this button.
+    #[error("{0}")]
+    BadMessage(String),
 }
 
 /// What the session must do after a `release`.
@@ -62,15 +109,22 @@ pub struct Dispatcher {
     launcher: Arc<dyn Launcher>,
     sounds: Arc<SoundPlayer>,
     sound_store: Arc<SoundStore>,
+    obs: Arc<dyn ObsControl>,
+    audio: Arc<dyn AudioControl>,
+    hub: Arc<LiveHub>,
 }
 
 impl Dispatcher {
+    #[allow(clippy::too_many_arguments)]
     pub fn new(
         deck: Arc<DeckStore>,
         backend: Arc<dyn InputBackend>,
         launcher: Arc<dyn Launcher>,
         sounds: Arc<SoundPlayer>,
         sound_store: Arc<SoundStore>,
+        obs: Arc<dyn ObsControl>,
+        audio: Arc<dyn AudioControl>,
+        hub: Arc<LiveHub>,
     ) -> Self {
         Self {
             deck,
@@ -78,6 +132,9 @@ impl Dispatcher {
             launcher,
             sounds,
             sound_store,
+            obs,
+            audio,
+            hub,
         }
     }
 
@@ -145,6 +202,15 @@ impl Dispatcher {
         if !s.pressed.remove(&button.id) {
             return Ok(Nav::Stay);
         }
+        // Only buttons whose own action is obs/system go dark with their backend; any other
+        // button with an `obs.*` state source is display-only and still runs its action.
+        if matches!(
+            button.action,
+            ActionDef::Obs { .. } | ActionDef::System { .. }
+        ) && live_view(&button, &self.hub.snapshot()).unavailable
+        {
+            return Ok(Nav::Stay);
+        }
         match (button.mode, &button.action) {
             (ButtonMode::Hold, ActionDef::Hotkey { .. }) => {
                 if let Some(i) = s.held.iter().position(|(id, _)| *id == button.id) {
@@ -178,6 +244,11 @@ impl Dispatcher {
                     .toggle(&button.id, &path, *volume)
                     .map_err(|e| DispatchError::Sound(e.to_string()))?;
             }
+            (_, ActionDef::Obs { op, scene, source }) => {
+                let cmd = obs_command(*op, scene.as_deref(), source.as_deref())?;
+                self.obs.command(cmd).map_err(DispatchError::Obs)?;
+            }
+            (_, ActionDef::System { op }) => self.run_system(*op)?,
             (_, ActionDef::Page { op, target }) => {
                 let dest = match op {
                     PageOp::Goto | PageOp::Open => target.clone(),
@@ -193,6 +264,93 @@ impl Dispatcher {
             }
         }
         Ok(Nav::Stay)
+    }
+
+    /// A slider moved to `value` (0-100; more is clamped). A stale page is ignored.
+    pub fn set_level(
+        &self,
+        s: &mut DeviceSession,
+        page_id: Option<&str>,
+        button_id: &str,
+        value: u8,
+    ) -> Result<(), DispatchError> {
+        let Some((_, button)) = self.target(s, page_id, button_id)? else {
+            return Ok(());
+        };
+        if button.mode != ButtonMode::Slider
+            || !matches!(
+                button.action,
+                ActionDef::System {
+                    op: SystemOp::Volume
+                }
+            )
+        {
+            return Err(DispatchError::BadMessage(
+                "that button has no slider".into(),
+            ));
+        }
+        if live_view(&button, &self.hub.snapshot()).unavailable {
+            return Ok(());
+        }
+        let value = value.min(100);
+        self.audio
+            .set_volume(value)
+            .map_err(|e| self.audio_err(&e, false))?;
+        // No read-back: a drag sends many of these. The watcher corrects any drift.
+        let mut audio = self.hub.snapshot().audio;
+        audio.volume = value;
+        self.hub.update_audio(audio);
+        Ok(())
+    }
+
+    /// Runs a `system` action: toggles are computed from the value read right now.
+    fn run_system(&self, op: SystemOp) -> Result<(), DispatchError> {
+        // Two phones pressing mute at once may both read the same value and both set the
+        // opposite one: the result is a single toggle, which is benign.
+        let fail = |e: deckstudio_audio::AudioError| self.audio_err(&e, false);
+        let fail_mic = |e: deckstudio_audio::AudioError| self.audio_err(&e, true);
+        match op {
+            SystemOp::Mute => {
+                let now = self.audio.muted().map_err(fail)?;
+                self.audio.set_muted(!now).map_err(fail)?;
+            }
+            SystemOp::MicMute => {
+                let now = self.audio.mic_muted().map_err(fail_mic)?;
+                self.audio.set_mic_muted(!now).map_err(fail_mic)?;
+            }
+            // Volume is a slider: it moves by `setLevel`, a tap does nothing.
+            SystemOp::Volume => return Ok(()),
+        }
+        self.publish_audio();
+        Ok(())
+    }
+
+    /// Turns a failed audio call into an error; a device that is gone also darkens the
+    /// audio buttons at once (a plain backend error only gets reported). `mic` says which
+    /// part failed: a mic error never darkens the speaker buttons, nor the reverse.
+    fn audio_err(&self, e: &deckstudio_audio::AudioError, mic: bool) -> DispatchError {
+        if matches!(
+            e,
+            deckstudio_audio::AudioError::NoDevice | deckstudio_audio::AudioError::Unsupported
+        ) {
+            let mut audio = self.hub.snapshot().audio;
+            if mic {
+                audio.mic_available = false;
+                audio.mic_muted = false;
+            } else {
+                audio.available = false;
+                audio.volume = 0;
+                audio.muted = false;
+            }
+            self.hub.update_audio(audio);
+        }
+        DispatchError::System(e.to_string())
+    }
+
+    /// Reads the audio state back and puts it in the hub at once (the watcher's next read
+    /// would be up to 500 ms later).
+    fn publish_audio(&self) {
+        crate::audio_watch::publish_audio(self.audio.as_ref(), &self.hub);
     }
 
     /// Drops a press that turned out to be a swipe: a tap button runs nothing, a hold button
@@ -249,6 +407,28 @@ impl Dispatcher {
         }
         result
     }
+}
+
+/// The OBS command a button's `obs` action stands for (its scene/source must be set).
+pub fn obs_command(
+    op: ObsOp,
+    scene: Option<&str>,
+    source: Option<&str>,
+) -> Result<ObsCommand, DispatchError> {
+    let need = |v: Option<&str>, what: &str| {
+        v.map(str::to_owned)
+            .ok_or_else(|| DispatchError::Obs(format!("the button has no {what}")))
+    };
+    Ok(match op {
+        ObsOp::SetScene => ObsCommand::SetScene(need(scene, "scene")?),
+        ObsOp::ToggleRecord => ObsCommand::ToggleRecord,
+        ObsOp::ToggleStream => ObsCommand::ToggleStream,
+        ObsOp::ToggleMute => ObsCommand::ToggleMute(need(source, "source")?),
+        ObsOp::ToggleSource => ObsCommand::ToggleSource {
+            scene: need(scene, "scene")?,
+            source: need(source, "source")?,
+        },
+    })
 }
 
 /// Deck files are validated on load and save, so a bad chord here is a bug; still no panic.

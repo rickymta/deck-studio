@@ -6,13 +6,16 @@ use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
+use deckstudio_audio::FakeAudio;
 use deckstudio_core::deck::{
     ActionDef, ButtonDef, DeckConfig, Face, MediaKey, PageConfig, PageOp, TargetOs, default_deck,
 };
 use deckstudio_core::deck_store::DeckStore;
-use deckstudio_core::dispatcher::Dispatcher;
+use deckstudio_core::dispatcher::{Dispatcher, ObsControl};
 use deckstudio_core::input::RecordingBackend;
 use deckstudio_core::launcher::RecordingLauncher;
+use deckstudio_core::live::LiveHub;
+use deckstudio_core::obs::ObsCommand;
 use deckstudio_core::protocol::ButtonMode;
 use deckstudio_sound::{AudioOut, Playing, SoundError, SoundPlayer, SoundStore};
 
@@ -69,6 +72,29 @@ impl AudioOut for FakeOut {
         let st = Arc::new(FakeState::default());
         self.states.lock().unwrap().push(st.clone());
         Ok(Box::new(FakePlaying(st)))
+    }
+}
+
+/// Records the OBS commands it is given; can be told to fail.
+#[derive(Default)]
+pub struct FakeObs {
+    pub commands: Mutex<Vec<ObsCommand>>,
+    pub fail: AtomicBool,
+}
+
+impl FakeObs {
+    pub fn commands(&self) -> Vec<ObsCommand> {
+        self.commands.lock().unwrap().clone()
+    }
+}
+
+impl ObsControl for FakeObs {
+    fn command(&self, c: ObsCommand) -> Result<(), String> {
+        if self.fail.load(Ordering::SeqCst) {
+            return Err("secret detail: scene `Main` missing".into());
+        }
+        self.commands.lock().unwrap().push(c);
+        Ok(())
     }
 }
 
@@ -187,6 +213,9 @@ pub struct Rig {
     pub out: Arc<FakeOut>,
     pub sound_store: Arc<SoundStore>,
     pub sound_hash: String,
+    pub obs: Arc<FakeObs>,
+    pub audio: Arc<FakeAudio>,
+    pub hub: Arc<LiveHub>,
     pub dispatcher: Dispatcher,
     _dir: tempfile::TempDir,
 }
@@ -222,12 +251,18 @@ impl Rig {
         let deck = Arc::new(DeckStore::in_memory(make_deck(&sound_hash)));
         let backend = backend.unwrap_or_default();
         let out = Arc::new(FakeOut::default());
+        let obs = Arc::new(FakeObs::default());
+        let audio = Arc::new(FakeAudio::new());
+        let hub = Arc::new(LiveHub::new());
         let dispatcher = Dispatcher::new(
             deck.clone(),
             backend.clone(),
             launcher.clone(),
             Arc::new(SoundPlayer::new(out.clone())),
             sound_store.clone(),
+            obs.clone(),
+            audio.clone(),
+            hub.clone(),
         );
         Self {
             deck,
@@ -236,6 +271,9 @@ impl Rig {
             out,
             sound_store,
             sound_hash,
+            obs,
+            audio,
+            hub,
             dispatcher,
             _dir: dir,
         }
@@ -255,6 +293,9 @@ pub fn dispatcher_with(
         Arc::new(RecordingLauncher::default()),
         Arc::new(SoundPlayer::new(Arc::new(FakeOut::default()))),
         store,
+        Arc::new(FakeObs::default()),
+        Arc::new(FakeAudio::new()),
+        Arc::new(LiveHub::new()),
     )
 }
 

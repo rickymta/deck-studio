@@ -6,6 +6,7 @@ use tokio_util::sync::CancellationToken;
 
 use std::collections::VecDeque;
 use std::sync::Arc;
+use std::time::Duration;
 
 use super::{AgentEvent, AgentState, Channel, Incoming, Outgoing, error, send_encrypted};
 use crate::crypto::b64e;
@@ -13,6 +14,7 @@ use crate::dashboard::{DashboardError, DashboardEvent};
 use crate::deck::Face;
 use crate::dispatcher::{DeviceSession, DispatchError, Dispatcher, Nav};
 use crate::history::HISTORY_INTERVAL_MS;
+use crate::live::LiveSnapshot;
 use crate::protocol::{ClientMessage, ErrorCode, ServerMessage};
 use crate::push::Mailbox;
 
@@ -43,7 +45,12 @@ pub(super) async fn session_loop<I, O>(
         agent_version: state.agent_version.clone(),
         agent_id: state.devices.agent_id(),
     };
-    let layout = layout_message(state, session);
+    // Same rule for the live state: subscribe first, then read what the layout shows.
+    let mut live_rx = state.hub.subscribe();
+    let mut live_open = true;
+    // The live state the phone has been shown (by the layout or the last `state`).
+    let mut shown = LiveSnapshot::default();
+    let layout = layout_message(state, session, &mut shown);
     if !send_encrypted(state, &mut channel.tx, outgoing, &welcome).await
         || !send_encrypted(state, &mut channel.tx, outgoing, &layout).await
     {
@@ -75,6 +82,11 @@ pub(super) async fn session_loop<I, O>(
     let mut queue: VecDeque<ClientMessage> = VecDeque::new();
     // A deck change that arrived while the session state was away with an action.
     let mut relayout = false;
+    // A hub change waits here until `live_due`, so one session sends at most one `state`
+    // per `STATE_MIN_GAP`.
+    let mut live_pending = false;
+    let mut live_due = tokio::time::Instant::now();
+    let mut last_state_at: Option<tokio::time::Instant> = None;
     loop {
         let mut out: Vec<ServerMessage> = Vec::new();
         tokio::select! {
@@ -108,11 +120,14 @@ pub(super) async fn session_loop<I, O>(
                     Ok(
                         msg @ (ClientMessage::Press { .. }
                         | ClientMessage::Release { .. }
-                        | ClientMessage::Cancel { .. }),
+                        | ClientMessage::Cancel { .. }
+                        | ClientMessage::SetLevel { .. }),
                     ) => {
                         // Strict order per session: one action at a time, the rest wait.
                         if flight.is_none() {
                             flight = Some(start_input(state, session, msg));
+                        } else if coalesce_level(&mut queue, &msg) {
+                            // Merged into the queued slider message: last value wins.
                         } else if queue.len() >= MAX_QUEUED_INPUT {
                             // Never drop a queued release silently: end the session instead
                             // (its drop releases whatever is held).
@@ -148,11 +163,11 @@ pub(super) async fn session_loop<I, O>(
             }
             done = async { flight.as_mut().expect("guarded").await }, if flight.is_some() => {
                 flight = None;
-                out.extend(finish_input(state, session, done));
+                out.extend(finish_input(state, session, &mut shown, done));
                 if relayout {
                     relayout = false;
                     state.dispatcher.release_all(session);
-                    out.push(layout_message(state, session));
+                    out.push(layout_message(state, session, &mut shown));
                 }
                 if let Some(next) = queue.pop_front() {
                     flight = Some(start_input(state, session, next));
@@ -168,9 +183,35 @@ pub(super) async fn session_loop<I, O>(
                 }
                 Ok(()) | Err(broadcast::error::RecvError::Lagged(_)) => {
                     state.dispatcher.release_all(session);
-                    out.push(layout_message(state, session));
+                    out.push(layout_message(state, session, &mut shown));
                 }
                 Err(broadcast::error::RecvError::Closed) => deck_open = false,
+            },
+            changed = live_rx.changed(), if live_open && !live_pending => match changed {
+                Ok(()) => {
+                    live_pending = true;
+                    let now = tokio::time::Instant::now();
+                    live_due = last_state_at.map_or(now, |t| (t + STATE_MIN_GAP).max(now));
+                }
+                Err(_) => live_open = false,
+            },
+            // Not while an action runs: the session state (and so the page) is away with it.
+            () = tokio::time::sleep_until(live_due), if live_pending && flight.is_none() => {
+                live_pending = false;
+                let now = live_rx.borrow_and_update().clone();
+                let deck = state.deck.get();
+                let icons = &state.icons;
+                let msg = deck.state_message(
+                    &session.page_id,
+                    &|face| icon_hash(icons, face),
+                    &shown,
+                    &now,
+                );
+                shown = now;
+                if let Some(msg) = msg {
+                    last_state_at = Some(tokio::time::Instant::now());
+                    out.push(msg);
+                }
             },
             ev = dash.recv(), if dash_open => match ev {
                 Ok(DashboardEvent::Agenda) => out.push(agenda_message(state)),
@@ -196,20 +237,60 @@ pub(super) async fn session_loop<I, O>(
     }
 }
 
-/// The layout of the page `session` is on (falls back to `home`, updating the session).
-fn layout_message(state: &AgentState, session: &mut DeviceSession) -> ServerMessage {
-    let deck = state.dispatcher.sync_page(session);
-    let icons = &state.icons;
-    let layout = deck.to_layout(&session.page_id, &|face| match face {
+/// At most one `state` per session in this time (a burst of changes becomes one message).
+const STATE_MIN_GAP: Duration = Duration::from_millis(50);
+
+fn icon_hash(icons: &crate::icon_store::IconStore, face: &Face) -> Option<String> {
+    match face {
         Face::Builtin { name } => icons.builtin_hash(name),
         _ => None,
-    });
+    }
+}
+
+/// The layout of the page `session` is on (falls back to `home`, updating the session),
+/// showing the live state of this moment; `shown` becomes that state.
+fn layout_message(
+    state: &AgentState,
+    session: &mut DeviceSession,
+    shown: &mut LiveSnapshot,
+) -> ServerMessage {
+    let deck = state.dispatcher.sync_page(session);
+    let icons = &state.icons;
+    let live = state.hub.snapshot();
+    let layout = deck.to_layout(&session.page_id, &|face| icon_hash(icons, face), &live);
+    *shown = live;
     session.page_id.clone_from(&layout.page_id);
     ServerMessage::Layout(layout)
 }
 
 /// Most press/release/cancel messages kept waiting behind one slow action.
 const MAX_QUEUED_INPUT: usize = 64;
+
+/// A slider drag sends many `setLevel` and each one costs a blocking audio call: when the
+/// newest queued message is a `setLevel` for the same button, `msg` replaces its value
+/// instead of queueing (order against press/release is kept). True when merged.
+fn coalesce_level(queue: &mut VecDeque<ClientMessage>, msg: &ClientMessage) -> bool {
+    let (
+        ClientMessage::SetLevel {
+            button_id,
+            page_id,
+            value,
+        },
+        Some(ClientMessage::SetLevel {
+            button_id: last_button,
+            page_id: last_page,
+            value: last_value,
+        }),
+    ) = (msg, queue.back_mut())
+    else {
+        return false;
+    };
+    if button_id != last_button || page_id != last_page {
+        return false;
+    }
+    *last_value = *value;
+    true
+}
 
 type Outcome = std::thread::Result<Result<Nav, DispatchError>>;
 
@@ -237,7 +318,7 @@ impl Drop for SessionGuard {
 /// An action in flight: resolves with the session state and the action's outcome.
 type Flight = tokio::sync::oneshot::Receiver<(SessionGuard, Outcome)>;
 
-/// Starts a press/release/cancel on the blocking pool (actions may start programs or open
+/// Starts a press/release/cancel/setLevel on the blocking pool (actions may start programs or open
 /// the audio device). The session state travels with it until [`finish_input`].
 fn start_input(state: &AgentState, session: &mut DeviceSession, msg: ClientMessage) -> Flight {
     let dispatcher = state.dispatcher.clone();
@@ -263,6 +344,7 @@ fn start_input(state: &AgentState, session: &mut DeviceSession, msg: ClientMessa
 fn finish_input(
     state: &AgentState,
     session: &mut DeviceSession,
+    shown: &mut LiveSnapshot,
     done: Result<(SessionGuard, Outcome), tokio::sync::oneshot::error::RecvError>,
 ) -> Vec<ServerMessage> {
     let outcome = match done {
@@ -287,7 +369,7 @@ fn finish_input(
         Ok(Nav::Goto(_)) => {
             // Same rule as a deck save: nothing stays held across a page change.
             state.dispatcher.release_all(session);
-            vec![layout_message(state, session)]
+            vec![layout_message(state, session, shown)]
         }
         Err(DispatchError::UnknownButton(id)) => vec![error(
             ErrorCode::UnknownButton,
@@ -297,7 +379,14 @@ fn finish_input(
             tracing::warn!("input backend error: {e}");
             Vec::new()
         }
-        Err(e @ (DispatchError::Media(_) | DispatchError::Launch(_) | DispatchError::Sound(_))) => {
+        Err(DispatchError::BadMessage(text)) => vec![error(ErrorCode::BadMessage, &text)],
+        Err(
+            e @ (DispatchError::Media(_)
+            | DispatchError::Launch(_)
+            | DispatchError::Sound(_)
+            | DispatchError::Obs(_)
+            | DispatchError::System(_)),
+        ) => {
             // The detail (paths, user names) stays on the computer.
             tracing::warn!("button action failed: {e}");
             let text = match e {
@@ -326,6 +415,13 @@ fn run_input(
             dispatcher.cancel(s, page_id.as_deref(), &button_id);
             Ok(Nav::Stay)
         }
+        ClientMessage::SetLevel {
+            button_id,
+            page_id,
+            value,
+        } => dispatcher
+            .set_level(s, page_id.as_deref(), &button_id, value)
+            .map(|()| Nav::Stay),
         _ => Ok(Nav::Stay),
     }
 }
@@ -360,7 +456,8 @@ fn handle_message(
         // Handled by `handle_input` before this function is reached.
         ClientMessage::Press { .. }
         | ClientMessage::Release { .. }
-        | ClientMessage::Cancel { .. } => None,
+        | ClientMessage::Cancel { .. }
+        | ClientMessage::SetLevel { .. } => None,
         ClientMessage::IconGet { hash } => Some(match state.icons.get(&hash) {
             Some(png) => ServerMessage::Icon {
                 hash,
@@ -438,6 +535,9 @@ mod tests {
             Arc::new(RecordingLauncher::default()),
             Arc::new(SoundPlayer::new(Arc::new(NoAudio))),
             Arc::new(SoundStore::open(dir.path().join("s")).unwrap()),
+            Arc::new(crate::dispatcher::NoObs),
+            Arc::new(deckstudio_audio::FakeAudio::new()),
+            Arc::new(crate::live::LiveHub::new()),
         ));
         let mut s = DeviceSession::new("main");
         dispatcher.press(&mut s, None, "ptt").unwrap(); // hold: F13 down

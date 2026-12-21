@@ -28,6 +28,7 @@ use tokio::net::TcpListener;
 use tokio::sync::broadcast;
 use tokio_util::sync::CancellationToken;
 
+use deckstudio_audio::AudioControl;
 use deckstudio_sound::{SoundPlayer, SoundStore};
 
 use crate::crypto::{
@@ -37,10 +38,11 @@ use crate::crypto::{
 use crate::dashboard::DashboardStore;
 use crate::deck_store::DeckStore;
 use crate::devices::{DeviceStore, PairedDevice, StoreError};
-use crate::dispatcher::{DeviceSession, Dispatcher, Launcher};
+use crate::dispatcher::{DeviceSession, Dispatcher, Launcher, ObsControl};
 use crate::history::History;
 use crate::icon_store::IconStore;
 use crate::input::InputBackend;
+use crate::live::LiveHub;
 use crate::netfilter::is_lan_peer;
 use crate::pairing::PairingManager;
 use crate::protocol::{ClientMessage, ErrorCode, PROTOCOL_VERSION, ServerMessage, WeatherMessage};
@@ -91,6 +93,7 @@ pub struct AgentState {
     deck: Arc<DeckStore>,
     icons: Arc<IconStore>,
     dispatcher: Arc<Dispatcher>,
+    hub: Arc<LiveHub>,
     devices: Arc<DeviceStore>,
     pairing: Arc<PairingManager>,
     dashboard: Arc<DashboardStore>,
@@ -115,6 +118,9 @@ impl AgentState {
         launcher: Arc<dyn Launcher>,
         sounds: Arc<SoundPlayer>,
         sound_store: Arc<SoundStore>,
+        hub: Arc<LiveHub>,
+        obs: Arc<dyn ObsControl>,
+        audio: Arc<dyn AudioControl>,
         devices: Arc<DeviceStore>,
         pairing: Arc<PairingManager>,
         dashboard: Arc<DashboardStore>,
@@ -128,7 +134,11 @@ impl AgentState {
                 launcher,
                 sounds,
                 sound_store,
+                obs,
+                audio,
+                hub.clone(),
             )),
+            hub,
             deck,
             icons,
             devices,
@@ -178,6 +188,10 @@ impl AgentState {
 
     pub fn dashboard(&self) -> &Arc<DashboardStore> {
         &self.dashboard
+    }
+
+    pub fn hub(&self) -> &Arc<LiveHub> {
+        &self.hub
     }
 
     pub fn deck(&self) -> &Arc<DeckStore> {

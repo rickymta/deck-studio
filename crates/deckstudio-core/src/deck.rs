@@ -7,7 +7,10 @@ use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 use crate::keys::parse_chord;
-use crate::protocol::{ButtonMode, ButtonView, FaceView, LayoutMessage};
+use crate::live::{LiveSnapshot, live_view};
+use crate::protocol::{
+    ButtonMode, ButtonState, ButtonView, FaceView, LayoutMessage, ServerMessage,
+};
 
 /// Id of the virtual Back button the agent adds on folder pages.
 pub const BACK_ID: &str = "__back";
@@ -46,9 +49,60 @@ pub struct ButtonDef {
     pub fg: String,
     pub mode: ButtonMode,
     pub action: ActionDef,
-    /// Reserved for wave B; always `null` in wave A.
+    /// Live-state appearance; `null` (or absent) on buttons without a state.
     #[serde(default)]
-    pub state: Option<serde_json::Value>,
+    pub state: Option<StateDef>,
+}
+
+/// How a button looks while its live state is on, and (optionally) which state
+/// source drives it instead of the one implied by its action.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StateDef {
+    /// Explicit state source: `obs.recording`, `obs.streaming`,
+    /// `obs.sourceMuted:<name>` or `obs.scene:<name>`.
+    #[serde(default)]
+    pub source: Option<String>,
+    #[serde(default)]
+    pub on_face: Option<Face>,
+    /// `#RRGGBB`.
+    #[serde(default)]
+    pub on_bg: Option<String>,
+    #[serde(default)]
+    pub on_label: Option<String>,
+}
+
+/// A parsed `state.source`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum StateSource {
+    Recording,
+    Streaming,
+    SourceMuted(String),
+    Scene(String),
+}
+
+/// Parses an explicit `state.source`. The name of `sourceMuted`/`scene` is
+/// everything after the FIRST `:`, so it may itself contain `:`.
+pub fn parse_state_source(s: &str) -> Result<StateSource, DeckError> {
+    let bad = || DeckError::BadStateSource {
+        button: String::new(),
+        value: s.to_string(),
+    };
+    match s {
+        "obs.recording" => Ok(StateSource::Recording),
+        "obs.streaming" => Ok(StateSource::Streaming),
+        _ => {
+            let (kind, name) = s.split_once(':').ok_or_else(bad)?;
+            if name.is_empty() {
+                return Err(bad());
+            }
+            match kind {
+                "obs.sourceMuted" => Ok(StateSource::SourceMuted(name.to_string())),
+                "obs.scene" => Ok(StateSource::Scene(name.to_string())),
+                _ => Err(bad()),
+            }
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -79,6 +133,24 @@ pub enum PageOp {
     Back,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ObsOp {
+    SetScene,
+    ToggleRecord,
+    ToggleStream,
+    ToggleMute,
+    ToggleSource,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum SystemOp {
+    Volume,
+    Mute,
+    MicMute,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "camelCase")]
 pub enum ActionDef {
@@ -107,6 +179,16 @@ pub enum ActionDef {
         op: PageOp,
         #[serde(default)]
         target: Option<String>,
+    },
+    Obs {
+        op: ObsOp,
+        #[serde(default)]
+        scene: Option<String>,
+        #[serde(default)]
+        source: Option<String>,
+    },
+    System {
+        op: SystemOp,
     },
 }
 
@@ -173,6 +255,20 @@ pub enum DeckError {
     MissingTarget { button: String, target: String },
     #[error("button `{button}`: `open` target `{target}` is not a folder")]
     OpenNeedsFolder { button: String, target: String },
+    #[error("button `{0}`: slider mode requires the system volume action")]
+    SliderNeedsVolume(String),
+    #[error("button `{0}`: the system volume action requires slider mode")]
+    VolumeNeedsSlider(String),
+    #[error("button `{button}`: OBS action needs `{field}`")]
+    ObsMissingField { button: String, field: &'static str },
+    #[error("button `{button}`: state source `{value}` is not valid")]
+    BadStateSource { button: String, value: String },
+    #[error("button `{0}`: a slider button cannot have a state source")]
+    SliderHasStateSource(String),
+    #[error("button `{0}`: a system button has its own state and cannot have a state source")]
+    SystemHasStateSource(String),
+    #[error("button `{button}`: state color `{color}` must look like #RRGGBB")]
+    BadStateColor { button: String, color: String },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -295,6 +391,21 @@ pub fn check_http_url(url: &str) -> Result<(), &'static str> {
         return Err("it has no host name");
     }
     Ok(())
+}
+
+fn is_hex_color(s: &str) -> bool {
+    s.len() == 7 && s.starts_with('#') && s[1..].bytes().all(|c| c.is_ascii_hexdigit())
+}
+
+fn face_view(face: &Face, icon_hash: &dyn Fn(&Face) -> Option<String>) -> FaceView {
+    match face {
+        Face::None => FaceView::None,
+        Face::Glyph { text } => FaceView::Glyph { text: text.clone() },
+        Face::Image { hash } => FaceView::Image { hash: hash.clone() },
+        face @ Face::Builtin { .. } => {
+            icon_hash(face).map_or(FaceView::None, |hash| FaceView::Image { hash })
+        }
+    }
 }
 
 fn back_button() -> &'static ButtonDef {
@@ -428,29 +539,76 @@ impl DeckConfig {
             if b.mode == ButtonMode::Hold && !matches!(b.action, ActionDef::Hotkey { .. }) {
                 return Err(DeckError::HoldNeedsHotkey(b.id.clone()));
             }
-            if let Face::Glyph { text } = &b.face {
-                let n = glyph_len(text);
-                // ZWJ and flag tag sequences are Cf but legitimate in emoji; other Cf is not.
-                if !glyph_format_ok(text) {
-                    return Err(DeckError::BadGlyph {
-                        button: b.id.clone(),
-                        reason: "it contains invisible formatting characters",
-                    });
-                }
-                if !(1..=GLYPH_MAX).contains(&n) {
-                    return Err(DeckError::BadGlyph {
-                        button: b.id.clone(),
-                        reason: "it must be 1 to 4 characters",
-                    });
-                }
-                if text.chars().count() > GLYPH_MAX_CHARS {
-                    return Err(DeckError::BadGlyph {
-                        button: b.id.clone(),
-                        reason: "it is too long",
-                    });
-                }
-            }
+            Self::validate_face(&b.id, &b.face)?;
+            Self::validate_mode_and_state(b)?;
             Self::validate_action(b, pages)?;
+        }
+        Ok(())
+    }
+
+    fn validate_face(button: &str, face: &Face) -> Result<(), DeckError> {
+        if let Face::Glyph { text } = face {
+            let n = glyph_len(text);
+            // ZWJ and flag tag sequences are Cf but legitimate in emoji; other Cf is not.
+            if !glyph_format_ok(text) {
+                return Err(DeckError::BadGlyph {
+                    button: button.to_string(),
+                    reason: "it contains invisible formatting characters",
+                });
+            }
+            if !(1..=GLYPH_MAX).contains(&n) {
+                return Err(DeckError::BadGlyph {
+                    button: button.to_string(),
+                    reason: "it must be 1 to 4 characters",
+                });
+            }
+            if text.chars().count() > GLYPH_MAX_CHARS {
+                return Err(DeckError::BadGlyph {
+                    button: button.to_string(),
+                    reason: "it is too long",
+                });
+            }
+        }
+        Ok(())
+    }
+
+    fn validate_mode_and_state(b: &ButtonDef) -> Result<(), DeckError> {
+        let is_volume = matches!(
+            b.action,
+            ActionDef::System {
+                op: SystemOp::Volume
+            }
+        );
+        if b.mode == ButtonMode::Slider && !is_volume {
+            return Err(DeckError::SliderNeedsVolume(b.id.clone()));
+        }
+        if is_volume && b.mode != ButtonMode::Slider {
+            return Err(DeckError::VolumeNeedsSlider(b.id.clone()));
+        }
+        if let Some(st) = &b.state {
+            if let Some(src) = &st.source {
+                if b.mode == ButtonMode::Slider {
+                    return Err(DeckError::SliderHasStateSource(b.id.clone()));
+                }
+                if matches!(b.action, ActionDef::System { .. }) {
+                    return Err(DeckError::SystemHasStateSource(b.id.clone()));
+                }
+                parse_state_source(src).map_err(|_| DeckError::BadStateSource {
+                    button: b.id.clone(),
+                    value: src.clone(),
+                })?;
+            }
+            if let Some(face) = &st.on_face {
+                Self::validate_face(&b.id, face)?;
+            }
+            if let Some(color) = &st.on_bg
+                && !is_hex_color(color)
+            {
+                return Err(DeckError::BadStateColor {
+                    button: b.id.clone(),
+                    color: color.clone(),
+                });
+            }
         }
         Ok(())
     }
@@ -512,6 +670,25 @@ impl DeckConfig {
                     });
                 }
             }
+            ActionDef::Obs { op, scene, source } => {
+                let present = |v: &Option<String>| v.as_deref().is_some_and(|s| !s.is_empty());
+                let missing = |field| DeckError::ObsMissingField {
+                    button: b.id.clone(),
+                    field,
+                };
+                let (needs_scene, needs_source) = match op {
+                    ObsOp::SetScene => (true, false),
+                    ObsOp::ToggleRecord | ObsOp::ToggleStream => (false, false),
+                    ObsOp::ToggleMute => (false, true),
+                    ObsOp::ToggleSource => (true, true),
+                };
+                if needs_scene && !present(scene) {
+                    return Err(missing("scene"));
+                }
+                if needs_source && !present(source) {
+                    return Err(missing("source"));
+                }
+            }
             _ => {}
         }
         Ok(())
@@ -524,6 +701,7 @@ impl DeckConfig {
         &self,
         page_id: &str,
         icon_hash: &dyn Fn(&Face) -> Option<String>,
+        live: &LiveSnapshot,
     ) -> LayoutMessage {
         let Some(page) = self.page(page_id).or_else(|| self.page(&self.home)) else {
             return LayoutMessage {
@@ -533,23 +711,20 @@ impl DeckConfig {
                 buttons: Vec::new(),
             };
         };
-        let view = |b: &ButtonDef| ButtonView {
-            id: b.id.clone(),
-            slot: b.slot,
-            label: b.label.clone(),
-            face: match &b.face {
-                Face::None => FaceView::None,
-                Face::Glyph { text } => FaceView::Glyph { text: text.clone() },
-                Face::Image { hash } => FaceView::Image { hash: hash.clone() },
-                face @ Face::Builtin { .. } => {
-                    icon_hash(face).map_or(FaceView::None, |hash| FaceView::Image { hash })
-                }
-            },
-            bg: b.bg.clone(),
-            fg: b.fg.clone(),
-            mode: b.mode,
-            on: false,
-            unavailable: false,
+        let view = |b: &ButtonDef| {
+            let lv = live_view(b, live);
+            ButtonView {
+                id: b.id.clone(),
+                slot: b.slot,
+                label: lv.label.unwrap_or_else(|| b.label.clone()),
+                face: face_view(lv.face.as_ref().unwrap_or(&b.face), icon_hash),
+                bg: lv.bg.unwrap_or_else(|| b.bg.clone()),
+                fg: b.fg.clone(),
+                mode: b.mode,
+                on: lv.on,
+                unavailable: lv.unavailable,
+                level: lv.level,
+            }
         };
         let mut buttons: Vec<ButtonView> = Vec::with_capacity(page.buttons.len() + 1);
         if page.parent.is_some() {
@@ -564,12 +739,63 @@ impl DeckConfig {
         }
     }
 
+    /// The `state` message for a page: only the buttons whose [`LiveView`]
+    /// differs between `old` and `new`, or `None` when nothing changed. A
+    /// button with on-state appearance carries it while on and its base
+    /// face/color/label again when it turns off.
+    pub fn state_message(
+        &self,
+        page_id: &str,
+        icon_hash: &dyn Fn(&Face) -> Option<String>,
+        old: &LiveSnapshot,
+        new: &LiveSnapshot,
+    ) -> Option<ServerMessage> {
+        let page = self.page(page_id).or_else(|| self.page(&self.home))?;
+        let buttons: Vec<ButtonState> = page
+            .buttons
+            .iter()
+            .filter_map(|b| {
+                let (before, after) = (live_view(b, old), live_view(b, new));
+                if before == after {
+                    return None;
+                }
+                let st = b.state.as_ref();
+                let face = match (&after.face, st.and_then(|s| s.on_face.as_ref())) {
+                    (Some(f), _) => Some(face_view(f, icon_hash)),
+                    (None, Some(_)) => Some(face_view(&b.face, icon_hash)),
+                    (None, None) => None,
+                };
+                let bg = after
+                    .bg
+                    .or_else(|| st.and_then(|s| s.on_bg.as_ref()).map(|_| b.bg.clone()));
+                let label = after.label.or_else(|| {
+                    st.and_then(|s| s.on_label.as_ref())
+                        .map(|_| b.label.clone())
+                });
+                Some(ButtonState {
+                    id: b.id.clone(),
+                    on: after.on,
+                    unavailable: after.unavailable,
+                    level: after.level,
+                    face,
+                    bg,
+                    label,
+                })
+            })
+            .collect();
+        (!buttons.is_empty()).then_some(ServerMessage::State { buttons })
+    }
+
     /// Hashes of user-imported images (builtin faces excluded).
     pub fn image_hashes(&self) -> HashSet<String> {
         self.pages
             .iter()
             .flat_map(|p| &p.buttons)
-            .filter_map(|b| match &b.face {
+            .flat_map(|b| {
+                let on_face = b.state.as_ref().and_then(|s| s.on_face.as_ref());
+                [Some(&b.face), on_face]
+            })
+            .filter_map(|f| match f? {
                 Face::Image { hash } => Some(hash.clone()),
                 _ => None,
             })

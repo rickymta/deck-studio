@@ -6,7 +6,7 @@ data class Box(val left: Float, val top: Float, val right: Float, val bottom: Fl
 class GridGeometry(
     private val rows: Int,
     private val cols: Int,
-    width: Float,
+    private val width: Float,
     height: Float,
     private val gap: Float,
 ) {
@@ -27,5 +27,11 @@ class GridGeometry(
         val left = gap + c * (cellW + gap)
         val top = gap + r * (cellH + gap)
         return Box(left, top, left + cellW, top + cellH)
+    }
+
+    /** The whole row of [slot], edge to edge (minus the outer gap): the slider overlay's area. */
+    fun rowBox(slot: Int): Box {
+        val b = box(slot)
+        return Box(gap, b.top, width - gap, b.bottom)
     }
 }

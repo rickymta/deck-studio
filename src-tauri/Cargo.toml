@@ -14,6 +14,7 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
+deckstudio-audio.workspace = true
 deckstudio-core.workspace = true
 deckstudio-input.workspace = true
 deckstudio-sensors.workspace = true
@@ -36,9 +37,17 @@ tauri-plugin-dialog = "~2.8.4"
 tauri-plugin-notification = "~2.8.1"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 
+# The OS secret store: Keychain (macOS) and Credential Manager (Windows). On other systems
+# the OBS password goes to a private file (`FileSecretStore`).
+[target.'cfg(any(target_os = "macos", windows))'.dependencies]
+keyring = "4.2"
+
 [lints]
 workspace = true
 
 [dev-dependencies]
+futures-util.workspace = true
 image.workspace = true
+sha2.workspace = true
+tokio-tungstenite.workspace = true
 tempfile.workspace = true

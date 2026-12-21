@@ -84,6 +84,9 @@ async fn start_rig(
         rig.launcher.clone(),
         Arc::new(SoundPlayer::new(rig.out.clone())),
         rig.sound_store.clone(),
+        rig.hub.clone(),
+        rig.obs.clone(),
+        rig.audio.clone(),
         devices,
         Arc::new(PairingManager::new()),
         Arc::new(DashboardStore::in_memory()),
@@ -153,9 +156,19 @@ async fn eventually_long(mut cond: impl FnMut() -> bool) {
 /// its `unknownButton` error means all earlier input has been handled.
 async fn barrier(session: &mut Session) {
     session.send(&press("nope")).await;
-    match session.recv().await {
+    match recv_skipping_state(session).await {
         ServerMessage::Error { code, .. } => assert_eq!(code, ErrorCode::UnknownButton),
         other => panic!("expected unknownButton barrier, got {other:?}"),
+    }
+}
+
+/// Next message that is not a `state` push (the hub may change under an action).
+async fn recv_skipping_state(session: &mut Session) -> ServerMessage {
+    loop {
+        match session.recv().await {
+            ServerMessage::State { .. } => {}
+            other => return other,
+        }
     }
 }
 
@@ -1386,9 +1399,14 @@ fn release_on(page: &str, id: &str) -> ClientMessage {
     }
 }
 
+/// Ping and wait for the pong; `state` pushes (the hub changed under an action) may
+/// come in between.
 async fn sync(session: &mut Session, t: u64) {
     session.send(&ClientMessage::Ping { t }).await;
-    assert_eq!(session.recv().await, ServerMessage::Pong { t });
+    assert_eq!(
+        recv_skipping_state(session).await,
+        ServerMessage::Pong { t }
+    );
 }
 
 async fn expect_layout(session: &mut Session) -> deckstudio_core::protocol::LayoutMessage {
@@ -1399,7 +1417,7 @@ async fn expect_layout(session: &mut Session) -> deckstudio_core::protocol::Layo
 }
 
 async fn expect_bad_message(session: &mut Session) -> String {
-    match session.recv().await {
+    match recv_skipping_state(session).await {
         ServerMessage::Error { code, message } => {
             assert_eq!(code, ErrorCode::BadMessage);
             message
@@ -1750,4 +1768,325 @@ async fn input_queue_overflow_closes_the_session_and_releases_keys() {
             && ev.contains(&InputEvent::Up(Key::F(13)))
     })
     .await;
+}
+
+fn set_level(id: &str, value: u8) -> ClientMessage {
+    ClientMessage::SetLevel {
+        button_id: id.into(),
+        page_id: None,
+        value,
+    }
+}
+
+fn deck_with(buttons: Vec<deckstudio_core::deck::ButtonDef>) -> deckstudio_core::deck::DeckConfig {
+    support::rig::single_page_deck(3, buttons)
+}
+
+#[tokio::test]
+async fn obs_error_reports_generic_text() {
+    use deckstudio_core::deck::{ActionDef, ObsOp};
+    let rig = Rig::with_deck(deck_with(vec![support::rig::button(
+        "rec",
+        0,
+        deckstudio_core::protocol::ButtonMode::Tap,
+        ActionDef::Obs {
+            op: ObsOp::ToggleRecord,
+            scene: None,
+            source: None,
+        },
+    )]));
+    rig.hub.update_obs(|o| o.connected = true);
+    rig.obs.fail.store(true, Ordering::SeqCst);
+    let h = start_sample(rig).await;
+    let (_, mut s) = h.login("dev1").await;
+    s.send(&press("rec")).await;
+    s.send(&release("rec")).await;
+    // Generic text only: the OBS detail never reaches the phone.
+    assert_eq!(
+        expect_bad_message(&mut s).await,
+        "The action failed on the computer"
+    );
+    // The session is still usable.
+    sync(&mut s, 1).await;
+}
+
+#[tokio::test]
+async fn set_level_over_the_wire() {
+    use deckstudio_core::deck::{ActionDef, SystemOp};
+    let rig = Rig::with_deck(deck_with(vec![
+        support::rig::button(
+            "vol",
+            0,
+            deckstudio_core::protocol::ButtonMode::Slider,
+            ActionDef::System {
+                op: SystemOp::Volume,
+            },
+        ),
+        support::rig::button(
+            "mute",
+            1,
+            deckstudio_core::protocol::ButtonMode::Tap,
+            ActionDef::System { op: SystemOp::Mute },
+        ),
+    ]));
+    rig.hub.update_audio(deckstudio_core::live::AudioSnapshot {
+        available: true,
+        mic_available: true,
+        volume: 50,
+        muted: false,
+        mic_muted: false,
+    });
+    let h = start_sample(rig).await;
+    let (_, mut s) = h.login("dev1").await;
+    s.send(&set_level("vol", 30)).await;
+    s.send(&set_level("vol", 255)).await;
+    // Ordered with the rest of the input: the barrier answers after both were applied.
+    barrier(&mut s).await;
+    assert_eq!(h.rig.audio.last_set_volume(), Some(100));
+    assert_eq!(h.rig.hub.snapshot().audio.volume, 100);
+    // A slider message for a tap button is a bad message, not a closed session.
+    s.send(&set_level("mute", 5)).await;
+    assert_eq!(
+        expect_bad_message(&mut s).await,
+        "that button has no slider"
+    );
+    sync(&mut s, 2).await;
+}
+
+#[tokio::test]
+async fn slider_drag_behind_a_slow_action_is_coalesced() {
+    use deckstudio_core::deck::{ActionDef, SystemOp};
+    use deckstudio_core::protocol::ButtonMode;
+    let rig = Rig::with_deck(deck_with(vec![
+        support::rig::button("ptt", 0, ButtonMode::Hold, support::rig::hotkey("f13")),
+        support::rig::button(
+            "vol",
+            1,
+            ButtonMode::Slider,
+            ActionDef::System {
+                op: SystemOp::Volume,
+            },
+        ),
+    ]));
+    rig.hub.update_audio(deckstudio_core::live::AudioSnapshot {
+        available: true,
+        mic_available: true,
+        volume: 50,
+        muted: false,
+        mic_muted: false,
+    });
+    let gated = Arc::new(GatedBackend::new(rig.backend.clone()));
+    let h = start_rig(
+        Arc::new(DeviceStore::in_memory()),
+        rig,
+        gated.clone(),
+        |s| s,
+    )
+    .await;
+    let (_, mut s) = h.login("dev1").await;
+    s.send(&press("ptt")).await; // blocks in the gate
+    eventually_long(|| gated.entered.load(Ordering::SeqCst)).await;
+    // Far more than the 64-message queue: coalesced into one, the session stays open.
+    for v in 1..=100u8 {
+        s.send(&set_level("vol", v)).await;
+    }
+    sync(&mut s, 1).await;
+    assert_eq!(
+        h.rig.audio.last_set_volume(),
+        None,
+        "nothing runs behind the gate"
+    );
+    gated.open();
+    eventually_long(|| h.rig.audio.last_set_volume() == Some(100)).await;
+    sync(&mut s, 2).await;
+}
+
+// ------------------------------------------------------------------ live state
+
+mod live_state {
+    use super::*;
+    use deckstudio_core::deck::{ActionDef, DeckConfig, ObsOp, PageOp, SystemOp};
+    use deckstudio_core::live::AudioSnapshot;
+    use deckstudio_core::protocol::{ButtonMode, ButtonState};
+    use support::rig::{button, goto, page};
+
+    /// `main`: speaker mute, volume slider, a jump to `other`. `other`: a record button.
+    fn live_deck(_: &str) -> DeckConfig {
+        DeckConfig {
+            version: 1,
+            home: "main".into(),
+            pages: vec![
+                page(
+                    "main",
+                    None,
+                    vec![
+                        button(
+                            "mute",
+                            1,
+                            ButtonMode::Tap,
+                            ActionDef::System { op: SystemOp::Mute },
+                        ),
+                        button(
+                            "vol",
+                            2,
+                            ButtonMode::Slider,
+                            ActionDef::System {
+                                op: SystemOp::Volume,
+                            },
+                        ),
+                        button("go", 3, ButtonMode::Tap, goto(PageOp::Goto, Some("other"))),
+                    ],
+                ),
+                page(
+                    "other",
+                    None,
+                    vec![
+                        button(
+                            "rec",
+                            1,
+                            ButtonMode::Tap,
+                            ActionDef::Obs {
+                                op: ObsOp::ToggleRecord,
+                                scene: None,
+                                source: None,
+                            },
+                        ),
+                        button("back", 2, ButtonMode::Tap, goto(PageOp::Goto, Some("main"))),
+                    ],
+                ),
+            ],
+        }
+    }
+
+    async fn start_live() -> Harness {
+        let rig = Rig::build(
+            None,
+            Arc::new(deckstudio_core::launcher::RecordingLauncher::default()),
+            live_deck,
+        );
+        let input = rig.backend.clone();
+        start_rig(Arc::new(DeviceStore::in_memory()), rig, input, |s| s).await
+    }
+
+    fn audio(volume: u8, muted: bool) -> AudioSnapshot {
+        AudioSnapshot {
+            available: true,
+            mic_available: true,
+            volume,
+            muted,
+            mic_muted: false,
+        }
+    }
+
+    async fn expect_state(session: &mut Session) -> Vec<ButtonState> {
+        match session.recv().await {
+            ServerMessage::State { buttons } => buttons,
+            other => panic!("expected state, got {other:?}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn session_receives_state_when_hub_changes() {
+        let h = start_live().await;
+        let (_, mut session) = h.login("dev1").await;
+        h.rig.hub.update_audio(audio(40, true));
+        let buttons = expect_state(&mut session).await;
+        let ids: Vec<&str> = buttons.iter().map(|b| b.id.as_str()).collect();
+        assert_eq!(ids, ["mute", "vol"], "only buttons that changed");
+        let mute = &buttons[0];
+        assert!(mute.on && !mute.unavailable);
+        assert_eq!(buttons[1].level, Some(40));
+        session.expect_silence(Duration::from_millis(150)).await;
+    }
+
+    #[tokio::test]
+    async fn no_state_for_buttons_on_other_pages() {
+        let h = start_live().await;
+        let (_, mut session) = h.login("dev1").await;
+        // `rec` lives on `other`; the phone is on `main`.
+        h.rig.hub.update_obs(|o| {
+            o.connected = true;
+            o.recording = true;
+        });
+        session.expect_silence(Duration::from_millis(200)).await;
+        // Going there shows the live state in the layout itself, with no extra `state`.
+        session.send(&press("go")).await;
+        session.send(&release("go")).await;
+        match session.recv().await {
+            ServerMessage::Layout(l) => {
+                assert_eq!(l.page_id, "other");
+                let rec = l.buttons.iter().find(|b| b.id == "rec").unwrap();
+                assert!(rec.on && !rec.unavailable);
+            }
+            other => panic!("expected layout, got {other:?}"),
+        }
+        session.expect_silence(Duration::from_millis(150)).await;
+        // Now `rec` is on the current page.
+        h.rig.hub.update_obs(|o| o.recording = false);
+        let buttons = expect_state(&mut session).await;
+        assert_eq!(buttons.len(), 1);
+        assert_eq!(buttons[0].id, "rec");
+        assert!(!buttons[0].on);
+    }
+
+    #[tokio::test]
+    async fn layout_after_save_reflects_live_state() {
+        let h = start_live().await;
+        let (_, mut session) = h.login("dev1").await;
+        h.rig.hub.update_audio(audio(70, true));
+        expect_state(&mut session).await;
+        // Saving the deck re-sends the layout, built from the live state of that moment.
+        h.rig.deck.save(h.rig.deck.get()).unwrap();
+        match session.recv().await {
+            ServerMessage::Layout(l) => {
+                let mute = l.buttons.iter().find(|b| b.id == "mute").unwrap();
+                assert!(mute.on);
+                let vol = l.buttons.iter().find(|b| b.id == "vol").unwrap();
+                assert_eq!(vol.level, Some(70));
+            }
+            other => panic!("expected layout, got {other:?}"),
+        }
+        // The layout already carried it: no state for what the session has shown.
+        session.expect_silence(Duration::from_millis(150)).await;
+    }
+
+    #[tokio::test]
+    async fn state_bursts_are_coalesced() {
+        let h = start_live().await;
+        let (_, mut session) = h.login("dev1").await;
+        // 100 changes, 2 ms apart (~200 ms): at most one `state` per 50 ms may go out.
+        let hub = h.rig.hub.clone();
+        let burst = tokio::spawn(async move {
+            for v in 1..=100u8 {
+                hub.update_audio(audio(v, false));
+                tokio::time::sleep(Duration::from_millis(2)).await;
+            }
+        });
+        let mut states = Vec::new();
+        let start = Instant::now();
+        while let Some(m) = session.try_recv(Duration::from_millis(300)).await {
+            match m {
+                ServerMessage::State { buttons } => states.push((start.elapsed(), buttons)),
+                other => panic!("unexpected {other:?}"),
+            }
+        }
+        burst.await.unwrap();
+        assert!(!states.is_empty());
+        // A 2 ms sleep takes ~2-15 ms, so the burst lasts at least 200 ms: allow slack.
+        assert!(
+            states.len() <= 12,
+            "{} state messages for one burst",
+            states.len()
+        );
+        for w in states.windows(2) {
+            assert!(
+                w[1].0 - w[0].0 >= Duration::from_millis(40),
+                "two states {:?} apart",
+                w[1].0 - w[0].0
+            );
+        }
+        // The last one carries the final value.
+        let last = &states.last().unwrap().1;
+        assert!(last.iter().any(|b| b.id == "vol" && b.level == Some(100)));
+    }
 }
