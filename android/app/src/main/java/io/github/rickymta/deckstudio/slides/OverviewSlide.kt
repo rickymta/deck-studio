@@ -54,12 +54,14 @@ class OverviewSlide(context: Context) : DashView(context) {
     /** Redraws only when the numbers or the history actually changed (t alone is not a change). */
     fun update(s: Stats, buf: StatsBuffer) {
         val old = stats
-        val same = old != null && old.copy(t = s.t) == s && buf === this.buf && buf.version == shownVersion
+        val sameSeries = buf === this.buf && buf.version == shownVersion
+        val same = old != null && old.copy(t = s.t) == s && sameSeries
         stats = s
         this.buf = buf
         shownVersion = buf.version
         if (!same) {
-            rebuild()
+            // The chart arrays only depend on the buffer: new numbers alone just repaint text and rings.
+            if (!sameSeries) rebuild()
             invalidate()
         }
     }

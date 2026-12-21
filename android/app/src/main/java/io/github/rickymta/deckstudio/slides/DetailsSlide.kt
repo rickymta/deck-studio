@@ -21,26 +21,21 @@ class DetailsSlide(context: Context) : DashView(context) {
     private var cpuTiles: List<Tile> = emptyList()
     private var gpuTiles: List<Tile> = emptyList()
 
+    private var cpuLoad: FloatArray? = null
+    private var gpuLoad: FloatArray? = null
+
     private fun rebuild() {
+        rebuildSeries()
+        rebuildTiles()
+    }
+
+    /** The chart arrays: only when the history buffer changed, never on a plain new sample. */
+    private fun rebuildSeries() {
         val b = buf
-        val s = stats
-        val cpu = s?.cpu
-        val gpu = s?.gpu
         cpuTemp = b?.series(5) { it.cpuTempC }
         gpuTemp = b?.series(5) { it.gpuTempC }
-        cpuTiles = listOf(
-            Tile("Load", Format.pct(cpu?.loadPct?.toFloat()), b?.series(5) { it.cpuLoadPct }, 100f),
-            Tile("Power", Format.watts(cpu?.powerW?.toFloat())),
-            Tile("Clock", Format.ghz(cpu?.clockMHz?.toInt())),
-            Tile("Voltage", Format.volts(cpu?.voltageV?.toFloat())),
-        )
-        gpuTiles = listOf(
-            Tile("Load", Format.pct(gpu?.loadPct?.toFloat()), b?.series(5) { it.gpuLoadPct }, 100f),
-            Tile("Power", Format.watts(gpu?.powerW?.toFloat())),
-            Tile("Hot spot", Format.temp(gpu?.hotspotC?.toFloat()), valueColor = DashTheme.tempColor(gpu?.hotspotC?.toFloat())),
-            Tile("VRAM", Format.mb(gpu?.vramUsedMB, gpu?.vramTotalMB),
-                barFrac = if (gpu?.vramUsedMB != null && gpu.vramTotalMB != null && gpu.vramTotalMB > 0) gpu.vramUsedMB * 1f / gpu.vramTotalMB else null),
-        )
+        cpuLoad = b?.series(5) { it.cpuLoadPct }
+        gpuLoad = b?.series(5) { it.gpuLoadPct }
         if (b != null) {
             val d = b.series(5) { it.downBps }
             val upv = b.series(5) { it.upBps }
@@ -51,6 +46,26 @@ class DetailsSlide(context: Context) : DashView(context) {
             down = null
             up = null
         }
+    }
+
+    /** Text values from the latest stats, reusing the cached series. */
+    private fun rebuildTiles() {
+        val s = stats
+        val cpu = s?.cpu
+        val gpu = s?.gpu
+        cpuTiles = listOf(
+            Tile("Load", Format.pct(cpu?.loadPct?.toFloat()), cpuLoad, 100f),
+            Tile("Power", Format.watts(cpu?.powerW?.toFloat())),
+            Tile("Clock", Format.ghz(cpu?.clockMHz?.toInt())),
+            Tile("Voltage", Format.volts(cpu?.voltageV?.toFloat())),
+        )
+        gpuTiles = listOf(
+            Tile("Load", Format.pct(gpu?.loadPct?.toFloat()), gpuLoad, 100f),
+            Tile("Power", Format.watts(gpu?.powerW?.toFloat())),
+            Tile("Hot spot", Format.temp(gpu?.hotspotC?.toFloat()), valueColor = DashTheme.tempColor(gpu?.hotspotC?.toFloat())),
+            Tile("VRAM", Format.mb(gpu?.vramUsedMB, gpu?.vramTotalMB),
+                barFrac = if (gpu?.vramUsedMB != null && gpu.vramTotalMB != null && gpu.vramTotalMB > 0) gpu.vramUsedMB * 1f / gpu.vramTotalMB else null),
+        )
     }
 
     /** Drops the numbers of a previous session: every value reads "—" until new stats arrive. */
@@ -72,12 +87,15 @@ class DetailsSlide(context: Context) : DashView(context) {
     /** Redraws only when the numbers or the history actually changed (t alone is not a change). */
     fun update(s: Stats, buf: StatsBuffer) {
         val old = stats
-        val same = old != null && old.copy(t = s.t) == s && buf === this.buf && buf.version == shownVersion
+        val sameSeries = buf === this.buf && buf.version == shownVersion
+        val same = old != null && old.copy(t = s.t) == s && sameSeries
         stats = s
         this.buf = buf
         shownVersion = buf.version
         if (!same) {
-            rebuild()
+            // The chart arrays only depend on the buffer: new numbers alone just repaint text and rings.
+            if (!sameSeries) rebuildSeries()
+            rebuildTiles()
             invalidate()
         }
     }
