@@ -1,5 +1,10 @@
 import { invoke } from '@tauri-apps/api/core'
-import { useEffect, useState } from 'react'
+import { listen } from '@tauri-apps/api/event'
+import { disable, enable, isEnabled } from '@tauri-apps/plugin-autostart'
+import { useCallback, useEffect, useState } from 'react'
+import DeviceList from './components/DeviceList'
+import PairingPanel from './components/PairingPanel'
+import type { DevicesChanged, DeviceView } from './lib/pairing'
 import { endpoints, type ServerInfo } from './lib/serverInfo'
 
 const POLL_MS = 2000
@@ -7,6 +12,58 @@ const POLL_MS = 2000
 export default function App() {
   const [info, setInfo] = useState<ServerInfo | null>(null)
   const [failure, setFailure] = useState<string | null>(null)
+  const [devices, setDevices] = useState<DeviceView[]>([])
+  const [deviceFailure, setDeviceFailure] = useState<string | null>(null)
+  const [autostart, setAutostart] = useState<boolean | null>(null)
+  const [autostartFailure, setAutostartFailure] = useState<string | null>(null)
+  const [now, setNow] = useState(() => Date.now())
+
+  const refreshDevices = useCallback(() => {
+    invoke<DeviceView[]>('list_devices')
+      .then((next) => {
+        setDevices(next)
+        setDeviceFailure(null)
+      })
+      .catch((e: unknown) => setDeviceFailure(String(e)))
+  }, [])
+
+  useEffect(() => {
+    // Load once on mount: events emitted before the listener attaches are lost.
+    let active = true
+    let unlisten: (() => void) | undefined
+    void listen<DevicesChanged>('devices-changed', refreshDevices).then((fn) => {
+      if (active) unlisten = fn
+      else fn()
+    })
+    refreshDevices()
+    const timer = setInterval(() => setNow(Date.now()), 30_000)
+    return () => {
+      active = false
+      unlisten?.()
+      clearInterval(timer)
+    }
+  }, [refreshDevices])
+
+  useEffect(() => {
+    let active = true
+    isEnabled()
+      .then((enabled) => {
+        if (active) setAutostart(enabled)
+      })
+      .catch((e: unknown) => {
+        if (active) setAutostartFailure(String(e))
+      })
+    return () => {
+      active = false
+    }
+  }, [])
+
+  const toggleAutostart = (next: boolean) => {
+    setAutostartFailure(null)
+    ;(next ? enable() : disable())
+      .then(() => setAutostart(next))
+      .catch((e: unknown) => setAutostartFailure(String(e)))
+  }
 
   useEffect(() => {
     let active = true
@@ -36,6 +93,7 @@ export default function App() {
   return (
     <main className="min-h-screen bg-zinc-900 p-8 text-zinc-100">
       <h1 className="text-2xl font-semibold">DeckStudio</h1>
+      <PairingPanel devices={devices} />
       {error && (
         <div
           role="alert"
@@ -44,9 +102,18 @@ export default function App() {
           {error}
         </div>
       )}
-      <section className="mt-6">
+      {deviceFailure && (
+        <div
+          role="alert"
+          className="mt-6 rounded-lg border border-red-500 bg-red-950 p-4 text-red-200"
+        >
+          {deviceFailure}
+        </div>
+      )}
+      <DeviceList devices={devices} now={now} onChanged={refreshDevices} />
+      <section className="mt-8">
         <h2 className="text-sm uppercase tracking-wide text-zinc-400">
-          Enter one of these addresses on your phone
+          Or enter one of these addresses on your phone
         </h2>
         {list.length > 0 ? (
           <ul className="mt-2 space-y-1 font-mono text-xl">
@@ -56,6 +123,25 @@ export default function App() {
           </ul>
         ) : (
           !error && <p className="mt-2 text-zinc-400">No network address found.</p>
+        )}
+      </section>
+      <section className="mt-8">
+        <label className="flex items-center gap-2">
+          <input
+            type="checkbox"
+            checked={autostart ?? false}
+            disabled={autostart === null}
+            onChange={(e) => toggleAutostart(e.target.checked)}
+          />
+          Start with system
+        </label>
+        {autostartFailure && (
+          <div
+            role="alert"
+            className="mt-3 rounded-lg border border-red-500 bg-red-950 p-3 text-red-200"
+          >
+            {autostartFailure}
+          </div>
         )}
       </section>
       <p className="mt-8 text-lg">

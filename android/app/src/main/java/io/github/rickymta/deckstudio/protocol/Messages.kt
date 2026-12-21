@@ -21,7 +21,21 @@ data class Hello(
     val deviceId: String,
     val appVersion: String,
     val screen: Screen,
+    val nonceC: String,
 ) : ClientMessage
+
+@Serializable
+@SerialName("pair")
+data class Pair(
+    val deviceId: String,
+    val deviceName: String,
+    val nonce: String,
+    val proof: String,
+) : ClientMessage
+
+@Serializable
+@SerialName("auth")
+data class Auth(val mac: String) : ClientMessage
 
 @Serializable
 @SerialName("press")
@@ -51,7 +65,15 @@ sealed interface ServerMessage
 
 @Serializable
 @SerialName("welcome")
-data class Welcome(val agentName: String, val agentVersion: String) : ServerMessage
+data class Welcome(val agentName: String, val agentVersion: String, val agentId: String) : ServerMessage
+
+@Serializable
+@SerialName("paired")
+data class Paired(val agentId: String) : ServerMessage
+
+@Serializable
+@SerialName("challenge")
+data class Challenge(val nonceS: String) : ServerMessage
 
 @Serializable
 @SerialName("layout")
@@ -71,7 +93,7 @@ data class Pong(val t: Long) : ServerMessage
 data class ErrorMsg(val code: String, val message: String) : ServerMessage
 
 object Protocol {
-    const val VERSION = 1
+    const val VERSION = 2
 
     val json: Json = Json {
         classDiscriminator = "type"

@@ -1,8 +1,8 @@
-//! Wire protocol v1: JSON over WebSocket (`GET /ws`), discriminated by `type`.
+//! Wire protocol v2: JSON over WebSocket (`GET /ws`), discriminated by `type`.
 
 use serde::{Deserialize, Serialize};
 
-pub const PROTOCOL_VERSION: u32 = 1;
+pub const PROTOCOL_VERSION: u32 = 2;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -19,11 +19,23 @@ pub struct Screen {
     rename_all_fields = "camelCase"
 )]
 pub enum ClientMessage {
+    Pair {
+        device_id: String,
+        device_name: String,
+        nonce: String,
+        proof: String,
+    },
     Hello {
         protocol: u32,
         device_id: String,
         app_version: String,
         screen: Screen,
+        /// Absent in phase-1 hellos; the protocol check rejects those first.
+        #[serde(default)]
+        nonce_c: String,
+    },
+    Auth {
+        mac: String,
     },
     Press {
         button_id: String,
@@ -44,9 +56,16 @@ pub enum ClientMessage {
     rename_all_fields = "camelCase"
 )]
 pub enum ServerMessage {
+    Paired {
+        agent_id: String,
+    },
+    Challenge {
+        nonce_s: String,
+    },
     Welcome {
         agent_name: String,
         agent_version: String,
+        agent_id: String,
     },
     Layout(LayoutMessage),
     Pong {
@@ -84,4 +103,7 @@ pub enum ErrorCode {
     HelloRequired,
     BadMessage,
     UnknownButton,
+    PairingFailed,
+    UnknownDevice,
+    AuthFailed,
 }

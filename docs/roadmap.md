@@ -44,6 +44,12 @@ lên máy cũ; app Tauri mở được cửa sổ trắng.
 
 ## Giai đoạn 2 — Ghép nối, bảo mật, tự nối lại
 
+> **Đã triển khai, chờ kiểm trên thiết bị thật.** Build/test xanh (Rust 101, Android 81, vitest 13) và đã kiểm
+> đầu-cuối trên emulator API 36 với agent harness (ghép nối, thu hồi, ghép lại, tự nối lại sau khi agent khởi động lại,
+> từ chối URI dùng lần hai). Còn lại: quét QR bằng camera thật, tự nối lại khi tắt/bật Wi-Fi trên điện thoại thật, thiết bị chưa ghép nối trên LAN thật không gửi được lệnh, mDNS khi IP đổi trên mạng thật, Wireshark,
+> "Start with system" trên Windows, khay hệ thống / ghép nối desktop với app Tauri thật, phím thật trên Windows, API 21
+> (chi tiết ở [docs/verification/2026-12-21-phase-2.md](verification/2026-12-21-phase-2.md)).
+
 - Bí mật ghép nối một lần + QR trong agent; quét QR trên Android; token suy ra từ bí mật QR
   (HKDF), không đi qua mạng.
 - Bắt tay `hello` → `challenge` → `auth` (HMAC-SHA256), sau đó mọi message mã hoá AES-256-GCM
@@ -61,6 +67,13 @@ khởi động lại agent thì điện thoại tự kết nối lại mà khôn
 - Mô hình cấu hình: profile → page → button; lưu JSON trong thư mục config người dùng.
 - UI: lưới nút, kéo-thả, nhãn, màu, icon (nhập ảnh → agent thu nhỏ và lưu theo hash), chọn số hàng/cột.
 - Hành động: `hotkey`, `text`, `launch`, `url`, `command`, `media`, `page` (trang và thư mục).
+- Nút hiện ảnh hoặc chữ tuỳ chỉnh (font, màu chữ, màu nền) đặt từ app desktop.
+- Hành động `sound`: agent tự phát một file âm thanh ngắn; bấm lần nữa thì dừng, phát hết tự tắt
+  (không mở trình phát nhạc ngoài).
+- Thư viện thao tác mẫu để kéo vào nút: copy/paste, chụp màn hình, khoá máy, tắt mic, âm lượng,
+  chuyển bài, mở app/web, đổi trang (tên và icon riêng của DeckStudio).
+- Android: các trang hiện thành **slide vuốt ngang** (có chấm chỉ trang). Chỉ tính là vuốt khi ngón
+  đi ngang đủ xa; nút đang chạm bị huỷ; đang giữ nút `hold` thì không chuyển slide.
 - Lưu là đẩy `layout` mới xuống mọi điện thoại đang kết nối; icon tải qua HTTP và cache theo hash.
 
 **Xong khi**: tạo bố cục 2 trang có thư mục con hoàn toàn từ UI, không sửa file tay, và điện thoại
@@ -73,6 +86,8 @@ cập nhật ngay không cần cài lại app.
 - `volume` và mute mic qua Windows Core Audio, có nguồn trạng thái.
 - OBS qua obs-websocket v5: đổi scene, bật/tắt ghi/stream; trạng thái OBS hiện trên nút.
 - Nhấn giữ (long press) gán được hành động riêng.
+- **Slide thông số phần cứng**: một slide riêng dạng bảng (CPU %, RAM, nhiệt độ CPU/GPU, mạng lên/xuống,
+  ổ đĩa), agent đẩy số liệu định kỳ qua kênh `state`; thứ tự slide do app desktop quyết định.
 
 **Xong khi**: nút "Ghi hình" trên điện thoại đổi màu đúng khi bắt đầu/dừng ghi, kể cả khi bấm trong
 chính OBS chứ không phải từ điện thoại.
@@ -135,5 +150,5 @@ làm theo hướng dẫn hotspot thì dùng được ở nơi không có Wi-Fi.
 
 - Hệ thống plugin / nguồn trạng thái do người dùng viết.
 - Desktop Linux.
-- Icon động (đồng hồ, CPU, ảnh album đang phát).
+- Icon động trên từng nút (đồng hồ, CPU, ảnh album đang phát); thông số phần cứng dạng slide đã đưa vào giai đoạn 4.
 - Nhập/xuất profile để chia sẻ.

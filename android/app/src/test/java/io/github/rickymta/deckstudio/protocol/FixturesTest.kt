@@ -4,6 +4,7 @@ import java.io.File
 import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
 
@@ -11,8 +12,10 @@ class FixturesTest {
     @Test fun everyFixtureRoundTrips() {
         val dir = File(javaClass.classLoader!!.getResource("client.hello.json")!!.toURI()).parentFile!!
         val files = dir.listFiles { f -> f.name.endsWith(".json") }!!.sortedBy { it.name }
-        assertEquals(8, files.size)
+        assertTrue("crypto.vectors.json" in files.map { it.name })
+        assertEquals(13, files.size)
         for (f in files) {
+            if (f.name == "crypto.vectors.json") continue // not a message; see SessionCryptoTest
             val text = f.readText()
             val original = Json.parseToJsonElement(text)
             val again = when {

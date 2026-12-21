@@ -1,0 +1,36 @@
+{
+  "frames": [
+    {
+      "counter": 0,
+      "dir": "c2s",
+      "frame": "xf8sNiQl3fA-D1bJjlBtioFjUkR35XMN7103TkeTSZM72rGyqg",
+      "plaintext": "{\"type\":\"ping\",\"t\":1}"
+    },
+    {
+      "counter": 1,
+      "dir": "c2s",
+      "frame": "46iuBVX3aXqFWQ0B5B-iuamJN_rbjDVQMWO_lKos9oafeA0yHnhR-1AMEYMlUYcaFdk",
+      "plaintext": "{\"type\":\"press\",\"buttonId\":\"copy\"}"
+    },
+    {
+      "counter": 0,
+      "dir": "s2c",
+      "frame": "pfBSKhcbLPnP5BgVCbsZHkhZkRkNrKInmIdVa9W7ScLVvuG_BQ",
+      "plaintext": "{\"type\":\"pong\",\"t\":1}"
+    }
+  ],
+  "inputs": {
+    "deviceId": "android-test-device",
+    "nonceC": "sLGys7S1tre4ubq7vL2-vw",
+    "nonceS": "wMHCw8TFxsfIycrLzM3Ozw",
+    "pairNonce": "oKGio6SlpqeoqaqrrK2urw",
+    "secret": "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA"
+  },
+  "outputs": {
+    "c2sKey": "5fYCXPfr1UnwH8q10fvRfpddIoGFIbsWADXZp1uLo0k",
+    "mac": "KmDXKU8Li4QwyGI3KTDis1L3OMJ6PFALmMPZdFmcsBU",
+    "proof": "JnyG_XgC1Rb5di7NYKeUU9FXKwcu1CWM3aaHApIFaAk",
+    "s2cKey": "AbSyxXn-bt50LIe1aUNjrXAMotmijO0EPRfHJILwnlc",
+    "token": "PCPWE4uoP0VMQMHCVHZ8zNvF-qVcAgHONKr1A4yXVhk"
+  }
+}

@@ -1,44 +1,111 @@
-# DeckStudio protocol v1
+# DeckStudio protocol v2
 
-JSON text frames over WebSocket at `GET /ws` (default port `8787`, override with
-`DECKSTUDIO_PORT`). Every message has a `type` field; field names are camelCase.
-`PROTOCOL_VERSION = 1`. Unknown `type` values must be ignored by the phone app.
+WebSocket at `GET /ws` (default port `8787`, override with `DECKSTUDIO_PORT`). Every message is a
+JSON object with a `type` field; field names are camelCase. `PROTOCOL_VERSION = 2`. A client that
+sends `hello` with `protocol: 1` (the phase-1 hello has no `nonceC`) receives
+`error unsupportedProtocol` and is disconnected; the protocol version is checked before `nonceC`.
+In the encrypted phase the phone ignores a validly decrypted frame with an unknown `type`; during
+the handshake any unexpected message is a protocol violation and the connection is closed.
 
 The files in [`fixtures/`](fixtures/) are the shared contract: both the Rust agent and the
 Android app test against them (`client.*` = phone → agent, `server.*` = agent → phone).
+[`fixtures/crypto.vectors.json`](fixtures/crypto.vectors.json) holds the shared crypto test
+vectors (fixed inputs, derived keys, proof, mac and encrypted frames); both implementations must
+reproduce every value byte for byte.
+
+## Encoding of byte strings
+
+Every byte string in JSON (secret, nonce, proof, mac, token, agentId) is **base64url without
+padding** (RFC 4648 §5).
+
+Sizes:
+
+- pairing secret: 32 random bytes (OS RNG);
+- `nonce` of `pair`, `nonceC`, `nonceS`: 16 bytes each;
+- token: 32 bytes;
+- `agentId`: 16 random bytes, generated once and stored in `devices.json`.
 
 ## Messages
 
 | Direction | `type` | Fields | Purpose |
 |---|---|---|---|
-| phone → agent | `hello` | `protocol`, `deviceId`, `appVersion`, `screen {width,height}` | First message after connecting |
+| phone → agent | `pair` | `deviceId`, `deviceName`, `nonce`, `proof` | First pairing: prove knowledge of the QR secret |
+| phone → agent | `hello` | `protocol`, `deviceId`, `appVersion`, `screen {width,height}`, `nonceC` | Start (or continue after `paired`) an authenticated session |
+| phone → agent | `auth` | `mac` | Answer to `challenge` |
 | phone → agent | `press` | `buttonId` | Finger down on a button |
 | phone → agent | `release` | `buttonId` | Finger up on the same button that was pressed |
 | phone → agent | `ping` | `t` | Latency probe |
-| agent → phone | `welcome` | `agentName`, `agentVersion` | Reply to an accepted `hello` |
+| agent → phone | `paired` | `agentId` | `pair` accepted; the phone now derives the token |
+| agent → phone | `challenge` | `nonceS` | Reply to `hello` |
+| agent → phone | `welcome` | `agentName`, `agentVersion`, `agentId` | `auth` accepted; first encrypted frame |
 | agent → phone | `layout` | `pageId`, `rows`, `cols`, `buttons[]` | Grid to render |
 | agent → phone | `pong` | `t` | Reply to `ping` |
-| agent → phone | `error` | `code`, `message` | Request rejected; connection stays open, except for handshake errors (see below) |
-
-`error.code` is one of `unsupportedProtocol`, `helloRequired`, `badMessage`, `unknownButton`.
-
-The handshake errors `unsupportedProtocol` and `helloRequired` are followed by the agent closing
-the connection. Every other error keeps it open. The agent answers an unknown `type`, malformed
-JSON, a binary frame or a second `hello` with `badMessage` and keeps the connection.
+| agent → phone | `error` | `code`, `message` | Request rejected (see error table) |
 
 Each entry of `layout.buttons` has `id`, `slot`, `label`, `bg`, `fg` (colors as `#RRGGBB`).
 
-## Flow
+## Pairing QR
 
 ```
-phone                          agent
-  | -- hello ------------------> |
-  | <------------------ welcome - |
-  | <-------------------- layout- |
-  | -- press {buttonId} --------> |   (agent acts; `hold` mode keeps keys down)
-  | -- release {buttonId} ------> |
-  | -- ping {t} ----------------> |
-  | <---------------- pong {t} -- |
+deckstudio://pair?host=<ip>&port=<port>&secret=<b64>&fp=<agentId>
+```
+
+- The secret expires **120 s** after the QR is created and is single use: a successful `pair`
+  consumes it.
+- A wrong `proof` does **not** consume the secret.
+- Starting a new pairing destroys the previous secret.
+- Re-pairing a phone replaces its earlier entry (one agent per phone).
+
+## Cryptography
+
+Constants (both sides must match byte for byte; `‖` is concatenation):
+
+```
+proof  = HMAC-SHA256(key = secret, msg = utf8(deviceId) ‖ pairNonce)
+token  = HKDF-SHA256(ikm = secret, salt = empty, info = utf8("deckstudio/v2/token/" + deviceId), L = 32)
+mac    = HMAC-SHA256(key = token, msg = nonceC ‖ nonceS)
+c2sKey = HKDF-SHA256(ikm = token, salt = nonceC ‖ nonceS, info = utf8("deckstudio/v2/c2s"), L = 32)
+s2cKey = HKDF-SHA256(ikm = token, salt = nonceC ‖ nonceS, info = utf8("deckstudio/v2/s2c"), L = 32)
+```
+
+Encrypted frame: AES-256-GCM, 16-byte tag, `nonce(12) = 4 bytes 0x00 ‖ counter u64 big-endian`,
+`AAD = utf8("deckstudio/v2")`. The wire data is `ciphertext ‖ tag`; the nonce is not sent.
+Phone → agent frames use `c2sKey`, agent → phone frames use `s2cKey`. Each direction has its own
+counter, starting at 0 and incremented by 1 after every frame.
+
+## Flow
+
+Two phases on the wire:
+
+- **Handshake phase**: `pair`, `paired`, `hello`, `challenge`, `auth` and handshake `error`
+  messages are **plain JSON text frames**.
+- **Encrypted phase**: from `welcome` onward, every message is a **binary WebSocket frame**
+  holding the encrypted JSON message. `welcome` is s2c frame number 0.
+
+First pairing (phone has just scanned the QR and knows `secret`):
+
+```
+phone                                   agent
+  | -- pair {deviceId,deviceName,        |
+  |         nonce,proof} --------------> |   verify proof; consume secret; store device
+  | <------------------ paired {agentId} |   both sides derive token
+  | -- hello {protocol:2,...,nonceC} --> |
+  | <------------- challenge {nonceS} -- |
+  | -- auth {mac} -------------------->  |   verify mac
+  | <== welcome (binary, s2c #0) ======= |   from here on: AES-256-GCM binary frames
+  | <== layout ========================= |
+  | == press / release / ping =========> |
+  | <==================== pong ========= |
+```
+
+Normal connection (phone already has `token`):
+
+```
+phone                                   agent
+  | -- hello {protocol:2,...,nonceC} --> |
+  | <------------- challenge {nonceS} -- |
+  | -- auth {mac} -------------------->  |
+  | <== welcome, layout, ... ==========  |   encrypted from here
 ```
 
 ## Rules
@@ -48,11 +115,51 @@ phone                          agent
   unchanged in `pong`, so the phone computes round-trip time against its own clock.
 - `release` goes to the button that was pressed, never to whatever is under the finger on lift.
 - Dropping the connection releases every key the agent is holding for that device.
+- In the encrypted phase, a text frame, a frame that fails to decrypt, or a wrong/repeated
+  counter makes the agent **close the connection immediately, without sending `error`**, and
+  release every held key. The phone treats the same conditions the same way: close and report.
+- Revoking a device closes its live session at once (keys released); its next connection gets
+  `unknownDevice`.
+
+## Errors
+
+`error.code` is one of `pairingFailed`, `unknownDevice`, `authFailed`, `unsupportedProtocol`,
+`helloRequired`, `badMessage`, `unknownButton`.
+
+| Code | When | Closes connection |
+|---|---|---|
+| `pairingFailed` | `pair` with wrong/expired/used secret, bad proof, malformed `nonce`/`proof`, or the agent could not store the device | yes |
+| `unknownDevice` | `hello` from a device that is not paired (or was revoked) | yes |
+| `authFailed` | handshake step where `auth` is expected: wrong `mac`, **or any other input** (any other message, a second `hello`, malformed JSON, a binary frame) | yes |
+| `unsupportedProtocol` | `hello` with a `protocol` other than 2 | yes |
+| `helloRequired` | handshake step where `pair`/`hello` (first message) or `hello` (after `paired`) is expected and anything else arrives: another message type, malformed JSON, or a binary frame | yes |
+| `badMessage` | `hello` whose `nonceC` is not 16 bytes (closes); in the encrypted phase: malformed JSON or an unexpected message type inside a validly decrypted frame (keeps the session) | see text |
+| `unknownButton` | `press`/`release` for a button not in the layout | no |
+
+Handshake errors are always sent as plain text frames and followed by a close. A phone that sends
+nothing within a handshake step's 5 s deadline, or closes the socket, is dropped without an
+`error`. Handshake input is never ignored: it either advances the state machine or ends it.
+
+In the encrypted phase `badMessage` and `unknownButton` are sent as encrypted frames.
 
 ## Connection lifetime
 
-- **Hello timeout:** the phone must send `hello` within 5 s of connecting, or the agent closes the connection.
-- **Idle timeout:** after the handshake the agent closes the session after 6 s without any
-  application-level message and releases every key it holds. Clients must therefore send
-  `{"type":"ping","t":...}` more often than that (the Android app sends one every 2 s).
-- WebSocket control ping/pong frames do **not** count as activity; only JSON messages do.
+- **Handshake timeout:** every wait for a phone message during the handshake (the first message,
+  `hello` after `paired`, `auth` after `challenge`) is limited to **5 s**; on expiry the agent
+  closes the connection.
+- **Idle timeout:** in the encrypted phase the agent closes the session after **6 s** without any
+  application-level message and releases every key it holds. Clients must therefore send an
+  encrypted `ping` more often than that (the Android app sends one every 2 s).
+- WebSocket control ping/pong frames do **not** count as activity; only application messages do.
+
+## Network access
+
+Incoming WebSocket messages larger than 16 KiB are refused (the connection is dropped).
+
+The agent binds `0.0.0.0` but answers HTTP 403 to peers whose source IP is outside:
+IPv4 loopback, `10/8`, `172.16/12`, `192.168/16`, link-local `169.254/16`, CGNAT `100.64/10`;
+IPv6 `::1`, ULA `fc00::/7`, link-local `fe80::/10`.
+
+## Discovery
+
+mDNS service type `_deckstudio._tcp.local.`, TXT records `id=<agentId>`, `v=2`.

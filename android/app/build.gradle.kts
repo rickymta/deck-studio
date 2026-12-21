@@ -36,6 +36,7 @@ kotlin {
 dependencies {
     implementation(libs.okhttp)
     implementation(libs.kotlinx.serialization.json)
+    implementation(libs.zxing.core)
 
     testImplementation(libs.junit)
     testImplementation(libs.okhttp.mockwebserver)

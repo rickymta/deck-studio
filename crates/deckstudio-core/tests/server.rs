@@ -1,32 +1,62 @@
-use std::net::SocketAddr;
-use std::sync::Arc;
-use std::time::Duration;
+mod support;
 
-use deckstudio_core::input::{InputEvent, RecordingBackend};
+use std::net::SocketAddr;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Condvar, Mutex};
+use std::time::{Duration, Instant};
+
+use deckstudio_core::crypto::{Key32, Nonce16, b64e, random_bytes};
+use deckstudio_core::devices::DeviceStore;
+use deckstudio_core::input::{InputBackend, InputError, InputEvent, RecordingBackend};
 use deckstudio_core::keys::Key;
 use deckstudio_core::layout::default_page;
-use deckstudio_core::protocol::{
-    ClientMessage, ErrorCode, PROTOCOL_VERSION, Screen, ServerMessage,
-};
-use deckstudio_core::server::{AgentState, BindError, bind, serve};
-use futures_util::{SinkExt, StreamExt};
-use tokio::net::TcpStream;
+use deckstudio_core::pairing::PairingManager;
+use deckstudio_core::protocol::{ClientMessage, ErrorCode, ServerMessage};
+use deckstudio_core::server::{AgentEvent, AgentState, BindError, bind, router, serve};
+use futures_util::SinkExt;
 use tokio_tungstenite::tungstenite::Message;
-use tokio_tungstenite::{MaybeTlsStream, WebSocketStream, connect_async};
 
-type Ws = WebSocketStream<MaybeTlsStream<TcpStream>>;
+use support::client::{
+    Phone, Session, connect, expect_closed, hello_message, hello_with_protocol, recv_plain,
+    send_plain,
+};
 
-async fn start() -> (String, Arc<RecordingBackend>, AgentState) {
+struct Harness {
+    url: String,
+    backend: Arc<RecordingBackend>,
+    state: AgentState,
+}
+
+async fn start() -> Harness {
     start_with(|s| s).await
 }
 
-async fn start_with(
+async fn start_with(f: impl FnOnce(AgentState) -> AgentState) -> Harness {
+    start_with_store(Arc::new(DeviceStore::in_memory()), f).await
+}
+
+async fn start_with_store(
+    devices: Arc<DeviceStore>,
     f: impl FnOnce(AgentState) -> AgentState,
-) -> (String, Arc<RecordingBackend>, AgentState) {
+) -> Harness {
     let backend = Arc::new(RecordingBackend::default());
+    start_with_backend(devices, backend.clone(), backend, f).await
+}
+
+/// `recording` is what the harness reports; `input` is what the agent actually drives
+/// (the same backend, or a wrapper around it).
+async fn start_with_backend(
+    devices: Arc<DeviceStore>,
+    recording: Arc<RecordingBackend>,
+    input: Arc<dyn InputBackend>,
+    f: impl FnOnce(AgentState) -> AgentState,
+) -> Harness {
+    let backend = recording;
     let state = AgentState::new(
         Arc::new(default_page()),
-        backend.clone(),
+        input,
+        devices,
+        Arc::new(PairingManager::new()),
         "TEST-PC".into(),
         "0.0.0-test".into(),
     )
@@ -37,46 +67,33 @@ async fn start_with(
         .unwrap();
     let addr = listener.local_addr().unwrap();
     tokio::spawn(serve(listener, state.clone()));
-    (format!("ws://{addr}/ws"), backend, state)
-}
-
-fn hello() -> ClientMessage {
-    ClientMessage::Hello {
-        protocol: PROTOCOL_VERSION,
-        device_id: "dev1".into(),
-        app_version: "1.0".into(),
-        screen: Screen {
-            width: 1080,
-            height: 1920,
-        },
+    Harness {
+        url: format!("ws://{addr}/ws"),
+        backend,
+        state,
     }
 }
 
-async fn send(ws: &mut Ws, m: &ClientMessage) {
-    ws.send(Message::text(serde_json::to_string(m).unwrap()))
-        .await
-        .unwrap();
-}
+impl Harness {
+    /// Starts a pairing session and pairs a new phone over its own connection.
+    async fn pair_phone(&self, device_id: &str) -> Phone {
+        let secret = self.state.pairing().start(Instant::now());
+        let mut ws = connect(&self.url).await;
+        let mut phone = Phone::new(device_id);
+        phone.pair(&mut ws, &secret).await;
+        drop(ws);
+        phone
+    }
 
-async fn recv(ws: &mut Ws) -> ServerMessage {
-    loop {
-        let frame = tokio::time::timeout(Duration::from_secs(1), ws.next())
-            .await
-            .expect("timed out waiting for a frame")
-            .expect("socket closed")
-            .expect("ws error");
-        if let Message::Text(t) = frame {
-            return serde_json::from_str(&t).unwrap();
-        }
+    async fn login(&self, device_id: &str) -> (Phone, Session) {
+        let phone = self.pair_phone(device_id).await;
+        let session = phone.connect_and_login(&self.url).await;
+        (phone, session)
     }
 }
 
-async fn handshake(url: &str) -> Ws {
-    let (mut ws, _) = connect_async(url).await.unwrap();
-    send(&mut ws, &hello()).await;
-    assert!(matches!(recv(&mut ws).await, ServerMessage::Welcome { .. }));
-    assert!(matches!(recv(&mut ws).await, ServerMessage::Layout(_)));
-    ws
+fn nonce_c() -> Nonce16 {
+    random_bytes()
 }
 
 async fn eventually(mut cond: impl FnMut() -> bool) {
@@ -89,60 +106,101 @@ async fn eventually(mut cond: impl FnMut() -> bool) {
     .expect("condition not met within 1 s");
 }
 
-/// Waits for the server to close the socket (close frame, error or EOF).
-async fn expect_closed(ws: &mut Ws) {
-    let wait = async {
-        while let Some(Ok(frame)) = ws.next().await {
-            if matches!(frame, Message::Close(_)) {
-                break;
-            }
+/// Like [`eventually`] but with room for a loaded CI machine.
+async fn eventually_long(mut cond: impl FnMut() -> bool) {
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while !cond() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
         }
-    };
-    tokio::time::timeout(Duration::from_secs(1), wait)
-        .await
-        .expect("socket was not closed within 1 s");
+    })
+    .await
+    .expect("condition not met within 5 s");
 }
 
+fn ptt_down_up() -> Vec<InputEvent> {
+    vec![InputEvent::Down(Key::F(13)), InputEvent::Up(Key::F(13))]
+}
+
+fn press(id: &str) -> ClientMessage {
+    ClientMessage::Press {
+        button_id: id.into(),
+    }
+}
+
+fn release(id: &str) -> ClientMessage {
+    ClientMessage::Release {
+        button_id: id.into(),
+    }
+}
+
+async fn expect_error(ws: &mut support::client::Ws, expected: ErrorCode) {
+    match recv_plain(ws).await {
+        ServerMessage::Error { code, .. } => assert_eq!(code, expected),
+        other => panic!("expected error {expected:?}, got {other:?}"),
+    }
+    expect_closed(ws).await;
+}
+
+// ---------------------------------------------------------------- happy paths
+
 #[tokio::test]
-async fn hello_gets_welcome_then_layout() {
-    let (url, _, _) = start().await;
-    let (mut ws, _) = connect_async(&url).await.unwrap();
-    send(&mut ws, &hello()).await;
-    match recv(&mut ws).await {
-        ServerMessage::Welcome { agent_name, .. } => assert_eq!(agent_name, "TEST-PC"),
+async fn pair_then_hello_auth_gets_encrypted_welcome_and_layout() {
+    let h = start().await;
+    let secret = h.state.pairing().start(Instant::now());
+    let mut ws = connect(&h.url).await;
+    let mut phone = Phone::new("dev1");
+    let paired_agent_id = phone.pair(&mut ws, &secret).await;
+    assert_eq!(paired_agent_id, h.state.devices().agent_id());
+
+    // Same socket continues with hello → challenge → auth.
+    let mut session = phone.authenticate(ws).await;
+    match session.recv().await {
+        ServerMessage::Welcome {
+            agent_name,
+            agent_version,
+            agent_id,
+        } => {
+            assert_eq!(agent_name, "TEST-PC");
+            assert_eq!(agent_version, "0.0.0-test");
+            assert_eq!(agent_id, h.state.devices().agent_id());
+        }
         other => panic!("expected welcome, got {other:?}"),
     }
-    match recv(&mut ws).await {
+    match session.recv().await {
         ServerMessage::Layout(l) => {
             assert_eq!(l.page_id, "main");
             assert_eq!(l.buttons.len(), 6);
         }
         other => panic!("expected layout, got {other:?}"),
     }
+    let stored = h.state.devices().get("dev1").unwrap();
+    assert_eq!(stored.name, "Test Phone");
+    assert_eq!(Some(stored.token), phone.token);
+}
+
+#[tokio::test]
+async fn known_device_connects_without_pairing() {
+    let h = start().await;
+    let phone = h.pair_phone("dev1").await;
+    assert_eq!(h.state.devices().get("dev1").unwrap().last_seen, None);
+    let mut session = phone.connect_and_login(&h.url).await;
+    assert_eq!(h.state.connected(), 1);
+    assert_eq!(h.state.connected_devices(), vec!["dev1".to_owned()]);
+    assert!(h.state.devices().get("dev1").unwrap().last_seen.is_some());
+    session.send(&ClientMessage::Ping { t: 1 }).await;
+    assert_eq!(session.recv().await, ServerMessage::Pong { t: 1 });
 }
 
 #[tokio::test]
 async fn press_release_types_chord() {
-    let (url, backend, _) = start().await;
-    let mut ws = handshake(&url).await;
-    send(
-        &mut ws,
-        &ClientMessage::Press {
-            button_id: "copy".into(),
-        },
-    )
-    .await;
-    send(
-        &mut ws,
-        &ClientMessage::Release {
-            button_id: "copy".into(),
-        },
-    )
-    .await;
-    send(&mut ws, &ClientMessage::Ping { t: 1 }).await; // barrier: processed in order
-    assert_eq!(recv(&mut ws).await, ServerMessage::Pong { t: 1 });
+    let h = start().await;
+    let (_, mut session) = h.login("dev1").await;
+    session.send(&press("copy")).await;
+    session.send(&release("copy")).await;
+    session.send(&ClientMessage::Ping { t: 1 }).await; // barrier: processed in order
+    assert_eq!(session.recv().await, ServerMessage::Pong { t: 1 });
     assert_eq!(
-        backend.events(),
+        h.backend.events(),
         vec![
             InputEvent::Down(Key::Ctrl),
             InputEvent::Down(Key::Char('c')),
@@ -154,128 +212,707 @@ async fn press_release_types_chord() {
 
 #[tokio::test]
 async fn ping_echoes_t() {
-    let (url, _, _) = start().await;
-    let mut ws = handshake(&url).await;
-    send(&mut ws, &ClientMessage::Ping { t: 42 }).await;
-    assert_eq!(recv(&mut ws).await, ServerMessage::Pong { t: 42 });
+    let h = start().await;
+    let (_, mut session) = h.login("dev1").await;
+    session.send(&ClientMessage::Ping { t: 42 }).await;
+    assert_eq!(session.recv().await, ServerMessage::Pong { t: 42 });
 }
 
 #[tokio::test]
 async fn unknown_button_keeps_connection() {
-    let (url, backend, _) = start().await;
-    let mut ws = handshake(&url).await;
-    send(
-        &mut ws,
-        &ClientMessage::Press {
-            button_id: "abc".into(),
-        },
-    )
-    .await;
-    match recv(&mut ws).await {
+    let h = start().await;
+    let (_, mut session) = h.login("dev1").await;
+    session.send(&press("abc")).await;
+    match session.recv().await {
         ServerMessage::Error { code, .. } => assert_eq!(code, ErrorCode::UnknownButton),
         other => panic!("expected error, got {other:?}"),
     }
-    send(&mut ws, &ClientMessage::Ping { t: 7 }).await;
-    assert_eq!(recv(&mut ws).await, ServerMessage::Pong { t: 7 });
-    assert!(backend.events().is_empty());
+    session.send(&ClientMessage::Ping { t: 7 }).await;
+    assert_eq!(session.recv().await, ServerMessage::Pong { t: 7 });
+    assert!(h.backend.events().is_empty());
 }
 
 #[tokio::test]
-async fn malformed_json_keeps_connection() {
-    let (url, backend, _) = start().await;
-    let mut ws = handshake(&url).await;
-    ws.send(Message::text("not json")).await.unwrap();
-    match recv(&mut ws).await {
+async fn malformed_json_in_valid_frame_keeps_connection() {
+    let h = start().await;
+    let (_, mut session) = h.login("dev1").await;
+    // A correctly encrypted frame whose plaintext is not a protocol message.
+    let frame = session.c2s.seal(b"not json").unwrap();
+    session.send_raw_binary(frame).await;
+    match session.recv().await {
         ServerMessage::Error { code, .. } => assert_eq!(code, ErrorCode::BadMessage),
         other => panic!("expected error, got {other:?}"),
     }
-    send(&mut ws, &ClientMessage::Ping { t: 3 }).await;
-    assert_eq!(recv(&mut ws).await, ServerMessage::Pong { t: 3 });
-    assert!(backend.events().is_empty());
+    session.send(&ClientMessage::Ping { t: 3 }).await;
+    assert_eq!(session.recv().await, ServerMessage::Pong { t: 3 });
+    assert!(h.backend.events().is_empty());
 }
 
 #[tokio::test]
-async fn first_message_must_be_hello() {
-    let (url, _, state) = start().await;
-    let (mut ws, _) = connect_async(&url).await.unwrap();
-    send(&mut ws, &ClientMessage::Ping { t: 1 }).await;
-    match recv(&mut ws).await {
-        ServerMessage::Error { code, .. } => assert_eq!(code, ErrorCode::HelloRequired),
+async fn second_hello_in_encrypted_phase_is_bad_message() {
+    let h = start().await;
+    let (phone, mut session) = h.login("dev1").await;
+    session
+        .send(&hello_message(&phone.device_id, &nonce_c()))
+        .await;
+    match session.recv().await {
+        ServerMessage::Error { code, .. } => assert_eq!(code, ErrorCode::BadMessage),
         other => panic!("expected error, got {other:?}"),
     }
-    expect_closed(&mut ws).await;
-    assert_eq!(state.connected(), 0);
+    session.send(&ClientMessage::Ping { t: 6 }).await;
+    assert_eq!(session.recv().await, ServerMessage::Pong { t: 6 });
+}
+
+// ------------------------------------------------------------ handshake errors
+
+#[tokio::test]
+async fn v1_hello_gets_unsupported_protocol_and_close() {
+    let h = start().await;
+    h.pair_phone("dev1").await;
+    for protocol in [1, 99] {
+        let mut ws = connect(&h.url).await;
+        send_plain(&mut ws, &hello_with_protocol(protocol, "dev1", &nonce_c())).await;
+        expect_error(&mut ws, ErrorCode::UnsupportedProtocol).await;
+    }
+    assert_eq!(h.state.connected(), 0);
+}
+
+/// The literal phase-1 `client.hello.json` (no `nonceC`): a real v1 client must get
+/// `unsupportedProtocol`, not `helloRequired`.
+const PHASE1_HELLO: &str = r#"{"type":"hello","protocol":1,"deviceId":"7d9f3c2e-1b4a-4c8e-9f00-2a6b5d1e3c47","appVersion":"0.1.0","screen":{"width":1280,"height":720}}"#;
+
+#[tokio::test]
+async fn literal_phase1_hello_gets_unsupported_protocol_and_close() {
+    let h = start().await;
+    let mut ws = connect(&h.url).await;
+    ws.send(Message::text(PHASE1_HELLO)).await.unwrap();
+    expect_error(&mut ws, ErrorCode::UnsupportedProtocol).await;
+    assert_eq!(h.state.connected(), 0);
 }
 
 #[tokio::test]
-async fn wrong_protocol_is_rejected() {
-    let (url, _, state) = start().await;
-    let (mut ws, _) = connect_async(&url).await.unwrap();
+async fn protocol2_hello_without_nonce_c_is_bad_message_and_close() {
+    let h = start().await;
+    h.pair_phone("dev1").await;
+    let mut ws = connect(&h.url).await;
+    let hello = r#"{"type":"hello","protocol":2,"deviceId":"dev1","appVersion":"0.1.0","screen":{"width":1280,"height":720}}"#;
+    ws.send(Message::text(hello)).await.unwrap();
+    expect_error(&mut ws, ErrorCode::BadMessage).await;
+    assert_eq!(h.state.connected(), 0);
+}
+
+#[tokio::test]
+async fn unknown_device_gets_unknown_device_and_close() {
+    let h = start().await;
+    let mut ws = connect(&h.url).await;
+    send_plain(&mut ws, &hello_message("stranger", &nonce_c())).await;
+    expect_error(&mut ws, ErrorCode::UnknownDevice).await;
+    assert_eq!(h.state.connected(), 0);
+}
+
+#[tokio::test]
+async fn hello_with_bad_nonce_length_is_bad_message_and_close() {
+    let h = start().await;
+    h.pair_phone("dev1").await;
+    let mut ws = connect(&h.url).await;
     let ClientMessage::Hello {
+        protocol,
         device_id,
         app_version,
         screen,
         ..
-    } = hello()
+    } = hello_message("dev1", &nonce_c())
     else {
         unreachable!()
     };
-    send(
+    send_plain(
         &mut ws,
         &ClientMessage::Hello {
-            protocol: 99,
+            protocol,
             device_id,
             app_version,
             screen,
+            nonce_c: b64e(&[7u8; 8]),
         },
     )
     .await;
-    match recv(&mut ws).await {
-        ServerMessage::Error { code, .. } => assert_eq!(code, ErrorCode::UnsupportedProtocol),
-        other => panic!("expected error, got {other:?}"),
+    expect_error(&mut ws, ErrorCode::BadMessage).await;
+}
+
+#[tokio::test]
+async fn wrong_mac_gets_auth_failed_and_close() {
+    let h = start().await;
+    let mut phone = h.pair_phone("dev1").await;
+    phone.token = Some(Key32::from([9u8; 32])); // phone derived the wrong token
+    let mut session = phone.authenticate(connect(&h.url).await).await;
+    expect_error(&mut session.ws, ErrorCode::AuthFailed).await;
+    assert_eq!(h.state.connected(), 0);
+}
+
+#[tokio::test]
+async fn bad_pair_proof_gets_pairing_failed() {
+    let h = start().await;
+    h.state.pairing().start(Instant::now());
+    let mut ws = connect(&h.url).await;
+    let wrong_secret = [3u8; 32];
+    send_plain(
+        &mut ws,
+        &support::client::pair_message(&wrong_secret, "dev1", "Phone"),
+    )
+    .await;
+    expect_error(&mut ws, ErrorCode::PairingFailed).await;
+    assert!(h.state.devices().get("dev1").is_none());
+}
+
+#[tokio::test]
+async fn bad_proof_does_not_burn_the_secret() {
+    let h = start().await;
+    let secret = h.state.pairing().start(Instant::now());
+    let mut ws = connect(&h.url).await;
+    send_plain(
+        &mut ws,
+        &support::client::pair_message(&[3u8; 32], "dev1", "Phone"),
+    )
+    .await;
+    expect_error(&mut ws, ErrorCode::PairingFailed).await;
+    let mut ws = connect(&h.url).await;
+    Phone::new("dev1").pair(&mut ws, &secret).await;
+}
+
+#[tokio::test]
+async fn pair_without_active_pairing_fails() {
+    let h = start().await;
+    let mut ws = connect(&h.url).await;
+    send_plain(
+        &mut ws,
+        &support::client::pair_message(&[1u8; 32], "dev1", "Phone"),
+    )
+    .await;
+    expect_error(&mut ws, ErrorCode::PairingFailed).await;
+}
+
+#[tokio::test]
+async fn pair_with_malformed_nonce_or_proof_fails() {
+    let h = start().await;
+    h.state.pairing().start(Instant::now());
+    for (nonce, proof) in [("!!", "AAAA"), (&b64e(&[1u8; 16]), "***"), ("AAAA", "AAAA")] {
+        let mut ws = connect(&h.url).await;
+        send_plain(
+            &mut ws,
+            &ClientMessage::Pair {
+                device_id: "dev1".into(),
+                device_name: "P".into(),
+                nonce: nonce.to_owned(),
+                proof: proof.to_owned(),
+            },
+        )
+        .await;
+        expect_error(&mut ws, ErrorCode::PairingFailed).await;
+    }
+}
+
+#[tokio::test]
+async fn second_pair_with_same_secret_fails() {
+    let h = start().await;
+    let secret = h.state.pairing().start(Instant::now());
+    let mut ws1 = connect(&h.url).await;
+    Phone::new("phone-a").pair(&mut ws1, &secret).await;
+
+    let mut ws2 = connect(&h.url).await;
+    send_plain(
+        &mut ws2,
+        &support::client::pair_message(&secret, "phone-b", "Second"),
+    )
+    .await;
+    expect_error(&mut ws2, ErrorCode::PairingFailed).await;
+    assert!(h.state.devices().get("phone-b").is_none());
+    assert!(h.state.devices().get("phone-a").is_some());
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn pair_store_write_failure_gets_pairing_failed() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let sub = dir.path().join("cfg");
+    let store = Arc::new(DeviceStore::load_or_create(sub.join("devices.json")).unwrap());
+    let h = start_with_store(store, |s| s).await;
+    std::fs::set_permissions(&sub, std::fs::Permissions::from_mode(0o500)).unwrap();
+    let secret = h.state.pairing().start(Instant::now());
+    let mut ws = connect(&h.url).await;
+    send_plain(
+        &mut ws,
+        &support::client::pair_message(&secret, "dev1", "Phone"),
+    )
+    .await;
+    let result = recv_plain(&mut ws).await;
+    std::fs::set_permissions(&sub, std::fs::Permissions::from_mode(0o700)).unwrap();
+    match result {
+        ServerMessage::Error { code, .. } => assert_eq!(code, ErrorCode::PairingFailed),
+        other => panic!("expected pairingFailed, got {other:?}"),
     }
     expect_closed(&mut ws).await;
-    assert_eq!(state.connected(), 0);
+    assert!(h.state.devices().get("dev1").is_none());
+}
+
+#[tokio::test]
+async fn first_message_must_be_pair_or_hello() {
+    let h = start().await;
+    let mut ws = connect(&h.url).await;
+    send_plain(&mut ws, &ClientMessage::Ping { t: 1 }).await;
+    expect_error(&mut ws, ErrorCode::HelloRequired).await;
+
+    let mut ws = connect(&h.url).await;
+    ws.send(Message::text("not json")).await.unwrap();
+    expect_error(&mut ws, ErrorCode::HelloRequired).await;
+
+    let mut ws = connect(&h.url).await;
+    ws.send(Message::binary(vec![1u8, 2, 3])).await.unwrap();
+    expect_error(&mut ws, ErrorCode::HelloRequired).await;
+    assert_eq!(h.state.connected(), 0);
+}
+
+#[tokio::test]
+async fn after_paired_anything_but_hello_is_hello_required() {
+    let h = start().await;
+    let secret = h.state.pairing().start(Instant::now());
+    let mut ws = connect(&h.url).await;
+    Phone::new("dev1").pair(&mut ws, &secret).await;
+    send_plain(&mut ws, &ClientMessage::Ping { t: 1 }).await;
+    expect_error(&mut ws, ErrorCode::HelloRequired).await;
+}
+
+#[tokio::test]
+async fn where_auth_is_expected_anything_else_is_auth_failed() {
+    let h = start().await;
+    h.pair_phone("dev1").await;
+    let cases: Vec<(&str, Message)> = vec![
+        (
+            "ping",
+            Message::text(serde_json::to_string(&ClientMessage::Ping { t: 1 }).unwrap()),
+        ),
+        ("malformed json", Message::text("{{{")),
+        ("binary", Message::binary(vec![0u8; 32])),
+        (
+            "second hello",
+            Message::text(serde_json::to_string(&hello_message("dev1", &nonce_c())).unwrap()),
+        ),
+    ];
+    for (_name, frame) in cases {
+        let mut ws = connect(&h.url).await;
+        send_plain(&mut ws, &hello_message("dev1", &nonce_c())).await;
+        assert!(matches!(
+            recv_plain(&mut ws).await,
+            ServerMessage::Challenge { .. }
+        ));
+        ws.send(frame).await.unwrap();
+        expect_error(&mut ws, ErrorCode::AuthFailed).await;
+    }
+    assert_eq!(h.state.connected(), 0);
+    assert!(h.backend.events().is_empty());
+}
+
+#[tokio::test]
+async fn auth_timeout_closes() {
+    let h = start().await;
+    h.pair_phone("dev1").await;
+    let mut ws = connect(&h.url).await;
+    send_plain(&mut ws, &hello_message("dev1", &nonce_c())).await;
+    assert!(matches!(
+        recv_plain(&mut ws).await,
+        ServerMessage::Challenge { .. }
+    ));
+    // No auth: the agent gives up after the (200 ms) handshake deadline, silently.
+    expect_closed(&mut ws).await;
+    assert_eq!(h.state.connected(), 0);
 }
 
 #[tokio::test]
 async fn silent_client_times_out() {
-    let (url, _, state) = start().await;
-    let (mut ws, _) = connect_async(&url).await.unwrap();
+    let h = start().await;
+    let mut ws = connect(&h.url).await;
     expect_closed(&mut ws).await;
-    assert_eq!(state.connected(), 0);
+    assert_eq!(h.state.connected(), 0);
 }
 
 #[tokio::test]
-async fn dropping_connection_releases_held_keys() {
-    let (url, backend, _) = start().await;
-    let mut ws = handshake(&url).await;
-    send(
-        &mut ws,
-        &ClientMessage::Press {
-            button_id: "ptt".into(),
-        },
-    )
-    .await;
-    send(&mut ws, &ClientMessage::Ping { t: 1 }).await;
-    assert_eq!(recv(&mut ws).await, ServerMessage::Pong { t: 1 });
-    assert_eq!(backend.events(), vec![InputEvent::Down(Key::F(13))]);
-    drop(ws);
-    eventually(|| {
-        backend.events() == vec![InputEvent::Down(Key::F(13)), InputEvent::Up(Key::F(13))]
+async fn hello_after_paired_times_out() {
+    let h = start().await;
+    let secret = h.state.pairing().start(Instant::now());
+    let mut ws = connect(&h.url).await;
+    Phone::new("dev1").pair(&mut ws, &secret).await;
+    expect_closed(&mut ws).await;
+}
+
+// ------------------------------------------------- encrypted-phase attacks
+
+#[tokio::test]
+async fn replayed_frame_closes_session() {
+    let h = start().await;
+    let (_, mut session) = h.login("dev1").await;
+    // `ptt` is a hold button: a replayed *press* would be a visible action if accepted.
+    let press_frame = session.send(&press("ptt")).await;
+    session.send(&release("ptt")).await;
+    session.send(&ClientMessage::Ping { t: 1 }).await;
+    assert_eq!(session.recv().await, ServerMessage::Pong { t: 1 });
+    assert_eq!(h.backend.events(), ptt_down_up());
+
+    session.send_raw_binary(press_frame).await; // replay
+    session.expect_closed().await; // no error frame, just a close
+    eventually(|| h.state.connected() == 0).await;
+    assert_eq!(h.backend.events(), ptt_down_up(), "replay must not act");
+}
+
+#[tokio::test]
+async fn tampered_frame_closes_session_and_releases_keys() {
+    let h = start().await;
+    let (_, mut session) = h.login("dev1").await;
+    session.send(&press("ptt")).await;
+    session.send(&ClientMessage::Ping { t: 1 }).await;
+    assert_eq!(session.recv().await, ServerMessage::Pong { t: 1 });
+    assert_eq!(h.backend.events(), vec![InputEvent::Down(Key::F(13))]);
+
+    let mut frame = session
+        .c2s
+        .seal(&serde_json::to_vec(&release("ptt")).unwrap())
+        .unwrap();
+    frame[0] ^= 0x01;
+    session.send_raw_binary(frame).await;
+    session.expect_closed().await;
+    eventually(|| h.backend.events() == ptt_down_up() && h.state.connected() == 0).await;
+}
+
+#[tokio::test]
+async fn garbage_and_short_binary_frames_close_session() {
+    let h = start().await;
+    for bytes in [vec![], vec![1u8, 2, 3], vec![0u8; 64]] {
+        let (_, mut session) = h.login("dev1").await;
+        session.send_raw_binary(bytes).await;
+        session.expect_closed().await;
+        eventually(|| h.state.connected() == 0).await;
+    }
+    assert!(h.backend.events().is_empty());
+}
+
+#[tokio::test]
+async fn text_frame_after_auth_closes_session() {
+    let h = start().await;
+    let (_, mut session) = h.login("dev1").await;
+    session.send(&press("ptt")).await;
+    session.send(&ClientMessage::Ping { t: 1 }).await;
+    assert_eq!(session.recv().await, ServerMessage::Pong { t: 1 });
+    // A plain, well-formed message is not acceptable in the encrypted phase.
+    session
+        .send_text(&serde_json::to_string(&ClientMessage::Ping { t: 2 }).unwrap())
+        .await;
+    session.expect_closed().await;
+    eventually(|| h.backend.events() == ptt_down_up() && h.state.connected() == 0).await;
+}
+
+#[tokio::test]
+async fn frame_from_another_session_does_not_decrypt() {
+    let h = start().await;
+    let (_, mut a) = h.login("dev-a").await;
+    let (_, mut b) = h.login("dev-b").await;
+    // Both sessions are at counter 0 for c2s; a frame sealed for A must not work on B.
+    let frame_for_a = a.send(&press("copy")).await;
+    b.send_raw_binary(frame_for_a).await;
+    b.expect_closed().await;
+}
+
+// ---------------------------------------------------------- lifetime & release
+
+#[tokio::test]
+async fn hold_press_then_drop_releases_keys() {
+    let h = start().await;
+    let (_, mut session) = h.login("dev1").await;
+    session.send(&press("ptt")).await;
+    session.send(&ClientMessage::Ping { t: 1 }).await;
+    assert_eq!(session.recv().await, ServerMessage::Pong { t: 1 });
+    assert_eq!(h.backend.events(), vec![InputEvent::Down(Key::F(13))]);
+    drop(session);
+    eventually(|| h.backend.events() == ptt_down_up()).await;
+}
+
+#[tokio::test]
+async fn shutdown_releases_held_keys_and_closes_sessions() {
+    let h = start().await;
+    let (_, mut session) = h.login("dev1").await;
+    session.send(&press("ptt")).await;
+    session.send(&ClientMessage::Ping { t: 1 }).await;
+    assert_eq!(session.recv().await, ServerMessage::Pong { t: 1 });
+    assert_eq!(h.backend.events(), vec![InputEvent::Down(Key::F(13))]);
+
+    h.state.shutdown();
+    tokio::time::timeout(Duration::from_millis(500), async {
+        while h.state.connected() != 0 || h.backend.events() != ptt_down_up() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
     })
-    .await;
+    .await
+    .expect("shutdown must release the key and drop the session within 500 ms");
+    session.expect_closed().await;
+}
+
+#[tokio::test]
+async fn shutdown_refuses_new_sessions() {
+    let h = start().await;
+    let phone = h.pair_phone("dev1").await;
+    h.state.shutdown();
+    let mut session = phone.authenticate(connect(&h.url).await).await;
+    session.expect_closed().await; // closed without a welcome
+    assert_eq!(h.state.connected(), 0);
 }
 
 #[tokio::test]
 async fn connected_counts_sessions() {
-    let (url, _, state) = start().await;
-    assert_eq!(state.connected(), 0);
-    let ws = handshake(&url).await;
-    assert_eq!(state.connected(), 1);
-    drop(ws);
-    eventually(|| state.connected() == 0).await;
+    let h = start().await;
+    let phone = h.pair_phone("dev1").await;
+    assert_eq!(h.state.connected(), 0);
+    let session = phone.connect_and_login(&h.url).await;
+    assert_eq!(h.state.connected(), 1);
+    drop(session);
+    eventually(|| h.state.connected() == 0).await;
+    assert!(h.state.connected_devices().is_empty());
 }
+
+#[tokio::test]
+async fn idle_session_closes_after_timeout() {
+    let h = start_with(|s| s.with_idle_timeout(Duration::from_millis(200))).await;
+    let (_, mut session) = h.login("dev1").await;
+    session.send(&press("ptt")).await;
+    // Stay silent (socket kept open): the agent must give up on its own.
+    eventually(|| h.backend.events() == ptt_down_up() && h.state.connected() == 0).await;
+    session.expect_closed().await;
+}
+
+#[tokio::test]
+async fn pinging_client_stays_connected_past_idle_timeout() {
+    let h = start_with(|s| s.with_idle_timeout(Duration::from_millis(500))).await;
+    let (_, mut session) = h.login("dev1").await;
+    // 12 pings x 60 ms = 720 ms of traffic, well past the 500 ms idle timeout.
+    for t in 0..12 {
+        tokio::time::sleep(Duration::from_millis(60)).await;
+        session.send(&ClientMessage::Ping { t }).await;
+        assert_eq!(session.recv().await, ServerMessage::Pong { t });
+    }
+    assert_eq!(h.state.connected(), 1);
+}
+
+#[tokio::test]
+async fn revoking_connected_device_closes_session_and_releases_keys() {
+    let h = start().await;
+    let (phone, mut session) = h.login("dev1").await;
+    session.send(&press("ptt")).await;
+    session.send(&ClientMessage::Ping { t: 1 }).await;
+    assert_eq!(session.recv().await, ServerMessage::Pong { t: 1 });
+    assert_eq!(h.backend.events(), vec![InputEvent::Down(Key::F(13))]);
+
+    assert!(h.state.revoke_device("dev1").unwrap());
+    tokio::time::timeout(Duration::from_millis(500), session.expect_closed())
+        .await
+        .expect("session not closed within 500 ms of revoke");
+    eventually(|| h.backend.events() == ptt_down_up() && h.state.connected() == 0).await;
+    assert!(h.state.connected_devices().is_empty());
+    assert!(h.state.devices().get("dev1").is_none());
+
+    // Next connection of the revoked phone is told it is unknown.
+    let mut ws = connect(&h.url).await;
+    send_plain(&mut ws, &hello_message(&phone.device_id, &nonce_c())).await;
+    expect_error(&mut ws, ErrorCode::UnknownDevice).await;
+}
+
+#[tokio::test]
+async fn revoke_between_challenge_and_auth_gives_no_session() {
+    use deckstudio_core::crypto::{auth_mac, b64d_array};
+    let h = start().await;
+    let phone = h.pair_phone("dev1").await;
+    let mut ws = connect(&h.url).await;
+    let nc = nonce_c();
+    send_plain(&mut ws, &hello_message("dev1", &nc)).await;
+    let ServerMessage::Challenge { nonce_s } = recv_plain(&mut ws).await else {
+        panic!("expected challenge");
+    };
+    let ns = b64d_array::<16>(&nonce_s).unwrap();
+    // Handshake is mid-flight (token already looked up) when the device is revoked.
+    assert!(h.state.revoke_device("dev1").unwrap());
+    send_plain(
+        &mut ws,
+        &ClientMessage::Auth {
+            mac: b64e(&auth_mac(&phone.token.unwrap(), &nc, &ns)),
+        },
+    )
+    .await;
+    // Correct mac, but no welcome and no session: the socket just closes.
+    expect_closed(&mut ws).await;
+    assert_eq!(h.state.connected(), 0);
+    assert!(h.state.connected_devices().is_empty());
+    assert!(h.backend.events().is_empty());
+}
+
+/// Records through `inner`, but the very first call blocks until [`GatedBackend::open`].
+struct GatedBackend {
+    inner: Arc<RecordingBackend>,
+    entered: AtomicBool,
+    open: Mutex<bool>,
+    opened: Condvar,
+}
+
+impl GatedBackend {
+    fn new(inner: Arc<RecordingBackend>) -> Self {
+        Self {
+            inner,
+            entered: AtomicBool::new(false),
+            open: Mutex::new(false),
+            opened: Condvar::new(),
+        }
+    }
+
+    fn gate(&self) {
+        if self.entered.swap(true, Ordering::SeqCst) {
+            return; // only the first dispatched call waits
+        }
+        let mut open = self.open.lock().unwrap();
+        while !*open {
+            open = self.opened.wait(open).unwrap();
+        }
+    }
+
+    fn open(&self) {
+        *self.open.lock().unwrap() = true;
+        self.opened.notify_all();
+    }
+}
+
+impl InputBackend for GatedBackend {
+    fn key_down(&self, key: Key) -> Result<(), InputError> {
+        self.gate();
+        self.inner.key_down(key)
+    }
+    fn key_up(&self, key: Key) -> Result<(), InputError> {
+        self.gate();
+        self.inner.key_up(key)
+    }
+    fn type_text(&self, text: &str) -> Result<(), InputError> {
+        self.gate();
+        self.inner.type_text(text)
+    }
+}
+
+// The backend blocks a worker thread, so the runtime needs a second one for the test itself.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn revoke_with_buffered_presses_stops_dispatching() {
+    let recording = Arc::new(RecordingBackend::default());
+    let gated = Arc::new(GatedBackend::new(recording.clone()));
+    let h = start_with_backend(
+        Arc::new(DeviceStore::in_memory()),
+        recording,
+        gated.clone(),
+        |s| s,
+    )
+    .await;
+    let (_, mut session) = h.login("dev1").await;
+    // Pipeline a burst of taps (each release types a ctrl+c chord).
+    for _ in 0..400 {
+        session.send(&press("copy")).await;
+        session.send(&release("copy")).await;
+    }
+    // The session is now inside its first dispatch, blocked in the backend.
+    eventually_long(|| gated.entered.load(Ordering::SeqCst)).await;
+    assert!(
+        h.backend.events().is_empty(),
+        "gate must hold the first call"
+    );
+
+    assert!(h.state.revoke_device("dev1").unwrap());
+    gated.open(); // the tap that was already in flight may finish; nothing after it may run
+
+    session.expect_closed().await;
+    eventually_long(|| h.state.connected() == 0).await;
+    // Once connected() is 0 the session task is gone: the count below is final.
+    assert_eq!(
+        h.backend.events(),
+        vec![
+            InputEvent::Down(Key::Ctrl),
+            InputEvent::Down(Key::Char('c')),
+            InputEvent::Up(Key::Char('c')),
+            InputEvent::Up(Key::Ctrl),
+        ],
+        "only the in-flight tap may complete after revoke"
+    );
+}
+
+#[tokio::test]
+async fn revoke_closes_every_session_of_the_device_and_spares_others() {
+    let h = start().await;
+    let (phone_a, mut a1) = h.login("dev-a").await;
+    let mut a2 = phone_a.connect_and_login(&h.url).await;
+    let (_, mut b) = h.login("dev-b").await;
+    assert_eq!(h.state.connected(), 3);
+
+    assert!(h.state.revoke_device("dev-a").unwrap());
+    a1.expect_closed().await;
+    a2.expect_closed().await;
+    b.send(&ClientMessage::Ping { t: 5 }).await;
+    assert_eq!(b.recv().await, ServerMessage::Pong { t: 5 });
+    eventually(|| h.state.connected() == 1).await;
+    assert_eq!(h.state.connected_devices(), vec!["dev-b".to_owned()]);
+    assert!(!h.state.revoke_device("dev-a").unwrap(), "already gone");
+}
+
+#[tokio::test]
+async fn re_pairing_a_device_closes_its_old_sessions() {
+    let h = start().await;
+    let (_, mut old) = h.login("dev1").await;
+    let secret = h.state.pairing().start(Instant::now());
+    let mut ws = connect(&h.url).await;
+    let mut new_phone = Phone::new("dev1");
+    new_phone.pair(&mut ws, &secret).await;
+    old.expect_closed().await;
+    new_phone.connect_and_login(&h.url).await;
+}
+
+// -------------------------------------------------------------------- events
+
+async fn next_event(rx: &mut tokio::sync::broadcast::Receiver<AgentEvent>) -> AgentEvent {
+    tokio::time::timeout(Duration::from_secs(1), rx.recv())
+        .await
+        .expect("no event within 1 s")
+        .expect("event channel closed")
+}
+
+#[tokio::test]
+async fn events_are_broadcast_for_pair_connect_disconnect_revoke() {
+    let h = start().await;
+    let mut rx = h.state.subscribe();
+    let phone = h.pair_phone("dev1").await;
+    assert_eq!(next_event(&mut rx).await, AgentEvent::Paired("dev1".into()));
+    let session = phone.connect_and_login(&h.url).await;
+    assert_eq!(
+        next_event(&mut rx).await,
+        AgentEvent::Connected("dev1".into())
+    );
+    drop(session);
+    assert_eq!(
+        next_event(&mut rx).await,
+        AgentEvent::Disconnected("dev1".into())
+    );
+    assert!(h.state.revoke_device("dev1").unwrap());
+    assert_eq!(
+        next_event(&mut rx).await,
+        AgentEvent::Revoked("dev1".into())
+    );
+}
+
+#[tokio::test]
+async fn sending_events_without_subscribers_is_harmless() {
+    let h = start().await;
+    let (_, session) = h.login("dev1").await; // nobody subscribed
+    drop(session);
+    eventually(|| h.state.connected() == 0).await;
+}
+
+// ------------------------------------------------------------------ transport
 
 #[tokio::test]
 async fn bind_reports_port_in_use() {
@@ -291,62 +928,40 @@ async fn bind_reports_port_in_use() {
 }
 
 #[tokio::test]
-async fn binary_frame_is_bad_message_and_keeps_connection() {
-    let (url, backend, _) = start().await;
-    let mut ws = handshake(&url).await;
-    ws.send(Message::binary(vec![1u8, 2, 3])).await.unwrap();
-    match recv(&mut ws).await {
-        ServerMessage::Error { code, .. } => assert_eq!(code, ErrorCode::BadMessage),
-        other => panic!("expected error, got {other:?}"),
-    }
-    send(&mut ws, &ClientMessage::Ping { t: 5 }).await;
-    assert_eq!(recv(&mut ws).await, ServerMessage::Pong { t: 5 });
-    assert!(backend.events().is_empty());
-}
+async fn non_lan_peer_gets_403_before_upgrade() {
+    use axum::body::Body;
+    use axum::extract::connect_info::MockConnectInfo;
+    use axum::http::{Request, StatusCode};
+    use tower::ServiceExt;
 
-#[tokio::test]
-async fn second_hello_is_bad_message() {
-    let (url, _, _) = start().await;
-    let mut ws = handshake(&url).await;
-    send(&mut ws, &hello()).await;
-    match recv(&mut ws).await {
-        ServerMessage::Error { code, .. } => assert_eq!(code, ErrorCode::BadMessage),
-        other => panic!("expected error, got {other:?}"),
-    }
-    send(&mut ws, &ClientMessage::Ping { t: 6 }).await;
-    assert_eq!(recv(&mut ws).await, ServerMessage::Pong { t: 6 });
-}
+    let h = start().await;
+    let request = || {
+        Request::builder()
+            .uri("/ws")
+            .header("connection", "upgrade")
+            .header("upgrade", "websocket")
+            .header("sec-websocket-version", "13")
+            .header("sec-websocket-key", "dGhlIHNhbXBsZSBub25jZQ==")
+            .body(Body::empty())
+            .unwrap()
+    };
+    let public: SocketAddr = "8.8.8.8:5555".parse().unwrap();
+    let response = router(h.state.clone())
+        .layer(MockConnectInfo(public))
+        .oneshot(request())
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
 
-#[tokio::test]
-async fn idle_session_is_closed_and_held_keys_released() {
-    let (url, backend, state) =
-        start_with(|s| s.with_idle_timeout(Duration::from_millis(200))).await;
-    let mut ws = handshake(&url).await;
-    send(
-        &mut ws,
-        &ClientMessage::Press {
-            button_id: "ptt".into(),
-        },
-    )
-    .await;
-    // Stay silent (socket kept open): the agent must give up on its own.
-    eventually(|| {
-        backend.events() == vec![InputEvent::Down(Key::F(13)), InputEvent::Up(Key::F(13))]
-            && state.connected() == 0
-    })
-    .await;
-    expect_closed(&mut ws).await;
-}
+    // Without connection info we cannot tell who it is: refuse as well.
+    let response = router(h.state.clone()).oneshot(request()).await.unwrap();
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
 
-#[tokio::test]
-async fn pinging_client_stays_connected_past_idle_timeout() {
-    let (url, _, state) = start_with(|s| s.with_idle_timeout(Duration::from_millis(500))).await;
-    let mut ws = handshake(&url).await;
-    // 12 pings x 60 ms = 720 ms of traffic, well past the 500 ms idle timeout.
-    for t in 0..12 {
-        tokio::time::sleep(Duration::from_millis(60)).await;
-        send(&mut ws, &ClientMessage::Ping { t }).await;
-        assert_eq!(recv(&mut ws).await, ServerMessage::Pong { t });
-    }
-    assert_eq!(state.connected(), 1);
+    let lan: SocketAddr = "192.168.1.9:5555".parse().unwrap();
+    let response = router(h.state.clone())
+        .layer(MockConnectInfo(lan))
+        .oneshot(request())
+        .await
+        .unwrap();
+    assert_ne!(response.status(), StatusCode::FORBIDDEN);
 }

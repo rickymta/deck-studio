@@ -1,13 +1,23 @@
 //! DeckStudio desktop shell: runs the agent server and exposes its status to the UI.
 
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
-use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
+use deckstudio_core::devices::DeviceStore;
+use deckstudio_core::discovery::{Advertiser, advertise};
+use deckstudio_core::input::InputError;
 use deckstudio_core::layout::default_page;
+use deckstudio_core::pairing::PairingManager;
 use deckstudio_core::server::{AgentState, bind, serve};
 use deckstudio_input::EnigoBackend;
 use serde::Serialize;
-use tauri::{Manager, State};
+use tauri::{Emitter, Manager, State};
+use tokio::sync::broadcast::error::RecvError;
+
+mod pairing_cmd;
+mod tray;
 
 const DEFAULT_PORT: u16 = 8787;
 
@@ -18,6 +28,7 @@ pub struct ServerInfo {
     pub port: u16,
     pub connected: usize,
     pub error: Option<String>,
+    pub agent_id: Option<String>,
 }
 
 /// Shared with the UI: the running server (if any) plus the port and any startup error.
@@ -25,6 +36,49 @@ struct Agent {
     state: Option<AgentState>,
     port: u16,
     error: Option<String>,
+    /// Keeps the mDNS advertisement alive; dropped on quit so the goodbye packet goes out.
+    advertiser: Mutex<Option<Advertiser>>,
+    /// Set once the orderly shutdown has started.
+    exiting: AtomicBool,
+    /// Set when the shutdown finished and the next exit request may proceed.
+    exit_ready: AtomicBool,
+}
+
+/// Longest the quit waits for sessions to release their keys.
+const SHUTDOWN_WAIT: Duration = Duration::from_secs(1);
+/// Extra time after the last session left, for the main-thread key releases to run.
+const SHUTDOWN_SETTLE: Duration = Duration::from_millis(200);
+
+/// First exit request: release held keys, say goodbye on mDNS, then exit for real.
+/// The event loop keeps running meanwhile (key releases go through the main thread).
+fn begin_shutdown(app: &tauri::AppHandle) {
+    let agent = app.state::<Agent>();
+    if agent.exiting.swap(true, Ordering::SeqCst) {
+        return; // already shutting down; the pending exit will follow
+    }
+    if let Some(state) = &agent.state {
+        state.shutdown();
+    }
+    drop(
+        agent
+            .advertiser
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take(),
+    );
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let agent = app.state::<Agent>();
+        let deadline = tokio::time::Instant::now() + SHUTDOWN_WAIT;
+        if let Some(state) = &agent.state {
+            while state.connected() > 0 && tokio::time::Instant::now() < deadline {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        }
+        tokio::time::sleep(SHUTDOWN_SETTLE).await;
+        agent.exit_ready.store(true, Ordering::SeqCst);
+        app.exit(0);
+    });
 }
 
 fn port_from_env() -> u16 {
@@ -35,13 +89,13 @@ fn port_from_env() -> u16 {
 }
 
 /// Non-loopback IPv4 addresses of this machine.
-fn lan_addresses() -> Vec<String> {
+fn lan_ipv4_addresses() -> Vec<Ipv4Addr> {
     local_ip_address::list_afinet_netifas()
         .map(|ifaces| {
             ifaces
                 .into_iter()
                 .filter_map(|(_, ip)| match ip {
-                    IpAddr::V4(v4) if !v4.is_loopback() => Some(v4.to_string()),
+                    IpAddr::V4(v4) if !v4.is_loopback() => Some(v4),
                     _ => None,
                 })
                 .collect()
@@ -49,17 +103,50 @@ fn lan_addresses() -> Vec<String> {
         .unwrap_or_default()
 }
 
+fn lan_addresses() -> Vec<String> {
+    lan_ipv4_addresses()
+        .iter()
+        .map(Ipv4Addr::to_string)
+        .collect()
+}
+
+/// macOS needs keyboard-layout lookups (Text Services Manager) on the main thread.
+#[cfg(target_os = "macos")]
+fn create_backend(app_handle: &tauri::AppHandle) -> Result<EnigoBackend, InputError> {
+    let handle = app_handle.clone();
+    EnigoBackend::with_main_thread_runner(Arc::new(move |job| {
+        if let Err(e) = handle.run_on_main_thread(job) {
+            tracing::warn!("cannot schedule input job on the main thread: {e}");
+        }
+    }))
+}
+
+#[cfg(not(target_os = "macos"))]
+fn create_backend(_app_handle: &tauri::AppHandle) -> Result<EnigoBackend, InputError> {
+    EnigoBackend::new()
+}
+
 /// Starts the server. Failures are returned as the message shown in the UI.
-fn start_server(port: u16) -> Result<AgentState, String> {
+fn start_server(
+    port: u16,
+    app_handle: &tauri::AppHandle,
+) -> Result<(AgentState, Option<Advertiser>), String> {
+    let devices_path = dirs::config_dir()
+        .ok_or_else(|| "Cannot find the user configuration folder".to_owned())?
+        .join("DeckStudio")
+        .join("devices.json");
+    let devices = DeviceStore::load_or_create(devices_path).map_err(|e| e.to_string())?;
     let backend =
-        EnigoBackend::new().map_err(|e| format!("Cannot simulate keyboard input: {e}"))?;
+        create_backend(app_handle).map_err(|e| format!("Cannot simulate keyboard input: {e}"))?;
     let addr = SocketAddr::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED), port);
     let listener = tauri::async_runtime::block_on(bind(addr)).map_err(|e| e.to_string())?;
     let name = gethostname::gethostname().to_string_lossy().into_owned();
     let state = AgentState::new(
         Arc::new(default_page()),
         Arc::new(backend),
-        name,
+        Arc::new(devices),
+        Arc::new(PairingManager::new()),
+        name.clone(),
         env!("CARGO_PKG_VERSION").to_string(),
     );
     let serving = state.clone();
@@ -68,7 +155,36 @@ fn start_server(port: u16) -> Result<AgentState, String> {
             tracing::error!("server stopped: {e}");
         }
     });
-    Ok(state)
+    let advertiser = match advertise(&state.devices().agent_id(), &name, port) {
+        Ok(advertiser) => Some(advertiser),
+        Err(e) => {
+            tracing::warn!("mDNS advertisement failed: {e}");
+            None
+        }
+    };
+    Ok((state, advertiser))
+}
+
+/// Forwards agent events to the UI as `devices-changed`.
+fn forward_events(app: tauri::AppHandle, state: &AgentState) {
+    let mut events = state.subscribe();
+    tauri::async_runtime::spawn(async move {
+        loop {
+            match events.recv().await {
+                Ok(event) => {
+                    if let Err(e) = app.emit("devices-changed", pairing_cmd::event_payload(&event))
+                    {
+                        tracing::debug!("cannot emit devices-changed: {e}");
+                    }
+                }
+                // Missed some events: the UI refreshes the whole list anyway.
+                Err(RecvError::Lagged(_)) => {
+                    let _ = app.emit("devices-changed", serde_json::json!({ "kind": "lagged" }));
+                }
+                Err(RecvError::Closed) => break,
+            }
+        }
+    });
 }
 
 #[tauri::command]
@@ -78,6 +194,7 @@ fn server_info(agent: State<'_, Agent>) -> ServerInfo {
         port: agent.port,
         connected: agent.state.as_ref().map_or(0, AgentState::connected),
         error: agent.error.clone(),
+        agent_id: agent.state.as_ref().map(|s| s.devices().agent_id()),
     }
 }
 
@@ -97,18 +214,65 @@ pub fn run() {
     tauri::Builder::default()
         .setup(|app| {
             let port = port_from_env();
-            let (state, error) = match start_server(port) {
-                Ok(state) => (Some(state), None),
+            let (state, advertiser, error) = match start_server(port, app.handle()) {
+                Ok((state, advertiser)) => {
+                    forward_events(app.handle().clone(), &state);
+                    (Some(state), advertiser, None)
+                }
                 Err(message) => {
                     tracing::error!("{message}");
                     eprintln!("deckstudio: {message}");
-                    (None, Some(message))
+                    (None, None, Some(message))
                 }
             };
-            app.manage(Agent { state, port, error });
+            tray::setup(app.handle(), state.as_ref())?;
+            app.manage(Agent {
+                state,
+                port,
+                error,
+                advertiser: Mutex::new(advertiser),
+                exiting: AtomicBool::new(false),
+                exit_ready: AtomicBool::new(false),
+            });
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![server_info])
-        .run(tauri::generate_context!())
-        .expect("error while running DeckStudio");
+        .plugin(tauri_plugin_autostart::init(
+            tauri_plugin_autostart::MacosLauncher::LaunchAgent,
+            None,
+        ))
+        .on_window_event(|window, event| {
+            // Closing the window keeps the agent running in the tray; "Quit" exits.
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                api.prevent_close();
+                if let Err(e) = window.hide() {
+                    tracing::warn!("cannot hide window: {e}");
+                }
+            }
+        })
+        .invoke_handler(tauri::generate_handler![
+            server_info,
+            pairing_cmd::start_pairing,
+            pairing_cmd::cancel_pairing,
+            pairing_cmd::list_devices,
+            pairing_cmd::revoke_device
+        ])
+        .build(tauri::generate_context!())
+        .expect("error while building DeckStudio")
+        .run(|app, event| {
+            // Every exit path (tray Quit, Cmd+Q, app.exit) lands here first: hold it back
+            // until sessions released their keys, then let the second request through.
+            if let tauri::RunEvent::ExitRequested { api, .. } = &event
+                && app
+                    .try_state::<Agent>()
+                    .is_some_and(|agent| !agent.exit_ready.load(Ordering::SeqCst))
+            {
+                api.prevent_exit();
+                begin_shutdown(app);
+            }
+            // macOS: clicking the Dock icon while the window is hidden brings it back.
+            #[cfg(target_os = "macos")]
+            if let tauri::RunEvent::Reopen { .. } = event {
+                tray::show_main_window(app);
+            }
+        });
 }

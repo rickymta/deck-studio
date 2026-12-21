@@ -3,6 +3,7 @@ package io.github.rickymta.deckstudio
 import android.app.Activity
 import android.graphics.Color
 import android.graphics.Typeface
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -15,25 +16,57 @@ import android.widget.Button
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
+import io.github.rickymta.deckstudio.net.AgentFinder
+import io.github.rickymta.deckstudio.net.Credentials
 import io.github.rickymta.deckstudio.net.DeckConnection
-import io.github.rickymta.deckstudio.protocol.Hello
+import io.github.rickymta.deckstudio.net.ReconnectLoop
+import io.github.rickymta.deckstudio.net.ReconnectPolicy
+import io.github.rickymta.deckstudio.net.Scheduler
+import io.github.rickymta.deckstudio.pairing.AgentStore
+import io.github.rickymta.deckstudio.pairing.AgentSession
+import io.github.rickymta.deckstudio.pairing.PairingUri
+import io.github.rickymta.deckstudio.pairing.PrefsAgentStore
 import io.github.rickymta.deckstudio.protocol.Layout
-import io.github.rickymta.deckstudio.protocol.Protocol
 import io.github.rickymta.deckstudio.protocol.Screen
 import io.github.rickymta.deckstudio.protocol.Welcome
 import io.github.rickymta.deckstudio.ui.DeckGridView
 import java.util.concurrent.TimeUnit
 import okhttp3.OkHttpClient
 
-class DeckActivity : Activity(), DeckConnection.Listener {
-    private val client = OkHttpClient.Builder().pingInterval(0, TimeUnit.SECONDS).build()
+class DeckActivity : Activity() {
+    private val client = OkHttpClient.Builder()
+        .pingInterval(0, TimeUnit.SECONDS)
+        .connectTimeout(5, TimeUnit.SECONDS) // a dead IP must not stall each retry for the 10 s default
+        .build()
     private val handler = Handler(Looper.getMainLooper())
+    private val policy = ReconnectPolicy()
+    private lateinit var finder: AgentFinder
+    private lateinit var loop: ReconnectLoop
+    private lateinit var store: AgentStore
     private lateinit var grid: DeckGridView
     private lateinit var latency: TextView
     private lateinit var overlay: View
     private lateinit var overlayText: TextView
+    private lateinit var actionBtn: Button
+    private lateinit var changeBtn: Button
+    private lateinit var session: AgentSession
     private var conn: DeckConnection? = null
     private var destroyed = false
+    private var paused = true
+
+    /** Bumped by every connect(); callbacks of an older connection compare against it and drop. */
+    @Volatile private var generation = 0
+
+    /** Rejected / pairing broken / unusable address: no retry of any kind until the user acts. */
+    @Volatile private var terminal = false
+
+    /** True from connect() until the current connection reports onClosed. */
+    private var live = false
+    private var welcomed = false
+
+    /** The current connection sends `pair` with a QR secret; [pairSaved] once `paired` was stored. */
+    @Volatile private var pairingAttempt = false
+    @Volatile private var pairSaved = false
 
     private val pinger = object : Runnable {
         override fun run() {
@@ -41,12 +74,113 @@ class DeckActivity : Activity(), DeckConnection.Listener {
             handler.postDelayed(this, PING_MS)
         }
     }
+    private val scheduler = object : Scheduler {
+        private var pendingAction: Runnable? = null
+        override fun post(delayMs: Long, action: Runnable) {
+            cancel()
+            pendingAction = action
+            handler.postDelayed(action, delayMs)
+        }
+        override fun cancel() {
+            pendingAction?.let { handler.removeCallbacks(it) }
+            pendingAction = null
+        }
+    }
+
+    /** Forwards one connection's callbacks, dropping them once a newer connection exists. */
+    private inner class ConnListener(private val gen: Int) : DeckConnection.Listener {
+        private fun current() = gen == generation && !destroyed
+
+        override fun onPaired(agentId: String, token: ByteArray) {
+            if (!current()) return
+            if (session.onPaired(agentId, token) == AgentSession.PairResult.WrongAgent) {
+                terminal = true // before close(): the onClosed that follows must not schedule a retry
+                conn?.close()
+                runOnUiThread { if (current()) showTerminal(getString(R.string.wrong_computer), Action.ScanAgain) }
+            } else {
+                pairSaved = true
+            }
+        }
+
+        override fun onAuthRejected(code: String) {
+            if (!current()) return
+            terminal = true
+            runOnUiThread { if (current()) showRejected(code) }
+        }
+
+        override fun onWelcome(m: Welcome) {
+            if (!current()) return
+            if (session.onWelcome(m.agentId, m.agentName) == AgentSession.WelcomeResult.WrongAgent) {
+                terminal = true
+                conn?.close()
+                runOnUiThread { if (current()) showTerminal(getString(R.string.agent_changed), Action.PairAgain) }
+                return
+            }
+            runOnUiThread { if (current()) onWelcomeUi() }
+        }
+
+        override fun onLayout(m: Layout) = runOnUiThread { if (current()) grid.setLayout(m) }
+
+        override fun onLatency(ms: Long) = runOnUiThread {
+            if (current()) latency.text = getString(R.string.latency_ms, ms)
+        }
+
+        override fun onServerError(code: String, message: String) = runOnUiThread {
+            if (current()) latency.text = getString(R.string.server_error, code, message)
+        }
+
+        override fun onClosed(reason: String) = runOnUiThread { if (current()) handleClosed() }
+    }
+
+    private enum class Action { PairAgain, ScanAgain }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        store = PrefsAgentStore(getSharedPreferences(PrefsAgentStore.FILE, MODE_PRIVATE))
+        finder = AgentFinder(this)
+        loop = ReconnectLoop(
+            policy,
+            scheduler,
+            finder,
+            agent = { store.load()?.let { it.agentId to (it.host to it.port) } },
+            candidate = { h, p -> session.offerCandidate(h, p) },
+            dial = { if (!destroyed && !paused && !terminal) connect() },
+            onWaiting = { showOverlay(getString(R.string.reconnecting, it), null, true) },
+        )
+        // The pairing secret is single-use: only the first creation may use the intent extra.
+        // A recreated instance (config change, process death) always has savedInstanceState and
+        // must not re-send a secret that was already consumed.
+        val pending = if (savedInstanceState == null) {
+            intent.getStringExtra(EXTRA_PAIRING)?.let { PairingUri.parse(it) }
+        } else {
+            null
+        }
+        session = AgentSession(store, pending)
         buildUi()
-        connect()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        paused = false
+        if (terminal) return
+        if (live) {
+            if (welcomed) {
+                handler.removeCallbacks(pinger)
+                handler.post(pinger)
+            }
+        } else {
+            connect()
+        }
+    }
+
+    override fun onPause() {
+        paused = true
+        loop.cancel()
+        handler.removeCallbacks(pinger)
+        // Cheap stuck-key guard: a finger can be lifted while we are backgrounded.
+        grid.cancelAll()
+        super.onPause()
     }
 
     private fun buildUi() {
@@ -88,20 +222,13 @@ class DeckActivity : Activity(), DeckConnection.Listener {
         }
         box.addView(overlayText, wrap())
         val buttons = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        buttons.addView(
-            Button(this).apply {
-                setText(R.string.reconnect)
-                setOnClickListener { connect() }
-            },
-            wrap(),
-        )
-        buttons.addView(
-            Button(this).apply {
-                setText(R.string.change_address)
-                setOnClickListener { finish() }
-            },
-            wrap(),
-        )
+        actionBtn = Button(this)
+        buttons.addView(actionBtn, wrap())
+        changeBtn = Button(this).apply {
+            setText(R.string.change_address)
+            setOnClickListener { finish() }
+        }
+        buttons.addView(changeBtn, wrap())
         box.addView(buttons, wrap())
         overlay = box
         root.addView(box, match())
@@ -110,63 +237,111 @@ class DeckActivity : Activity(), DeckConnection.Listener {
 
     @Suppress("DEPRECATION") // getRealMetrics: Display API for API 21 compatibility
     private fun connect() {
+        loop.cancel()
         handler.removeCallbacks(pinger)
+        val gen = ++generation // invalidates every callback of the connection we are replacing
         conn?.close()
-        overlay.visibility = View.GONE
+        conn = null
+        live = false
+        welcomed = false
+        pairSaved = false
         latency.text = ""
-        val host = intent.getStringExtra(EXTRA_HOST).orEmpty()
-        val port = intent.getIntExtra(EXTRA_PORT, 8787)
+        if (policy.failures() == 0) overlay.visibility = View.GONE
+        val (host, port) = session.address() ?: run {
+            showTerminal(getString(R.string.pairing_required), null)
+            return
+        }
         val dm = DisplayMetrics().also { windowManager.defaultDisplay.getRealMetrics(it) }
-        val hello = Hello(
-            protocol = Protocol.VERSION,
-            deviceId = DeviceIdentity.deviceId(this),
-            appVersion = BuildConfig.VERSION_NAME,
-            screen = Screen(dm.widthPixels, dm.heightPixels),
-        )
+        val credentials = session.credentials(Build.MODEL)
+        pairingAttempt = credentials is Credentials.Pairing
+        if (credentials == null) {
+            showTerminal(getString(R.string.pairing_required), null)
+            return
+        }
         try {
-            val c = DeckConnection(client, AgentAddress.wsUrl(host, port), hello, this)
+            val c = DeckConnection(
+                client,
+                AgentAddress.wsUrl(host, port),
+                DeviceIdentity.deviceId(this),
+                BuildConfig.VERSION_NAME,
+                Screen(dm.widthPixels, dm.heightPixels),
+                credentials,
+                ConnListener(gen),
+            )
             conn = c
+            live = true
             c.connect()
         } catch (e: IllegalArgumentException) {
-            conn = null
-            showDisconnected(getString(R.string.bad_address, e.message.orEmpty()))
+            showTerminal(getString(R.string.bad_address, e.message.orEmpty()), null)
         }
     }
 
-    // Listener callbacks arrive on OkHttp threads; `conn` identity is not checked because a
-    // superseded connection was closed first and its late onClosed is guarded below.
-    override fun onWelcome(m: Welcome) = runOnUiThread {
-        if (destroyed) return@runOnUiThread
+    private fun onWelcomeUi() {
+        welcomed = true
+        policy.onConnected()
+        overlay.visibility = View.GONE
         handler.removeCallbacks(pinger)
-        handler.post(pinger)
+        if (!paused) handler.post(pinger)
     }
 
-    override fun onLayout(m: Layout) = runOnUiThread { if (!destroyed) grid.setLayout(m) }
-
-    override fun onLatency(ms: Long) = runOnUiThread {
-        if (!destroyed) latency.text = getString(R.string.latency_ms, ms)
+    /** The current connection ended without being rejected. Main thread, current generation only. */
+    private fun handleClosed() {
+        live = false
+        val wasWelcomed = welcomed
+        welcomed = false
+        conn = null
+        handler.removeCallbacks(pinger)
+        grid.cancelAll()
+        if (terminal) return // rejected / wrong agent: that message stays, nothing is retried
+        if (pairingAttempt && !pairSaved) {
+            // No token was stored, so a retry would dial the previously saved agent (or none).
+            terminal = true
+            showTerminal(getString(R.string.pairing_interrupted), Action.ScanAgain)
+            return
+        }
+        if (paused) return // onResume reconnects immediately
+        loop.onClosed(wasWelcomed)
     }
 
-    override fun onServerError(code: String, message: String) = runOnUiThread {
-        if (!destroyed) latency.text = getString(R.string.server_error, code, message)
+    private fun showRejected(code: String) {
+        when {
+            pairingAttempt -> showTerminal(getString(R.string.pairing_failed, code), Action.ScanAgain)
+            code == "unknownDevice" || code == "authFailed" -> {
+                val name = store.load()?.agentName ?: getString(R.string.unnamed_agent)
+                showTerminal(getString(R.string.no_longer_paired, name), Action.PairAgain)
+            }
+            else -> showTerminal(getString(R.string.auth_rejected, code), null)
+        }
     }
 
-    override fun onClosed(reason: String) = runOnUiThread {
-        if (destroyed) return@runOnUiThread
-        showDisconnected(getString(R.string.disconnected))
+    /** Stops every retry path and shows [text]; [action] is the way forward (null: change address). */
+    private fun showTerminal(text: String, action: Action?) {
+        terminal = true
+        loop.cancel()
+        conn?.close()
+        showOverlay(text, action, action == null)
     }
 
-    private fun showDisconnected(text: String) {
+    private fun showOverlay(text: String, action: Action?, showChange: Boolean) {
         handler.removeCallbacks(pinger)
         grid.cancelAll()
         overlayText.text = text
+        when (action) {
+            Action.PairAgain -> {
+                actionBtn.setText(R.string.pair_again)
+                // Keep the stored agent: a successful re-pairing replaces it, and an attacker's
+                // "unknownDevice" must not be able to wipe a still-valid token.
+                actionBtn.setOnClickListener { finish() }
+            }
+            Action.ScanAgain -> {
+                actionBtn.setText(R.string.scan_again)
+                actionBtn.setOnClickListener { finish() }
+            }
+            null -> Unit
+        }
+        actionBtn.visibility = if (action == null) View.GONE else View.VISIBLE
+        changeBtn.visibility = if (showChange) View.VISIBLE else View.GONE
         overlay.visibility = View.VISIBLE
-    }
-
-    override fun onPause() {
-        // Cheap stuck-key guard: a finger can be lifted while we are backgrounded.
-        grid.cancelAll()
-        super.onPause()
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
@@ -187,7 +362,9 @@ class DeckActivity : Activity(), DeckConnection.Listener {
 
     override fun onDestroy() {
         destroyed = true
-        handler.removeCallbacks(pinger)
+        generation++
+        handler.removeCallbacksAndMessages(null)
+        loop.cancel()
         grid.cancelAll()
         conn?.close()
         super.onDestroy()
@@ -204,8 +381,7 @@ class DeckActivity : Activity(), DeckConnection.Listener {
     )
 
     companion object {
-        const val EXTRA_HOST = "host"
-        const val EXTRA_PORT = "port"
+        const val EXTRA_PAIRING = "pairing"
         private const val PING_MS = 2000L
     }
 }
