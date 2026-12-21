@@ -422,6 +422,15 @@ describe('classifyRemote', () => {
   })
 })
 
+describe('classifyRemote after the save returned', () => {
+  it('ignores our own event that resolves after pendingSave was cleared but before baseline caught up', () => {
+    expect(classifyRemote('new', 'old', null, true, 'new')).toBe('ignore')
+  })
+  it('still flags a different external write after our save', () => {
+    expect(classifyRemote('ext', 'new', null, true, 'new')).toBe('conflict')
+  })
+})
+
 describe('updateButtonById', () => {
   it('patches by id even if the slot changed, with an object or a function', () => {
     const moved = moveButton(deck(), 'main', 0, 5)

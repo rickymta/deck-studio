@@ -724,8 +724,9 @@ export function classifyRemote(
   baseline: string,
   pendingSave: string | null,
   dirty: boolean,
+  lastSaved: string | null = null,
 ): RemoteAction {
-  if (remote === baseline || remote === pendingSave) return 'ignore'
+  if (remote === baseline || remote === pendingSave || remote === lastSaved) return 'ignore'
   return dirty ? 'conflict' : 'reload'
 }
 

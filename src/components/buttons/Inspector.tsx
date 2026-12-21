@@ -5,7 +5,6 @@ import FacePicker from './FacePicker'
 export default function Inspector({
   button,
   deck,
-  pageId,
   slot,
   slotCount,
   reservedSlot0,
@@ -15,7 +14,6 @@ export default function Inspector({
 }: {
   button: ButtonDef | null
   deck: DeckConfig
-  pageId: string
   slot: number | null
   slotCount: number
   reservedSlot0: boolean
@@ -94,7 +92,6 @@ export default function Inspector({
       <ActionForm
         action={button.action}
         deck={deck}
-        currentPageId={pageId}
         onPatchAction={(f) => onChange((b) => ({ action: f(b.action) }))}
         onChange={(action, key) =>
           onChange(

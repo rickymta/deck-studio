@@ -102,13 +102,23 @@ export default function ActionForm({
 }: {
   action: ActionDef
   deck: DeckConfig
-  currentPageId?: string
   /** Applies to the newest action of this button, for results that arrive after an await. */
   onPatchAction: (f: (a: ActionDef) => ActionDef) => void
   onChange: (a: ActionDef, coalesce?: string) => void
 }) {
   const [error, setError] = useState<string | null>(null)
   const [argsText, setArgsText] = useState(action.type === 'launch' ? action.args.join('\n') : '')
+  // Undo/redo (or any outside change) can alter the args: resync unless the text already parses to them.
+  const outsideArgs = action.type === 'launch' ? action.args.join('\n') : ''
+  if (
+    outsideArgs !==
+    argsText
+      .split('\n')
+      .filter((l) => l.trim() !== '')
+      .join('\n')
+  ) {
+    setArgsText(outsideArgs)
+  }
 
   const chooseSound = async () => {
     setError(null)

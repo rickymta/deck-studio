@@ -15,7 +15,10 @@ export default function HotkeyRecorder({
 
   useEffect(() => {
     if (!recording) return
-    const stop = () => setRecording(false)
+    const stop = () => {
+      setRecording(false)
+      setNote(null)
+    }
     const onKey = (e: KeyboardEvent) => {
       // The Buttons tab was hidden while recording: stop and leave the key alone.
       if (!box.current || box.current.offsetParent === null) {
@@ -59,7 +62,10 @@ export default function HotkeyRecorder({
         />
         <button
           type="button"
-          onClick={() => setRecording((r) => !r)}
+          onClick={() => {
+            setNote(null)
+            setRecording((r) => !r)
+          }}
           className={`rounded px-3 py-1 text-sm ${recording ? 'bg-red-700 text-white' : 'bg-zinc-700 hover:bg-zinc-600'}`}
         >
           {recording ? 'Cancel' : 'Record'}
