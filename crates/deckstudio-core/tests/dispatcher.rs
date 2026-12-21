@@ -286,3 +286,37 @@ fn cancel_unknown_or_idle_is_ignored() {
     d.cancel(&mut s, "ptt");
     assert!(b.events().is_empty());
 }
+
+#[test]
+fn cancel_hold_with_failing_key_up_does_not_panic() {
+    let page = Page {
+        id: "p".into(),
+        rows: 1,
+        cols: 1,
+        buttons: vec![ButtonConfig {
+            id: "h".into(),
+            slot: 0,
+            label: "h".into(),
+            bg: "#000000".into(),
+            fg: "#FFFFFF".into(),
+            mode: ButtonMode::Hold,
+            action: Action::Hotkey(parse_chord("ctrl+c").unwrap()),
+        }],
+    };
+    let b = FailingBackend::new(None, Some(Key::Char('c')));
+    let d = Dispatcher::new(Arc::new(page), b.clone());
+    let mut s = DeviceSession::default();
+    d.press(&mut s, "h").unwrap();
+    d.cancel(&mut s, "h"); // key-up of `c` fails; Ctrl must still be released
+    let expected = vec![
+        Down(Key::Ctrl),
+        Down(Key::Char('c')),
+        Up(Key::Char('c')),
+        Up(Key::Ctrl),
+    ];
+    assert_eq!(b.events(), expected);
+    // Chord forgotten: neither release nor release_all re-sends anything.
+    d.release(&mut s, "h").unwrap();
+    d.release_all(&mut s);
+    assert_eq!(b.events(), expected);
+}

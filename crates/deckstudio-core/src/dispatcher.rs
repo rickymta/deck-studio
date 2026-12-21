@@ -89,7 +89,9 @@ impl Dispatcher {
         }
         if let Some(i) = s.held.iter().position(|(id, _)| *id == button.id) {
             let (_, chord) = s.held.remove(i);
-            let _ = self.release_chord(&chord);
+            if let Err(e) = self.release_chord(&chord) {
+                tracing::warn!("cancel: releasing held chord for `{button_id}` failed: {e}");
+            }
         }
     }
 
