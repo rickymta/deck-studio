@@ -209,16 +209,30 @@ impl SoundPlayer {
     }
 
     /// `volume` is 0–100 (values above are clamped).
+    ///
+    /// Blocking: starting a sound is a round trip to the audio thread (it may
+    /// open the output device, up to 10 s). Callers on tokio must use
+    /// `spawn_blocking`. The internal lock is not held during that round trip;
+    /// if two toggles for the same button race, the first started sound is
+    /// kept and the later one is stopped immediately.
     pub fn toggle(&self, button_id: &str, path: &Path, volume: u8) -> Result<(), SoundError> {
-        let mut channels = self.channels.lock().unwrap_or_else(|e| e.into_inner());
-        channels.retain(|_, p| !p.finished());
-        if let Some(playing) = channels.remove(button_id) {
-            playing.stop();
-            return Ok(());
+        {
+            let mut channels = self.channels.lock().unwrap_or_else(|e| e.into_inner());
+            channels.retain(|_, p| !p.finished());
+            if let Some(playing) = channels.remove(button_id) {
+                playing.stop();
+                return Ok(());
+            }
         }
         let vol = f32::from(volume.min(100)) / 100.0;
         let playing = self.out.play(path, vol)?;
-        channels.insert(button_id.to_string(), playing);
+        let mut channels = self.channels.lock().unwrap_or_else(|e| e.into_inner());
+        match channels.get(button_id) {
+            Some(existing) if !existing.finished() => playing.stop(),
+            _ => {
+                channels.insert(button_id.to_string(), playing);
+            }
+        }
         Ok(())
     }
 
@@ -255,10 +269,12 @@ pub struct RodioOut {
 impl RodioOut {
     pub fn new() -> Self {
         let (tx, rx) = mpsc::channel();
-        std::thread::Builder::new()
+        if let Err(e) = std::thread::Builder::new()
             .name("deckstudio-audio".into())
             .spawn(move || audio_thread(rx))
-            .ok();
+        {
+            tracing::error!("cannot spawn audio thread: {e}");
+        }
         Self {
             tx,
             next_id: AtomicU64::new(1),
@@ -313,38 +329,76 @@ impl AudioOut for RodioOut {
 }
 
 fn audio_thread(rx: Receiver<Cmd>) {
+    use std::panic::{AssertUnwindSafe, catch_unwind};
     let mut sink: Option<rodio::MixerDeviceSink> = None;
     let mut active: HashMap<u64, (rodio::Player, Arc<AtomicBool>)> = HashMap::new();
     loop {
-        match rx.recv_timeout(Duration::from_millis(50)) {
-            Ok(Cmd::Play {
-                id,
-                path,
-                volume,
-                finished,
-                reply,
-            }) => {
-                let result = start(&mut sink, &path, volume).map(|player| {
-                    active.insert(id, (player, finished));
-                });
-                let _ = reply.send(result);
+        let cmd = match rx.recv_timeout(Duration::from_millis(50)) {
+            Ok(cmd) => Some(cmd),
+            Err(RecvTimeoutError::Timeout) => None,
+            Err(RecvTimeoutError::Disconnected) => {
+                tracing::debug!("audio thread: command channel closed, exiting");
+                break;
             }
-            Ok(Cmd::Stop(id)) => {
-                if let Some((player, flag)) = active.remove(&id) {
-                    player.stop();
+        };
+        let step = catch_unwind(AssertUnwindSafe(|| {
+            if let Some(cmd) = cmd {
+                handle(cmd, &mut sink, &mut active);
+            }
+            active.retain(|_, (player, flag)| {
+                let done = player.empty();
+                if done {
                     flag.store(true, Ordering::SeqCst);
                 }
+                !done
+            });
+            // Release the device when idle so the next play reopens the
+            // current default output (e.g. after a Windows device switch).
+            if active.is_empty() {
+                sink = None;
             }
-            Err(RecvTimeoutError::Timeout) => {}
-            Err(RecvTimeoutError::Disconnected) => break,
-        }
-        active.retain(|_, (player, flag)| {
-            let done = player.empty();
-            if done {
+        }));
+        if step.is_err() {
+            tracing::error!("audio thread: panic while handling a command; continuing");
+            for (_, (player, flag)) in active.drain() {
+                player.stop();
                 flag.store(true, Ordering::SeqCst);
             }
-            !done
-        });
+        }
+    }
+}
+
+fn handle(
+    cmd: Cmd,
+    sink: &mut Option<rodio::MixerDeviceSink>,
+    active: &mut HashMap<u64, (rodio::Player, Arc<AtomicBool>)>,
+) {
+    match cmd {
+        Cmd::Play {
+            id,
+            path,
+            volume,
+            finished,
+            reply,
+        } => match start(sink, &path, volume) {
+            Ok(player) => {
+                if reply.send(Ok(())).is_ok() {
+                    active.insert(id, (player, finished));
+                } else {
+                    // The caller timed out and gave up: nobody holds a handle.
+                    player.stop();
+                }
+            }
+            Err(e) => {
+                let _ = reply.send(Err(e));
+            }
+        },
+        Cmd::Stop(id) => {
+            if let Some((player, flag)) = active.remove(&id) {
+                player.stop();
+                flag.store(true, Ordering::SeqCst);
+            }
+        }
     }
 }
 

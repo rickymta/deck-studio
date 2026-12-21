@@ -183,6 +183,20 @@ fn gc_removes_unreferenced_and_stale_tmp_only() {
 }
 
 #[test]
+fn rodio_out_garbage_file_is_decode_error_without_device() {
+    use deckstudio_sound::RodioOut;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("garbage.wav");
+    std::fs::write(&path, b"this is not audio at all").unwrap();
+    let out = RodioOut::new();
+    assert!(matches!(out.play(&path, 1.0), Err(SoundError::Decode(_))));
+    assert!(matches!(
+        out.play(&dir.path().join("missing.wav"), 1.0),
+        Err(SoundError::Io { .. })
+    ));
+}
+
+#[test]
 #[ignore = "needs an audio output device; plays a short beep"]
 fn real_rodio_plays_beep() {
     use deckstudio_sound::RodioOut;
