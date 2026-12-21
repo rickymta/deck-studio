@@ -4,8 +4,11 @@
 //! [`EnigoBackend`] owns a dedicated OS thread that holds the `Enigo` instance; trait calls
 //! only enqueue a command, which keeps all key operations strictly ordered.
 
-use std::sync::mpsc::{self, Sender};
+use std::cell::RefCell;
+use std::sync::Arc;
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::thread;
+use std::time::Duration;
 
 use deckstudio_core::input::{InputBackend, InputError};
 use deckstudio_core::keys::Key;
@@ -81,6 +84,75 @@ enum Command {
     Text(String),
 }
 
+/// Runs a job on a specific thread (on macOS: the main thread, which the Text Services Manager
+/// requires for keyboard-layout lookups). The job must eventually run, but may be dropped.
+pub type MainThreadRunner = Arc<dyn Fn(Box<dyn FnOnce() + Send + 'static>) + Send + Sync>;
+
+/// How long the worker waits for one runner job before moving on (e.g. when the app is quitting).
+const JOB_TIMEOUT: Duration = Duration::from_secs(2);
+
+/// Drains `rx` in order, handing each command to `runner` and waiting for it to finish, so
+/// commands never overlap. A dropped or stuck job is logged and skipped; this never panics.
+fn run_queue<C: Send + 'static>(
+    rx: Receiver<C>,
+    runner: &MainThreadRunner,
+    exec: Arc<dyn Fn(C) + Send + Sync>,
+    timeout: Duration,
+) {
+    // Ends when every sender is dropped.
+    while let Ok(cmd) = rx.recv() {
+        let (done_tx, done_rx) = mpsc::channel::<()>();
+        let exec = Arc::clone(&exec);
+        runner(Box::new(move || {
+            exec(cmd);
+            let _ = done_tx.send(());
+        }));
+        match done_rx.recv_timeout(timeout) {
+            Ok(()) => {}
+            Err(RecvTimeoutError::Disconnected) => {
+                tracing::warn!("main-thread runner dropped an input job");
+            }
+            Err(RecvTimeoutError::Timeout) => {
+                tracing::warn!("main-thread input job timed out after {timeout:?}");
+            }
+        }
+    }
+}
+
+thread_local! {
+    /// The `Enigo` used in runner mode; lives on whichever thread the runner executes jobs on.
+    static RUNNER_ENIGO: RefCell<Option<Enigo>> = const { RefCell::new(None) };
+}
+
+fn execute(enigo: &mut Enigo, cmd: Command) {
+    let result = match cmd {
+        Command::Key(key, dir) => enigo.key(key, dir),
+        Command::Text(text) => enigo.text(&text),
+    };
+    if let Err(e) = result {
+        tracing::warn!("input synthesis failed: {e}");
+    }
+}
+
+/// Executes a command on the runner thread, creating `Enigo` lazily on first use.
+fn execute_on_runner_thread(cmd: Command) {
+    RUNNER_ENIGO.with(|cell| {
+        let mut slot = cell.borrow_mut();
+        if slot.is_none() {
+            match Enigo::new(&Settings::default()) {
+                Ok(enigo) => *slot = Some(enigo),
+                Err(e) => {
+                    tracing::warn!("cannot create enigo: {e}");
+                    return;
+                }
+            }
+        }
+        if let Some(enigo) = slot.as_mut() {
+            execute(enigo, cmd);
+        }
+    });
+}
+
 /// Real keyboard backend. Cheap to share; all calls are queued to one worker thread.
 #[derive(Debug)]
 pub struct EnigoBackend {
@@ -88,13 +160,26 @@ pub struct EnigoBackend {
 }
 
 impl EnigoBackend {
+    /// Synthesizes input on the dedicated worker thread (Windows/Linux, examples).
     pub fn new() -> Result<Self, InputError> {
+        Self::start(None)
+    }
+
+    /// Like [`EnigoBackend::new`], but performs the enigo calls through `runner` (the main
+    /// thread on macOS). Ordering is preserved: the worker waits for each job to finish.
+    /// Never blocks on `runner` during construction, so it is safe to call from the main thread.
+    pub fn with_main_thread_runner(runner: MainThreadRunner) -> Result<Self, InputError> {
+        Self::start(Some(runner))
+    }
+
+    fn start(runner: Option<MainThreadRunner>) -> Result<Self, InputError> {
         let (tx, rx) = mpsc::channel::<Command>();
         let (ready_tx, ready_rx) = mpsc::channel::<Result<(), InputError>>();
         thread::Builder::new()
             .name("deckstudio-input".into())
             .spawn(move || {
-                let mut enigo = match Enigo::new(&Settings::default()) {
+                // Readiness check (e.g. missing Accessibility permission) on this thread.
+                let enigo = match Enigo::new(&Settings::default()) {
                     Ok(enigo) => {
                         let _ = ready_tx.send(Ok(()));
                         enigo
@@ -104,14 +189,13 @@ impl EnigoBackend {
                         return;
                     }
                 };
-                // Ends when every sender is dropped.
-                while let Ok(cmd) = rx.recv() {
-                    let result = match cmd {
-                        Command::Key(key, dir) => enigo.key(key, dir),
-                        Command::Text(text) => enigo.text(&text),
-                    };
-                    if let Err(e) = result {
-                        tracing::warn!("input synthesis failed: {e}");
+                if let Some(runner) = runner {
+                    drop(enigo);
+                    run_queue(rx, &runner, Arc::new(execute_on_runner_thread), JOB_TIMEOUT);
+                } else {
+                    let mut enigo = enigo;
+                    while let Ok(cmd) = rx.recv() {
+                        execute(&mut enigo, cmd);
                     }
                 }
             })
@@ -145,9 +229,91 @@ impl InputBackend for EnigoBackend {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::mpsc;
+    use std::sync::{Arc, Mutex};
+    use std::thread;
+    use std::time::{Duration, Instant};
+
     use deckstudio_core::keys::Key;
 
-    use super::map_key;
+    use super::{MainThreadRunner, map_key, run_queue};
+
+    /// A runner executing jobs in order on its own thread; `drop_every` > 0 drops every n-th job.
+    fn fake_runner(drop_every: usize) -> (MainThreadRunner, thread::ThreadId) {
+        let (job_tx, job_rx) = mpsc::channel::<Box<dyn FnOnce() + Send>>();
+        let handle = thread::spawn(move || {
+            let mut n = 0usize;
+            while let Ok(job) = job_rx.recv() {
+                n += 1;
+                if drop_every > 0 && n.is_multiple_of(drop_every) {
+                    continue;
+                }
+                job();
+            }
+        });
+        let id = handle.thread().id();
+        let job_tx = Mutex::new(job_tx);
+        let runner: MainThreadRunner = Arc::new(move |job| {
+            let _ = job_tx.lock().unwrap().send(job);
+        });
+        (runner, id)
+    }
+
+    fn drive(
+        runner: MainThreadRunner,
+        count: u32,
+        timeout: Duration,
+    ) -> Vec<(u32, thread::ThreadId)> {
+        let log = Arc::new(Mutex::new(Vec::new()));
+        let (tx, rx) = mpsc::channel::<u32>();
+        for i in 0..count {
+            tx.send(i).unwrap();
+        }
+        drop(tx);
+        let sink = Arc::clone(&log);
+        run_queue(
+            rx,
+            &runner,
+            Arc::new(move |i| sink.lock().unwrap().push((i, thread::current().id()))),
+            timeout,
+        );
+        log.lock().unwrap().clone()
+    }
+
+    #[test]
+    fn runs_in_order_on_runner_thread() {
+        let (runner, runner_id) = fake_runner(0);
+        let log = drive(runner, 20, Duration::from_secs(2));
+        let order: Vec<u32> = log.iter().map(|(i, _)| *i).collect();
+        assert_eq!(order, (0..20).collect::<Vec<_>>());
+        assert!(log.iter().all(|(_, id)| *id == runner_id));
+        assert_ne!(runner_id, thread::current().id());
+    }
+
+    #[test]
+    fn dropped_jobs_do_not_hang_queue() {
+        let (runner, _) = fake_runner(3);
+        let start = Instant::now();
+        let log = drive(runner, 9, Duration::from_secs(5));
+        assert!(start.elapsed() < Duration::from_secs(2));
+        let order: Vec<u32> = log.iter().map(|(i, _)| *i).collect();
+        assert_eq!(order, vec![0, 1, 3, 4, 6, 7]);
+    }
+
+    #[test]
+    fn stuck_runner_times_out() {
+        let runner: MainThreadRunner = Arc::new(|job| {
+            // Keep the job alive but never run it.
+            thread::spawn(move || {
+                thread::sleep(Duration::from_secs(1));
+                drop(job);
+            });
+        });
+        let start = Instant::now();
+        let log = drive(runner, 2, Duration::from_millis(50));
+        assert!(log.is_empty());
+        assert!(start.elapsed() < Duration::from_secs(1));
+    }
 
     #[test]
     fn maps_keys() {
