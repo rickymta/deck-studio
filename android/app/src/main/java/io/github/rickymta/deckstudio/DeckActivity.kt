@@ -259,7 +259,7 @@ class DeckActivity : Activity() {
                 syncSubscription()
                 refreshSlide()
             }
-            setSlides(listOf(SLIDE_DECK), ::viewFor)
+            setSlides(listOf(SLIDE_DECK), placeholder = true, viewFor = ::viewFor)
         }
         root.addView(pager, match())
 
@@ -316,7 +316,7 @@ class DeckActivity : Activity() {
     /** `slides` from the agent; none known (or none sent) → the deck. */
     private fun applySlides(order: List<String>) {
         val known = order.filter { it == SLIDE_OVERVIEW || it == SLIDE_DETAILS || it == SLIDE_DECK || it == SLIDE_AGENDA }.distinct()
-        pager.setSlides(known.ifEmpty { listOf(SLIDE_DECK) }, ::viewFor)
+        pager.setSlides(known.ifEmpty { listOf(SLIDE_DECK) }, viewFor = ::viewFor)
         syncSubscription()
         refreshSlide()
     }

@@ -30,6 +30,7 @@ class SlidePager(context: Context) : ViewGroup(context) {
     private var index = -1
     private var wanted: String? = null
     private var animToken = 0
+    private var placeholderList = false
 
     private val decider = SwipeDecider(
         SwipeGate(48f * density),
@@ -59,16 +60,23 @@ class SlidePager(context: Context) : ViewGroup(context) {
         wanted = id
     }
 
-    /** Replaces the slide list. The same list is a no-op; views are reused, never recreated. */
-    fun setSlides(newIds: List<String>, viewFor: (String) -> View) {
-        if (newIds == ids) return
+    /**
+     * Replaces the slide list. The same list is a no-op; views are reused, never recreated.
+     * [placeholder] marks a stand-in list shown before the agent's real one (see [SlideChoice]).
+     */
+    fun setSlides(newIds: List<String>, placeholder: Boolean = false, viewFor: (String) -> View) {
+        if (newIds == ids) {
+            if (!placeholder) placeholderList = false
+            return
+        }
         val newViews = newIds.map(viewFor)
         for (old in views) if (old !in newViews) removeView(old)
         for (v in newViews) if (v.parent !== this) addView(v, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
         val before = current()
         ids.clear(); ids.addAll(newIds)
         views.clear(); views.addAll(newViews)
-        val pick = wanted?.takeIf { it in ids } ?: before?.takeIf { it in ids } ?: ids.firstOrNull()
+        val pick = SlideChoice.pick(wanted, before, ids, placeholderList)
+        placeholderList = placeholder
         index = ids.indexOf(pick)
         settle()
         invalidate()
