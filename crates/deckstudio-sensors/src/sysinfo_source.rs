@@ -99,7 +99,7 @@ struct NetState {
     at: Instant,
 }
 
-/// Real-machine sensor source. Constructors that fail inside `sysinfo` leave
+/// Real-machine sensor source. Parts that are unavailable leave
 /// the matching part of the snapshot empty rather than failing.
 pub struct SystemSource {
     sys: Option<System>,
@@ -117,12 +117,12 @@ impl Default for SystemSource {
 
 impl SystemSource {
     pub fn new() -> Self {
-        let mut sys = System::new().ok();
+        let mut sys = Some(System::new());
         if let Some(s) = sys.as_mut() {
             s.refresh_cpu_all();
             s.refresh_memory();
         }
-        let net = Networks::new_with_refreshed_list().ok().map(|nets| {
+        let net = Some(Networks::new_with_refreshed_list()).map(|nets| {
             let (down, up) = net_totals(&nets);
             NetState {
                 nets,
@@ -133,8 +133,8 @@ impl SystemSource {
         });
         Self {
             sys,
-            disks: Disks::new_with_refreshed_list().ok(),
-            components: Components::new_with_refreshed_list().ok(),
+            disks: Some(Disks::new_with_refreshed_list()),
+            components: Some(Components::new_with_refreshed_list()),
             net,
             gpu: NvmlGpu::new(),
         }
@@ -180,7 +180,7 @@ impl SystemSource {
             temp_c,
             power_w: None,
             voltage_v: None,
-            core_load_pct: cpus.iter().map(|c| c.usage()).collect(),
+            core_load_pct: cpus.iter().map(|c| c.cpu_usage()).collect(),
         }
     }
 
@@ -252,7 +252,7 @@ impl SystemSource {
 /// Cumulative (received, transmitted) bytes over non-loopback interfaces.
 fn net_totals(nets: &Networks) -> (u64, u64) {
     nets.iter()
-        .filter(|(name, _)| !is_loopback(&name.to_string_lossy()))
+        .filter(|(name, _)| !is_loopback(name))
         .fold((0, 0), |(d, u), (_, n)| {
             (
                 d.saturating_add(n.total_received()),
