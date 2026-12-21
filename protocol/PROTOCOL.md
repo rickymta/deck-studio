@@ -18,9 +18,13 @@ Android app test against them (`client.*` = phone → agent, `server.*` = agent 
 | agent → phone | `welcome` | `agentName`, `agentVersion` | Reply to an accepted `hello` |
 | agent → phone | `layout` | `pageId`, `rows`, `cols`, `buttons[]` | Grid to render |
 | agent → phone | `pong` | `t` | Reply to `ping` |
-| agent → phone | `error` | `code`, `message` | Request rejected; connection stays open |
+| agent → phone | `error` | `code`, `message` | Request rejected; connection stays open, except for handshake errors (see below) |
 
 `error.code` is one of `unsupportedProtocol`, `helloRequired`, `badMessage`, `unknownButton`.
+
+The handshake errors `unsupportedProtocol` and `helloRequired` are followed by the agent closing
+the connection. Every other error keeps it open. The agent answers an unknown `type`, malformed
+JSON, a binary frame or a second `hello` with `badMessage` and keeps the connection.
 
 Each entry of `layout.buttons` has `id`, `slot`, `label`, `bg`, `fg` (colors as `#RRGGBB`).
 
@@ -44,3 +48,11 @@ phone                          agent
   unchanged in `pong`, so the phone computes round-trip time against its own clock.
 - `release` goes to the button that was pressed, never to whatever is under the finger on lift.
 - Dropping the connection releases every key the agent is holding for that device.
+
+## Connection lifetime
+
+- **Hello timeout:** the phone must send `hello` within 5 s of connecting, or the agent closes the connection.
+- **Idle timeout:** after the handshake the agent closes the session after 6 s without any
+  application-level message and releases every key it holds. Clients must therefore send
+  `{"type":"ping","t":...}` more often than that (the Android app sends one every 2 s).
+- WebSocket control ping/pong frames do **not** count as activity; only JSON messages do.
