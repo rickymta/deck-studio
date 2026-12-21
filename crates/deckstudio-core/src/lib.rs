@@ -5,6 +5,7 @@ pub mod dashboard;
 pub mod devices;
 pub mod discovery;
 pub mod dispatcher;
+pub mod history;
 pub mod input;
 pub mod keys;
 pub mod layout;

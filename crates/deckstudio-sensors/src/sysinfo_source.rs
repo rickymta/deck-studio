@@ -1,0 +1,280 @@
+//! `SystemSource`: CPU/RAM/disk/network/temperature via `sysinfo`, GPU via NVML.
+
+use std::time::Instant;
+
+use deckstudio_core::protocol::{CpuStats, DiskStats, NetStats, RamStats, StatsSnapshot};
+use sysinfo::{Components, Disks, Networks, System};
+
+use crate::SensorSource;
+use crate::nvml::NvmlGpu;
+
+const GB: u64 = 1_000_000_000;
+const MB: u64 = 1_048_576;
+const MAX_DISKS: usize = 4;
+
+/// Labels (lowercased substrings) of temperature sensors that belong to the CPU.
+const CPU_TEMP_LABELS: [&str; 4] = ["cpu", "package", "tctl", "core"];
+
+/// File systems that are network-backed or virtual, never real fixed disks.
+const VIRTUAL_FS: [&str; 17] = [
+    "nfs",
+    "nfs4",
+    "smbfs",
+    "cifs",
+    "smb",
+    "afpfs",
+    "autofs",
+    "devfs",
+    "tmpfs",
+    "overlay",
+    "squashfs",
+    "fuse.sshfs",
+    "fuse.rclone",
+    "9p",
+    "webdav",
+    "ramfs",
+    "procfs",
+];
+
+/// Mount point prefixes of virtual/auxiliary volumes. On macOS the user data
+/// lives on the APFS container shared with `/`, and `/System/Volumes/*`
+/// (Data, VM, Preboot, Update, ...) are firmlinked helper volumes that would
+/// show the same container several times.
+const VIRTUAL_MOUNT_PREFIXES: [&str; 8] = [
+    "/System/Volumes/",
+    "/private/var/vm",
+    "/dev",
+    "/proc",
+    "/sys",
+    "/run",
+    "/snap",
+    "/var/lib/docker",
+];
+
+fn is_virtual(fs: &str, mount: &str) -> bool {
+    let fs = fs.to_ascii_lowercase();
+    VIRTUAL_FS.contains(&fs.as_str())
+        || VIRTUAL_MOUNT_PREFIXES
+            .iter()
+            .any(|p| mount == p.trim_end_matches('/') || mount.starts_with(p))
+}
+
+/// Bytes per second from two cumulative byte counters. A counter reset or
+/// wrap (`now < prev`) or zero elapsed time yields 0.
+pub fn net_rate(prev_total: u64, now_total: u64, elapsed_ms: u64) -> u64 {
+    if elapsed_ms == 0 || now_total < prev_total {
+        return 0;
+    }
+    ((now_total - prev_total) as u128 * 1000 / elapsed_ms as u128) as u64
+}
+
+/// Picks up to 4 fixed disks: drops removable, network/virtual and < 1 GB
+/// entries, sorts by total size descending. Input tuple is
+/// `(name, total bytes, available bytes, removable, network_or_virtual)`.
+/// GB values are rounded to the nearest whole GB (decimal, 1e9).
+pub fn pick_disks(all: &[(String, u64, u64, bool, bool)]) -> Vec<DiskStats> {
+    let mut v: Vec<_> = all
+        .iter()
+        .filter(|(_, total, _, removable, virt)| !removable && !virt && *total >= GB)
+        .collect();
+    v.sort_by_key(|d| std::cmp::Reverse(d.1));
+    v.into_iter()
+        .take(MAX_DISKS)
+        .map(|(name, total, avail, _, _)| DiskStats {
+            name: name.clone(),
+            used_gb: round_gb(total.saturating_sub(*avail)),
+            total_gb: round_gb(*total),
+        })
+        .collect()
+}
+
+fn round_gb(bytes: u64) -> u64 {
+    (bytes + GB / 2) / GB
+}
+
+struct NetState {
+    nets: Networks,
+    last_down: u64,
+    last_up: u64,
+    at: Instant,
+}
+
+/// Real-machine sensor source. Constructors that fail inside `sysinfo` leave
+/// the matching part of the snapshot empty rather than failing.
+pub struct SystemSource {
+    sys: Option<System>,
+    disks: Option<Disks>,
+    components: Option<Components>,
+    net: Option<NetState>,
+    gpu: Option<NvmlGpu>,
+}
+
+impl Default for SystemSource {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl SystemSource {
+    pub fn new() -> Self {
+        let mut sys = System::new().ok();
+        if let Some(s) = sys.as_mut() {
+            s.refresh_cpu_all();
+            s.refresh_memory();
+        }
+        let net = Networks::new_with_refreshed_list().ok().map(|nets| {
+            let (down, up) = net_totals(&nets);
+            NetState {
+                nets,
+                last_down: down,
+                last_up: up,
+                at: Instant::now(),
+            }
+        });
+        Self {
+            sys,
+            disks: Disks::new_with_refreshed_list().ok(),
+            components: Components::new_with_refreshed_list().ok(),
+            net,
+            gpu: NvmlGpu::new(),
+        }
+    }
+
+    fn cpu_stats(&mut self) -> CpuStats {
+        let temp_c = self.components.as_mut().and_then(|c| {
+            c.refresh(false);
+            c.iter()
+                .filter(|comp| {
+                    let l = comp.label().to_lowercase();
+                    CPU_TEMP_LABELS.iter().any(|k| l.contains(k))
+                })
+                .filter_map(|comp| comp.temperature())
+                .filter(|t| t.is_finite())
+                .reduce(f32::max)
+        });
+        let Some(sys) = self.sys.as_mut() else {
+            return CpuStats {
+                name: String::new(),
+                load_pct: None,
+                clock_mhz: None,
+                temp_c,
+                power_w: None,
+                voltage_v: None,
+                core_load_pct: vec![],
+            };
+        };
+        sys.refresh_cpu_all();
+        let cpus = sys.cpus();
+        let avg_freq = if cpus.is_empty() {
+            0
+        } else {
+            cpus.iter().map(|c| c.frequency()).sum::<u64>() / cpus.len() as u64
+        };
+        CpuStats {
+            name: cpus
+                .first()
+                .map(|c| c.brand().trim().to_string())
+                .unwrap_or_default(),
+            load_pct: (!cpus.is_empty()).then(|| sys.global_cpu_usage()),
+            clock_mhz: (avg_freq > 0).then_some(avg_freq as u32),
+            temp_c,
+            power_w: None,
+            voltage_v: None,
+            core_load_pct: cpus.iter().map(|c| c.usage()).collect(),
+        }
+    }
+
+    fn ram_stats(&mut self) -> RamStats {
+        match self.sys.as_mut() {
+            Some(sys) => {
+                sys.refresh_memory();
+                RamStats {
+                    used_mb: sys.used_memory() / MB,
+                    total_mb: sys.total_memory() / MB,
+                }
+            }
+            None => RamStats {
+                used_mb: 0,
+                total_mb: 0,
+            },
+        }
+    }
+
+    fn disk_stats(&mut self) -> Vec<DiskStats> {
+        let Some(disks) = self.disks.as_mut() else {
+            return vec![];
+        };
+        disks.refresh(true);
+        let all: Vec<_> = disks
+            .iter()
+            .map(|d| {
+                let mount = d.mount_point().to_string_lossy().into_owned();
+                let label = d.name().to_string_lossy().into_owned();
+                let name = if cfg!(windows) || label.is_empty() {
+                    mount.clone()
+                } else {
+                    label
+                };
+                let virt = is_virtual(&d.file_system().to_string_lossy(), &mount);
+                (
+                    name,
+                    d.total_space(),
+                    d.available_space(),
+                    d.is_removable(),
+                    virt,
+                )
+            })
+            .collect();
+        pick_disks(&all)
+    }
+
+    fn net_stats(&mut self) -> NetStats {
+        let Some(st) = self.net.as_mut() else {
+            return NetStats {
+                down_bps: 0,
+                up_bps: 0,
+            };
+        };
+        st.nets.refresh(true);
+        let (down, up) = net_totals(&st.nets);
+        let elapsed_ms = st.at.elapsed().as_millis() as u64;
+        let out = NetStats {
+            down_bps: net_rate(st.last_down, down, elapsed_ms),
+            up_bps: net_rate(st.last_up, up, elapsed_ms),
+        };
+        st.last_down = down;
+        st.last_up = up;
+        st.at = Instant::now();
+        out
+    }
+}
+
+/// Cumulative (received, transmitted) bytes over non-loopback interfaces.
+fn net_totals(nets: &Networks) -> (u64, u64) {
+    nets.iter()
+        .filter(|(name, _)| !is_loopback(&name.to_string_lossy()))
+        .fold((0, 0), |(d, u), (_, n)| {
+            (
+                d.saturating_add(n.total_received()),
+                u.saturating_add(n.total_transmitted()),
+            )
+        })
+}
+
+fn is_loopback(name: &str) -> bool {
+    let n = name.to_ascii_lowercase();
+    n == "lo" || n.starts_with("lo0") || n.contains("loopback")
+}
+
+impl SensorSource for SystemSource {
+    fn sample(&mut self, now_ms: u64) -> StatsSnapshot {
+        StatsSnapshot {
+            t: now_ms,
+            cpu: self.cpu_stats(),
+            gpu: self.gpu.as_ref().and_then(|g| g.sample()),
+            ram: self.ram_stats(),
+            disks: self.disk_stats(),
+            net: self.net_stats(),
+        }
+    }
+}
