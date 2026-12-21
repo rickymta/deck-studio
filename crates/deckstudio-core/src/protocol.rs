@@ -46,6 +46,17 @@ pub enum ClientMessage {
     Ping {
         t: u64,
     },
+    /// The finger on `button_id` turned out to be a swipe: drop that press.
+    Cancel {
+        button_id: String,
+    },
+    Subscribe {
+        stats: bool,
+    },
+    TodoSet {
+        id: String,
+        done: bool,
+    },
 }
 
 /// Messages sent by the agent.
@@ -68,6 +79,18 @@ pub enum ServerMessage {
         agent_id: String,
     },
     Layout(LayoutMessage),
+    Slides {
+        order: Vec<SlideId>,
+    },
+    Stats(StatsSnapshot),
+    StatsHistory {
+        interval_ms: u64,
+        points: Vec<StatsPoint>,
+    },
+    Weather(WeatherMessage),
+    Agenda {
+        todos: Vec<Todo>,
+    },
     Pong {
         t: u64,
     },
@@ -94,6 +117,159 @@ pub struct ButtonView {
     pub label: String,
     pub bg: String,
     pub fg: String,
+    pub mode: ButtonMode,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ButtonMode {
+    Tap,
+    Hold,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum SlideId {
+    Overview,
+    Details,
+    Deck,
+    Agenda,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CpuStats {
+    pub name: String,
+    pub load_pct: Option<f32>,
+    #[serde(rename = "clockMHz")]
+    pub clock_mhz: Option<u32>,
+    pub temp_c: Option<f32>,
+    pub power_w: Option<f32>,
+    pub voltage_v: Option<f32>,
+    pub core_load_pct: Vec<f32>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GpuStats {
+    pub name: String,
+    pub load_pct: Option<f32>,
+    pub temp_c: Option<f32>,
+    pub hotspot_c: Option<f32>,
+    pub power_w: Option<f32>,
+    #[serde(rename = "vramUsedMB")]
+    pub vram_used_mb: Option<u64>,
+    #[serde(rename = "vramTotalMB")]
+    pub vram_total_mb: Option<u64>,
+    #[serde(rename = "clockMHz")]
+    pub clock_mhz: Option<u32>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct RamStats {
+    #[serde(rename = "usedMB")]
+    pub used_mb: u64,
+    #[serde(rename = "totalMB")]
+    pub total_mb: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DiskStats {
+    pub name: String,
+    #[serde(rename = "usedGB")]
+    pub used_gb: u64,
+    #[serde(rename = "totalGB")]
+    pub total_gb: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NetStats {
+    pub down_bps: u64,
+    pub up_bps: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct StatsSnapshot {
+    pub t: u64,
+    pub cpu: CpuStats,
+    pub gpu: Option<GpuStats>,
+    pub ram: RamStats,
+    pub disks: Vec<DiskStats>,
+    pub net: NetStats,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StatsPoint {
+    pub t: u64,
+    pub cpu_load_pct: Option<f32>,
+    pub gpu_load_pct: Option<f32>,
+    pub cpu_temp_c: Option<f32>,
+    pub gpu_temp_c: Option<f32>,
+    pub ram_pct: Option<f32>,
+    pub down_bps: Option<u64>,
+    pub up_bps: Option<u64>,
+}
+
+impl StatsPoint {
+    pub fn from_snapshot(s: &StatsSnapshot) -> Self {
+        let ram_pct = (s.ram.total_mb > 0)
+            .then(|| (s.ram.used_mb as f64 / s.ram.total_mb as f64 * 100.0) as f32);
+        Self {
+            t: s.t,
+            cpu_load_pct: s.cpu.load_pct,
+            gpu_load_pct: s.gpu.as_ref().and_then(|g| g.load_pct),
+            cpu_temp_c: s.cpu.temp_c,
+            gpu_temp_c: s.gpu.as_ref().and_then(|g| g.temp_c),
+            ram_pct,
+            down_bps: Some(s.net.down_bps),
+            up_bps: Some(s.net.up_bps),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct WeatherPlace {
+    pub name: String,
+    pub country: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WeatherNow {
+    pub temp_c: f32,
+    pub code: u16,
+    pub wind_kmh: f32,
+    pub is_day: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WeatherDay {
+    pub date: String,
+    pub code: u16,
+    pub max_c: f32,
+    pub min_c: f32,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WeatherMessage {
+    pub place: WeatherPlace,
+    pub current: WeatherNow,
+    pub daily: Vec<WeatherDay>,
+    pub updated_at: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Todo {
+    pub id: String,
+    pub title: String,
+    pub note: String,
+    pub due: Option<String>,
+    pub done: bool,
+    pub order: u32,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

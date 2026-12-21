@@ -1,7 +1,11 @@
 use std::fs;
 use std::path::Path;
 
-use deckstudio_core::protocol::{ClientMessage, ServerMessage};
+use deckstudio_core::layout::{ButtonMode, default_page};
+use deckstudio_core::protocol::{
+    ClientMessage, CpuStats, DiskStats, NetStats, RamStats, ServerMessage, StatsPoint,
+    StatsSnapshot,
+};
 use serde_json::Value;
 
 #[test]
@@ -26,7 +30,7 @@ fn every_fixture_round_trips() {
         assert_eq!(again, original, "{name}");
         seen += 1;
     }
-    assert_eq!(seen, 12);
+    assert_eq!(seen, 21);
 }
 
 #[test]
@@ -41,4 +45,49 @@ fn error_codes_serialize_camel_case() {
     ] {
         assert_eq!(serde_json::to_value(code).unwrap(), s);
     }
+}
+
+#[test]
+fn layout_buttons_carry_mode() {
+    let m = default_page().to_message();
+    let mode = |id: &str| m.buttons.iter().find(|b| b.id == id).unwrap().mode;
+    assert_eq!(mode("ptt"), ButtonMode::Hold);
+    assert_eq!(mode("copy"), ButtonMode::Tap);
+}
+
+#[test]
+fn snapshot_point_projection() {
+    let mut s = StatsSnapshot {
+        t: 1,
+        cpu: CpuStats {
+            name: "c".into(),
+            load_pct: Some(5.0),
+            clock_mhz: None,
+            temp_c: Some(40.0),
+            power_w: None,
+            voltage_v: None,
+            core_load_pct: vec![],
+        },
+        gpu: None,
+        ram: RamStats {
+            used_mb: 19968,
+            total_mb: 32768,
+        },
+        disks: Vec::<DiskStats>::new(),
+        net: NetStats {
+            down_bps: 7,
+            up_bps: 3,
+        },
+    };
+    let p = StatsPoint::from_snapshot(&s);
+    assert!((p.ram_pct.unwrap() - 60.9).abs() < 0.1);
+    assert_eq!(p.gpu_load_pct, None);
+    assert_eq!(p.gpu_temp_c, None);
+    assert_eq!(
+        (p.t, p.cpu_load_pct, p.cpu_temp_c),
+        (1, Some(5.0), Some(40.0))
+    );
+    assert_eq!((p.down_bps, p.up_bps), (Some(7), Some(3)));
+    s.ram.total_mb = 0;
+    assert_eq!(StatsPoint::from_snapshot(&s).ram_pct, None);
 }

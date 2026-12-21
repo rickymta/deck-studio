@@ -1,0 +1,1 @@
+{"type":"stats","t":1797825315000,"cpu":{"name":"Generic CPU","loadPct":12.0,"clockMHz":null,"tempC":null,"powerW":null,"voltageV":null,"coreLoadPct":[]},"gpu":null,"ram":{"usedMB":8192,"totalMB":16384},"disks":[],"net":{"downBps":0,"upBps":0}}

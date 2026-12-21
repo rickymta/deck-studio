@@ -5,13 +5,8 @@ use std::collections::HashSet;
 use thiserror::Error;
 
 use crate::keys::{Chord, parse_chord};
+pub use crate::protocol::ButtonMode;
 use crate::protocol::{ButtonView, LayoutMessage};
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ButtonMode {
-    Tap,
-    Hold,
-}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Action {
@@ -99,6 +94,7 @@ impl Page {
                     label: b.label.clone(),
                     bg: b.bg.clone(),
                     fg: b.fg.clone(),
+                    mode: b.mode,
                 })
                 .collect(),
         }

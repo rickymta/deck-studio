@@ -1,0 +1,1 @@
+{"type":"statsHistory","intervalMs":5000,"points":[{"t":1797825300000,"cpuLoadPct":5.0,"gpuLoadPct":0.0,"cpuTempC":45.0,"gpuTempC":48.0,"ramPct":60.5,"downBps":1000000,"upBps":200000},{"t":1797825305000,"cpuLoadPct":null,"gpuLoadPct":null,"cpuTempC":null,"gpuTempC":null,"ramPct":61.0,"downBps":null,"upBps":null}]}
