@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import {
   ACTION_TYPES,
   defaultAction,
@@ -130,15 +130,19 @@ function ObsFields({
   })
   const box = useRef<HTMLDivElement>(null)
   const focused = useRef(false)
-  useEffect(() => {
-    let active = true
+  const alive = useRef(true)
+  const refresh = useCallback(() => {
     obsLists()
-      .then((data) => active && setLists({ status: 'ready', data }))
-      .catch(() => active && setLists({ status: 'offline' }))
-    return () => {
-      active = false
-    }
+      .then((data) => alive.current && setLists({ status: 'ready', data }))
+      .catch(() => alive.current && setLists({ status: 'offline' }))
   }, [])
+  useEffect(() => {
+    alive.current = true
+    refresh()
+    return () => {
+      alive.current = false
+    }
+  }, [refresh])
   // Focus once, after the lists settled (the field swaps between input and select).
   useEffect(() => {
     if (!focusField || focused.current || lists.status === 'loading') return
@@ -169,7 +173,19 @@ function ObsFields({
         data-obs-field={key}
         value={value}
         disabled={disabled}
-        onChange={(e) => onChange({ ...action, [key]: e.target.value })}
+        onChange={(e) => {
+          const v = e.target.value
+          // A source belongs to one scene: keep it only if the new scene has it.
+          const keep =
+            key === 'scene' &&
+            action.op === 'toggleSource' &&
+            data.items.some((i) => i.scene === v && i.source === source)
+          onChange({
+            ...action,
+            [key]: v,
+            ...(key === 'scene' && action.op === 'toggleSource' && !keep ? { source: '' } : {}),
+          })
+        }}
         className={field}
       >
         <option value="" disabled>
@@ -227,6 +243,15 @@ function ObsFields({
           sourceOptions,
           action.op === 'toggleSource' && data !== undefined && scene === '',
         )}
+      {(need.scene || need.source) && (
+        <button
+          type="button"
+          onClick={refresh}
+          className="rounded bg-zinc-700 px-3 py-1 text-sm hover:bg-zinc-600"
+        >
+          Refresh from OBS
+        </button>
+      )}
       {lists.status === 'offline' && (need.scene || need.source) && (
         <p className="text-xs text-amber-300">
           OBS is not connected, so names are typed by hand. They must match OBS exactly.

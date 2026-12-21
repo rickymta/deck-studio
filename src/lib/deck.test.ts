@@ -9,6 +9,8 @@ import {
   firstMissingObsField,
   modeForAction,
   normalizeState,
+  changeAction,
+  mergeState,
   stateSourceKind,
   buildStateSource,
   obsRequiredFields,
@@ -605,5 +607,33 @@ describe('state editor helpers', () => {
       onLabel: 'REC',
     })
     expect(normalizeState({ onBg: '#B91C1C' })).toEqual({ onBg: '#B91C1C' })
+  })
+})
+
+describe('changeAction / mergeState', () => {
+  it('switching to volume locks slider and drops state.source, keeping the look', () => {
+    const b = btn('r', 0, {
+      action: { type: 'obs', op: 'toggleRecord' },
+      state: { source: 'obs.recording', onBg: '#B91C1C' },
+    })
+    const r = changeAction(b, { type: 'system', op: 'volume' })
+    expect(r.mode).toBe('slider')
+    expect(r.state).toEqual({ onBg: '#B91C1C' })
+    const d = deck()
+    d.pages[0].buttons = [{ ...b, ...r } as ButtonDef]
+    expect(msgs(d)).toEqual([])
+  })
+  it('leaving volume goes back to tap; plain changes keep state', () => {
+    const v = btn('v', 0, { action: { type: 'system', op: 'volume' }, mode: 'slider' })
+    expect(changeAction(v, { type: 'system', op: 'mute' }).mode).toBe('tap')
+    const s = btn('s', 0, { state: { source: 'obs.streaming' } })
+    expect(changeAction(s, { type: 'text', text: 'x' }).state).toBeUndefined()
+  })
+  it('mergeState merges onto the current state', () => {
+    expect(mergeState({ onBg: '#112233' }, { onLabel: 'x' })).toEqual({
+      onBg: '#112233',
+      onLabel: 'x',
+    })
+    expect(mergeState(null, { onBg: null })).toBeNull()
   })
 })

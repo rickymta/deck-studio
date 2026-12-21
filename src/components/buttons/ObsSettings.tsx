@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useState } from 'react'
+import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import {
   getObsSettings,
   obsStatus,
@@ -56,6 +56,12 @@ function Form() {
   const [saved, setSaved] = useState<string | null>(null)
   const [test, setTest] = useState<ObsTestResult | 'running' | null>(null)
   const [busy, setBusy] = useState(false)
+  const testSeq = useRef(0)
+  // Editing the connection invalidates a shown (or still running) test result.
+  const edited = () => {
+    testSeq.current++
+    setTest(null)
+  }
 
   const apply = useCallback((s: Settings) => {
     setSettings(s)
@@ -135,11 +141,13 @@ function Form() {
   const runTest = async () => {
     setError(null)
     if (!hostOk || !portOk) return setError('Enter a host and a port from 1 to 65535 first.')
+    const seq = ++testSeq.current
     setTest('running')
     try {
-      setTest(await testObs(enabled, host.trim(), portNum, password))
+      const r = await testObs(enabled, host.trim(), portNum, password)
+      if (seq === testSeq.current) setTest(r)
     } catch (e) {
-      setTest({ ok: false, error: String(e) })
+      if (seq === testSeq.current) setTest({ ok: false, error: String(e) })
     }
   }
 
@@ -166,7 +174,14 @@ function Form() {
         </div>
       )}
       <label className="flex items-center gap-2 text-sm">
-        <input type="checkbox" checked={enabled} onChange={(e) => setEnabled(e.target.checked)} />
+        <input
+          type="checkbox"
+          checked={enabled}
+          onChange={(e) => {
+            setEnabled(e.target.checked)
+            edited()
+          }}
+        />
         Connect to OBS
       </label>
       <div className="flex flex-wrap gap-3">
@@ -174,7 +189,10 @@ function Form() {
           <span className="text-xs uppercase tracking-wide text-zinc-400">Address</span>
           <input
             value={host}
-            onChange={(e) => setHost(e.target.value)}
+            onChange={(e) => {
+              setHost(e.target.value)
+              edited()
+            }}
             spellCheck={false}
             className={`mt-1 block w-48 ${input}`}
           />
@@ -184,7 +202,10 @@ function Form() {
           <input
             value={port}
             inputMode="numeric"
-            onChange={(e) => setPort(e.target.value)}
+            onChange={(e) => {
+              setPort(e.target.value)
+              edited()
+            }}
             className={`mt-1 block w-24 ${input}`}
           />
         </label>
@@ -196,7 +217,7 @@ function Form() {
         <button
           type="button"
           onClick={() => void runTest()}
-          disabled={test === 'running'}
+          disabled={busy || test === 'running'}
           className={btn}
         >
           {test === 'running' ? 'Testing…' : 'Test'}
@@ -237,6 +258,7 @@ function Form() {
           Clear password
         </button>
       </div>
+      {password !== '' && <p className="text-xs text-amber-300">Press Set to save the password</p>}
       {saved && (
         <p role="status" className="text-sm text-emerald-400">
           {saved}

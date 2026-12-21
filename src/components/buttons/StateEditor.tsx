@@ -1,6 +1,5 @@
 import {
   buildStateSource,
-  normalizeState,
   stateSourceKind,
   type ButtonDef,
   type StateDef,
@@ -50,13 +49,12 @@ export default function StateEditor({
   onChange,
 }: {
   button: ButtonDef
-  onChange: (state: StateDef | null, coalesce?: string) => void
+  onChange: (patch: Partial<StateDef>, coalesce?: string) => void
 }) {
   const st: StateDef = button.state ?? {}
   const slider = button.mode === 'slider'
   const src = stateSourceKind(st.source)
-  const set = (patch: Partial<StateDef>, key?: string) =>
-    onChange(normalizeState({ ...st, ...patch }), key)
+  const set = onChange
   const hasFace = st.onFace != null
   const hasBg = st.onBg != null
   const needsSource =
@@ -66,9 +64,18 @@ export default function StateEditor({
     <fieldset>
       <legend className="text-xs uppercase tracking-wide text-zinc-400">State</legend>
       {slider ? (
-        <p className="mt-1 text-xs text-zinc-500">
-          A volume slider follows the system volume; it has no on/off source.
-        </p>
+        <div className="mt-1 text-xs text-zinc-500">
+          <p>A volume slider follows the system volume; it has no on/off source.</p>
+          {st.source != null && (
+            <button
+              type="button"
+              onClick={() => set({ source: null })}
+              className="mt-1 rounded bg-zinc-700 px-3 py-1 text-sm text-zinc-100 hover:bg-zinc-600"
+            >
+              Remove state source
+            </button>
+          )}
+        </div>
       ) : (
         <div className="mt-1 space-y-2">
           <select
@@ -97,6 +104,11 @@ export default function StateEditor({
               }
               className={input}
             />
+          )}
+          {(src.kind === 'sourceMuted' || src.kind === 'scene') && src.name === '' && (
+            <p role="status" className="text-xs text-amber-300">
+              Enter a name
+            </p>
           )}
           {needsSource && (
             <p className="text-xs text-zinc-500">
@@ -150,24 +162,16 @@ export default function StateEditor({
         </label>
       </div>
 
-      {!slider && (
-        <div className="mt-3 flex gap-3" aria-label="State preview">
-          <Tile
-            caption="Off"
-            label={button.label}
-            face={button.face}
-            bg={button.bg}
-            fg={button.fg}
-          />
-          <Tile
-            caption="On"
-            label={st.onLabel || button.label}
-            face={st.onFace ?? button.face}
-            bg={st.onBg ?? button.bg}
-            fg={button.fg}
-          />
-        </div>
-      )}
+      <div className="mt-3 flex gap-3" aria-label="State preview">
+        <Tile caption="Off" label={button.label} face={button.face} bg={button.bg} fg={button.fg} />
+        <Tile
+          caption="On"
+          label={st.onLabel || button.label}
+          face={st.onFace ?? button.face}
+          bg={st.onBg ?? button.bg}
+          fg={button.fg}
+        />
+      </div>
     </fieldset>
   )
 }

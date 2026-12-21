@@ -307,11 +307,7 @@ export function validateDeck(d: DeckConfig): DeckIssue[] {
         add(`button \`${b.id}\`: hold mode requires a hotkey action`, p.id, b.id)
       }
       if (b.face.kind === 'glyph') {
-        const text = b.face.text
-        let reason: string | null = null
-        if (!glyphFormatOk(text)) reason = 'it contains invisible formatting characters'
-        else if (glyphLen(text) < 1 || glyphLen(text) > 4) reason = 'it must be 1 to 4 characters'
-        else if ([...text].length > 32) reason = 'it is too long'
+        const reason = glyphReason(b.face.text)
         if (reason) add(`button \`${b.id}\`: glyph is not allowed: ${reason}`, p.id, b.id)
       }
       validateModeAndState(b, (m) => add(m, p.id, b.id))
@@ -416,6 +412,20 @@ export function modeForAction(a: ActionDef, mode: ButtonMode): ButtonMode {
   if (mode === 'slider') return 'tap'
   if (mode === 'hold' && a.type !== 'hotkey') return 'tap'
   return mode
+}
+
+/** State patch merged onto the current state; null when nothing is left. */
+export function mergeState(cur: StateDef | null, patch: Partial<StateDef>): StateDef | null {
+  return normalizeState({ ...cur, ...patch })
+}
+
+/** Patch for switching a button's action: fixes the mode and drops a state source a slider cannot have. */
+export function changeAction(b: ButtonDef, action: ActionDef): Partial<ButtonDef> {
+  const mode = modeForAction(action, b.mode)
+  if (mode === 'slider' && b.state?.source != null) {
+    return { action, mode, state: mergeState(b.state, { source: null }) }
+  }
+  return { action, mode }
 }
 
 function glyphReason(text: string): string | null {

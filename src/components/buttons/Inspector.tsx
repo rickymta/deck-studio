@@ -1,4 +1,4 @@
-import { modeForAction, type ButtonDef, type DeckConfig } from '../../lib/deck'
+import { changeAction, mergeState, type ButtonDef, type DeckConfig } from '../../lib/deck'
 import ActionForm from './ActionForm'
 import FacePicker from './FacePicker'
 import StateEditor from './StateEditor'
@@ -103,13 +103,13 @@ export default function Inspector({
         deck={deck}
         focusField={focusField}
         onPatchAction={(f) => onChange((b) => ({ action: f(b.action) }))}
-        onChange={(action, key) =>
-          onChange({ action, mode: modeForAction(action, button.mode) }, key)
-        }
+        onChange={(action, key) => onChange((b) => changeAction(b, action), key)}
       />
       <StateEditor
         button={button}
-        onChange={(state, key) => onChange({ state }, key && `state:${key}`)}
+        onChange={(patch, key) =>
+          onChange((b) => ({ state: mergeState(b.state, patch) }), key && `state:${key}`)
+        }
       />
       <fieldset>
         <legend className="text-xs uppercase tracking-wide text-zinc-400">Position</legend>
