@@ -173,6 +173,21 @@ fn set_level_decodes_with_and_without_page_id() {
 }
 
 #[test]
+fn set_level_decodes_values_above_100() {
+    // The wire type is a u8: 255 decodes and the dispatcher clamps it to 100.
+    let m: ClientMessage =
+        serde_json::from_str(r#"{"type":"setLevel","buttonId":"vol","value":255}"#).unwrap();
+    assert_eq!(
+        m,
+        ClientMessage::SetLevel {
+            button_id: "vol".into(),
+            page_id: None,
+            value: 255
+        }
+    );
+}
+
+#[test]
 fn slider_mode_serialises_as_slider() {
     assert_eq!(serde_json::to_value(ButtonMode::Slider).unwrap(), "slider");
     assert_eq!(

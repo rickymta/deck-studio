@@ -5,14 +5,16 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use deckstudio_audio::SystemAudio;
 use deckstudio_core::dashboard::DashboardStore;
 use deckstudio_core::deck_store::DeckStore;
 use deckstudio_core::devices::DeviceStore;
 use deckstudio_core::discovery::{Advertiser, advertise};
-use deckstudio_core::dispatcher::SystemLauncher;
+use deckstudio_core::dispatcher::{NoObs, SystemLauncher};
 use deckstudio_core::icon_store::IconStore;
 use deckstudio_core::input::{InputBackend, InputError};
 use deckstudio_core::launcher::Launcher;
+use deckstudio_core::live::LiveHub;
 use deckstudio_core::pairing::PairingManager;
 use deckstudio_core::server::{AgentState, bind, serve};
 use deckstudio_input::EnigoBackend;
@@ -186,6 +188,10 @@ fn start_server(port: u16, app_handle: &tauri::AppHandle) -> Result<Started, Str
         launcher.clone(),
         sounds.clone(),
         sound_store.clone(),
+        // Stand-ins until the OBS client and the audio watcher are wired in.
+        Arc::new(LiveHub::new()),
+        Arc::new(NoObs),
+        Arc::new(SystemAudio::new()),
         Arc::new(devices),
         Arc::new(PairingManager::new()),
         Arc::new(dashboard),

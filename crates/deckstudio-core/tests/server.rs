@@ -84,6 +84,9 @@ async fn start_rig(
         rig.launcher.clone(),
         Arc::new(SoundPlayer::new(rig.out.clone())),
         rig.sound_store.clone(),
+        rig.hub.clone(),
+        rig.obs.clone(),
+        rig.audio.clone(),
         devices,
         Arc::new(PairingManager::new()),
         Arc::new(DashboardStore::in_memory()),
@@ -1679,4 +1682,86 @@ async fn input_queue_overflow_closes_the_session_and_releases_keys() {
             && ev.contains(&InputEvent::Up(Key::F(13)))
     })
     .await;
+}
+
+fn set_level(id: &str, value: u8) -> ClientMessage {
+    ClientMessage::SetLevel {
+        button_id: id.into(),
+        page_id: None,
+        value,
+    }
+}
+
+fn deck_with(buttons: Vec<deckstudio_core::deck::ButtonDef>) -> deckstudio_core::deck::DeckConfig {
+    support::rig::single_page_deck(3, buttons)
+}
+
+#[tokio::test]
+async fn obs_error_reports_generic_text() {
+    use deckstudio_core::deck::{ActionDef, ObsOp};
+    let rig = Rig::with_deck(deck_with(vec![support::rig::button(
+        "rec",
+        0,
+        deckstudio_core::protocol::ButtonMode::Tap,
+        ActionDef::Obs {
+            op: ObsOp::ToggleRecord,
+            scene: None,
+            source: None,
+        },
+    )]));
+    rig.hub.update_obs(|o| o.connected = true);
+    rig.obs.fail.store(true, Ordering::SeqCst);
+    let h = start_sample(rig).await;
+    let (_, mut s) = h.login("dev1").await;
+    s.send(&press("rec")).await;
+    s.send(&release("rec")).await;
+    // Generic text only: the OBS detail never reaches the phone.
+    assert_eq!(
+        expect_bad_message(&mut s).await,
+        "The action failed on the computer"
+    );
+    // The session is still usable.
+    sync(&mut s, 1).await;
+}
+
+#[tokio::test]
+async fn set_level_over_the_wire() {
+    use deckstudio_core::deck::{ActionDef, SystemOp};
+    let rig = Rig::with_deck(deck_with(vec![
+        support::rig::button(
+            "vol",
+            0,
+            deckstudio_core::protocol::ButtonMode::Slider,
+            ActionDef::System {
+                op: SystemOp::Volume,
+            },
+        ),
+        support::rig::button(
+            "mute",
+            1,
+            deckstudio_core::protocol::ButtonMode::Tap,
+            ActionDef::System { op: SystemOp::Mute },
+        ),
+    ]));
+    rig.hub.update_audio(deckstudio_core::live::AudioSnapshot {
+        available: true,
+        volume: 50,
+        muted: false,
+        mic_muted: false,
+    });
+    let h = start_sample(rig).await;
+    let (_, mut s) = h.login("dev1").await;
+    s.send(&set_level("vol", 30)).await;
+    s.send(&set_level("vol", 255)).await;
+    // Ordered with the rest of the input: the barrier answers after both were applied.
+    barrier(&mut s).await;
+    assert_eq!(h.rig.audio.last_set_volume(), Some(100));
+    assert_eq!(h.rig.hub.snapshot().audio.volume, 100);
+    // A slider message for a tap button is a bad message, not a closed session.
+    s.send(&set_level("mute", 5)).await;
+    assert_eq!(
+        expect_bad_message(&mut s).await,
+        "that button has no slider"
+    );
+    sync(&mut s, 2).await;
 }

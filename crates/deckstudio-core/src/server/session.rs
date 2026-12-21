@@ -107,7 +107,8 @@ pub(super) async fn session_loop<I, O>(
                     Ok(
                         msg @ (ClientMessage::Press { .. }
                         | ClientMessage::Release { .. }
-                        | ClientMessage::Cancel { .. }),
+                        | ClientMessage::Cancel { .. }
+                        | ClientMessage::SetLevel { .. }),
                     ) => {
                         // Strict order per session: one action at a time, the rest wait.
                         if flight.is_none() {
@@ -238,7 +239,7 @@ impl Drop for SessionGuard {
 /// An action in flight: resolves with the session state and the action's outcome.
 type Flight = tokio::sync::oneshot::Receiver<(SessionGuard, Outcome)>;
 
-/// Starts a press/release/cancel on the blocking pool (actions may start programs or open
+/// Starts a press/release/cancel/setLevel on the blocking pool (actions may start programs or open
 /// the audio device). The session state travels with it until [`finish_input`].
 fn start_input(state: &AgentState, session: &mut DeviceSession, msg: ClientMessage) -> Flight {
     let dispatcher = state.dispatcher.clone();
@@ -298,7 +299,14 @@ fn finish_input(
             tracing::warn!("input backend error: {e}");
             Vec::new()
         }
-        Err(e @ (DispatchError::Media(_) | DispatchError::Launch(_) | DispatchError::Sound(_))) => {
+        Err(DispatchError::BadMessage(text)) => vec![error(ErrorCode::BadMessage, &text)],
+        Err(
+            e @ (DispatchError::Media(_)
+            | DispatchError::Launch(_)
+            | DispatchError::Sound(_)
+            | DispatchError::Obs(_)
+            | DispatchError::System(_)),
+        ) => {
             // The detail (paths, user names) stays on the computer.
             tracing::warn!("button action failed: {e}");
             let text = match e {
@@ -327,6 +335,13 @@ fn run_input(
             dispatcher.cancel(s, page_id.as_deref(), &button_id);
             Ok(Nav::Stay)
         }
+        ClientMessage::SetLevel {
+            button_id,
+            page_id,
+            value,
+        } => dispatcher
+            .set_level(s, page_id.as_deref(), &button_id, value)
+            .map(|()| Nav::Stay),
         _ => Ok(Nav::Stay),
     }
 }
@@ -356,9 +371,8 @@ fn handle_message(
         // Handled by `handle_input` before this function is reached.
         ClientMessage::Press { .. }
         | ClientMessage::Release { .. }
-        | ClientMessage::Cancel { .. } => None,
-        // Applied by the dispatcher in a later task; ignored until then.
-        ClientMessage::SetLevel { .. } => None,
+        | ClientMessage::Cancel { .. }
+        | ClientMessage::SetLevel { .. } => None,
         ClientMessage::IconGet { hash } => Some(match state.icons.get(&hash) {
             Some(png) => ServerMessage::Icon {
                 hash,
@@ -425,6 +439,9 @@ mod tests {
             Arc::new(RecordingLauncher::default()),
             Arc::new(SoundPlayer::new(Arc::new(NoAudio))),
             Arc::new(SoundStore::open(dir.path().join("s")).unwrap()),
+            Arc::new(crate::dispatcher::NoObs),
+            Arc::new(deckstudio_audio::FakeAudio::new()),
+            Arc::new(crate::live::LiveHub::new()),
         ));
         let mut s = DeviceSession::new("main");
         dispatcher.press(&mut s, None, "ptt").unwrap(); // hold: F13 down

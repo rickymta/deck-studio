@@ -911,6 +911,7 @@ dependencies = [
  "aes-gcm",
  "axum",
  "base64 0.23.1",
+ "deckstudio-audio",
  "deckstudio-sound",
  "futures-util",
  "hkdf",
@@ -938,6 +939,7 @@ name = "deckstudio-desktop"
 version = "0.1.0"
 dependencies = [
  "base64 0.23.1",
+ "deckstudio-audio",
  "deckstudio-core",
  "deckstudio-input",
  "deckstudio-sensors",
