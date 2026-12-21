@@ -4,8 +4,8 @@ use std::path::Path;
 use deckstudio_core::deck::{TargetOs, default_deck};
 use deckstudio_core::protocol::ButtonMode;
 use deckstudio_core::protocol::{
-    ClientMessage, CpuStats, DiskStats, NetStats, RamStats, ServerMessage, StatsPoint,
-    StatsSnapshot,
+    AlertSettings, ClientMessage, CpuStats, DiskStats, NetStats, RamStats, ServerMessage,
+    StatsPoint, StatsSnapshot,
 };
 use serde_json::Value;
 
@@ -16,8 +16,8 @@ fn every_fixture_round_trips() {
     for entry in fs::read_dir(&dir).unwrap() {
         let path = entry.unwrap().path();
         let name = path.file_name().unwrap().to_string_lossy().into_owned();
-        if name == "crypto.vectors.json" {
-            continue; // cross-language crypto vectors, checked in tests/crypto.rs
+        if name == "crypto.vectors.json" || name == "alerts.cases.json" {
+            continue; // not messages: crypto vectors (tests/crypto.rs), alert rule cases (tests/alerts.rs)
         }
         let original: Value = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
         let again = if name.starts_with("client.") {
@@ -31,7 +31,7 @@ fn every_fixture_round_trips() {
         assert_eq!(again, original, "{name}");
         seen += 1;
     }
-    assert_eq!(seen, 26);
+    assert_eq!(seen, 28);
 }
 
 #[test]
@@ -202,4 +202,18 @@ fn button_view_level_defaults_to_none() {
     let b: deckstudio_core::protocol::ButtonView = serde_json::from_str(json).unwrap();
     assert_eq!(b.level, None);
     assert!(!serde_json::to_string(&b).unwrap().contains("level"));
+}
+
+#[test]
+fn alert_settings_default_and_partial() {
+    let d: AlertSettings = serde_json::from_str("{}").unwrap();
+    assert_eq!(d, AlertSettings::default());
+    let p: AlertSettings = serde_json::from_str(r#"{"leadMinutes":5}"#).unwrap();
+    assert_eq!(
+        p,
+        AlertSettings {
+            lead_minutes: 5,
+            ..AlertSettings::default()
+        }
+    );
 }

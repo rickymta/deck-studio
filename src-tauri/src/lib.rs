@@ -26,6 +26,7 @@ use serde::Serialize;
 use tauri::{Emitter, Manager, State};
 use tokio::sync::broadcast::error::RecvError;
 
+mod alerts_task;
 mod dashboard_cmd;
 mod deck_cmd;
 mod obs_cmd;
@@ -310,7 +311,8 @@ fn forward_events(app: tauri::AppHandle, state: &AgentState) {
         loop {
             match events.recv().await {
                 Ok(event) => {
-                    if let Err(e) = app.emit("devices-changed", pairing_cmd::event_payload(&event))
+                    if let Some(payload) = pairing_cmd::event_payload(&event)
+                        && let Err(e) = app.emit("devices-changed", payload)
                     {
                         tracing::debug!("cannot emit devices-changed: {e}");
                     }
@@ -347,7 +349,7 @@ fn forward_dashboard_events(app: tauri::AppHandle, state: &AgentState) {
                 Ok(event) => dashboard_cmd::event_payload(&event),
                 // Missed some events: tell the UI to refresh everything it shows.
                 Err(RecvError::Lagged(_)) => {
-                    for kind in ["agenda", "slides", "place"] {
+                    for kind in ["agenda", "slides", "place", "alerts"] {
                         let _ = app.emit("dashboard-changed", serde_json::json!({ "kind": kind }));
                     }
                     continue;
@@ -401,6 +403,14 @@ pub fn run() {
                     forward_dashboard_events(app.handle().clone(), &state);
                     obs_cmd::spawn_forwarders(app.handle().clone(), &obs);
                     sampler::spawn(state.clone());
+                    match dirs::config_dir() {
+                        Some(dir) => alerts_task::spawn(
+                            app.handle().clone(),
+                            state.clone(),
+                            dir.join("DeckStudio"),
+                        ),
+                        None => tracing::error!("alerts disabled, no configuration folder"),
+                    }
                     match deckstudio_weather::build_client() {
                         Ok(client) => {
                             weather_task::spawn(
@@ -435,6 +445,7 @@ pub fn run() {
             Ok(())
         })
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_autostart::init(
             tauri_plugin_autostart::MacosLauncher::LaunchAgent,
             None,
@@ -466,6 +477,8 @@ pub fn run() {
             dashboard_cmd::reorder_todos,
             dashboard_cmd::get_slides,
             dashboard_cmd::set_slides,
+            alerts_task::get_alerts,
+            alerts_task::set_alerts,
             deck_cmd::get_deck,
             deck_cmd::save_deck,
             deck_cmd::import_icon,

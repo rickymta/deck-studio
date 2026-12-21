@@ -24,12 +24,13 @@ object AgendaLogic {
         return "updated ${age / HOUR_MS} h ago"
     }
 
-    /** "Due 23/12" from "2026-12-23"; null for null or malformed input. */
-    fun dueLabel(due: String?): String? {
+    /** "Due 23/12" from "2026-12-23", plus " 14:30" when [dueTime] is given; null for null or malformed [due]. */
+    fun dueLabel(due: String?, dueTime: String? = null): String? {
         if (due == null || due.length != 10 || due[4] != '-' || due[7] != '-') return null
         val m = due.substring(5, 7).toIntOrNull() ?: return null
         val d = due.substring(8, 10).toIntOrNull() ?: return null
-        return String.format(Locale.ROOT, "Due %02d/%02d", d, m)
+        val day = String.format(Locale.ROOT, "Due %02d/%02d", d, m)
+        return if (dueTime == null) day else "$day $dueTime"
     }
 
     /** java.util.Calendar.DAY_OF_WEEK (1 = Sunday) of "YYYY-MM-DD", or null when malformed. */

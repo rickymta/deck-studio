@@ -8,7 +8,7 @@ import org.junit.Test
 
 class AgendaLogicTest {
     private fun todo(id: String, order: Long, done: Boolean = false, due: String? = null) =
-        Todo(id, "t$id", "", due, done, order)
+        Todo(id, "t$id", "", due, done = done, order = order)
 
     @Test fun orderBeyondIntRangeDecodes() {
         val m = io.github.rickymta.deckstudio.protocol.Protocol.decodeServer(
@@ -54,6 +54,12 @@ class AgendaLogicTest {
         assertEquals("Due 23/12", AgendaLogic.dueLabel("2026-12-23"))
         assertNull(AgendaLogic.dueLabel(null))
         assertNull(AgendaLogic.dueLabel("garbage"))
+    }
+
+    @Test fun dueLabelWithTime() {
+        assertEquals("Due 23/12 14:30", AgendaLogic.dueLabel("2026-12-23", "14:30"))
+        assertEquals("Due 23/12", AgendaLogic.dueLabel("2026-12-23", null))
+        assertNull(AgendaLogic.dueLabel(null, "14:30"))
     }
 
     @Test fun dayOfWeekOfIsoDate() {

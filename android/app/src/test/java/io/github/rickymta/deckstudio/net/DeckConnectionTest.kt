@@ -219,7 +219,7 @@ class DeckConnectionTest {
         agentSocket!!.send(sealS2c(fixture("server.stats-nulls.json")))
         agentSocket!!.send(sealS2c(fixture("server.agenda.json")))
         assertEquals("stats:Generic CPU:null", nextEvent())
-        assertEquals("agenda:2", nextEvent())
+        assertEquals("agenda:3", nextEvent())
     }
 
     @Test fun cancel_subscribe_todoSet_are_encrypted_binary() {
@@ -232,6 +232,14 @@ class DeckConnectionTest {
         assertEquals("""{"type":"cancel","buttonId":"copy"}""", String(nextAgentSaw() as ByteArray))
         assertEquals("""{"type":"subscribe","stats":true}""", String(nextAgentSaw() as ByteArray))
         assertEquals("""{"type":"todoSet","id":"a1b2c3","done":true}""", String(nextAgentSaw() as ByteArray))
+    }
+
+    @Test fun battery_is_encrypted_binary() {
+        startPaired()
+        nextAgentSaw(); nextAgentSaw()
+        assertEquals("welcome:DESKTOP-DEV", nextEvent())
+        assertTrue(conn!!.battery(18, false))
+        assertEquals("""{"type":"battery","pct":18,"charging":false}""", String(nextAgentSaw() as ByteArray))
     }
 
     @Test fun press_release_cancel_carry_pageId_and_iconGet_is_sent() {
@@ -286,7 +294,7 @@ class DeckConnectionTest {
         assertEquals("layout:0", nextEvent())
         agentSocket!!.send(sealS2c("""{"type":"futureThing","x":1}"""))
         agentSocket!!.send(sealS2c(fixture("server.agenda.json")))
-        assertEquals("agenda:2", nextEvent()) // connection survived, no close
+        assertEquals("agenda:3", nextEvent()) // connection survived, no close
         assertTrue(conn!!.ping())
     }
 
@@ -407,6 +415,7 @@ class DeckConnectionTest {
         assertFalse(conn!!.press("copy"))
         assertFalse(conn!!.release("copy"))
         assertFalse(conn!!.ping())
+        assertFalse(conn!!.battery(18, false))
         assertNull(agentSaw.poll(300, TimeUnit.MILLISECONDS))
     }
 

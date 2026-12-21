@@ -1,5 +1,6 @@
 //! DeckStudio core: protocol types, deck model, dispatcher and server.
 
+pub mod alerts;
 pub mod audio_watch;
 pub mod crypto;
 pub mod dashboard;

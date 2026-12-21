@@ -99,3 +99,24 @@ cancelled, and while a `hold` button is held the slide never changes.
   name you type (plus the UI language) when you search for a city. It refreshes every 15 min and when the city changes, keeps the last data when a refresh fails, and retries after 1 min
   (doubling up to 15 min). Units are °C and km/h; the forecast is the 5 days starting tomorrow.
 - Verification: [docs/verification/2026-12-21-slides.md](docs/verification/2026-12-21-slides.md).
+
+## Notifications (due dates and low battery)
+
+DeckStudio shows system notifications on the computer and on the phone for two things:
+
+- **Due to-dos.** A to-do with a due time (`HH:MM`) reminds you a lead time before it falls due (5, 15, 30, 60 or
+  120 min). A date-only to-do reminds you the day before and on the due day at a fixed time (default 09:00). Done
+  to-dos never remind; editing the date or time re-arms the reminder. A reminder that was missed is shown once when the
+  app or phone wakes up, unless its deadline has passed (15 min after the due time, or the end of the due day).
+- **Low phone battery.** When the phone is not charging and drops to the first level (default 20 %) and then the second
+  (default 10 %), the phone and the computer each notify once per discharge; plugging in re-arms both.
+
+Settings are in the desktop window, tab **Dashboard → Notifications** (reminders on/off, lead time, day time, battery
+on/off and levels). They are stored in `dashboard.json` and sent to every phone. The agent must be running to notify on
+the computer; the first run on macOS asks for notification permission.
+
+On Android 13+ the app asks for the notification permission once, the first time a switch is on; if you decline,
+everything else keeps working. Reminders do not need the agent or a connection: the phone keeps the last to-do list and
+settings and schedules one alarm (inexact, so it can be a few minutes late; there is no exact-alarm permission). The
+battery alert needs the app open (it watches while the app is alive). Verification:
+[docs/verification/2026-12-21-due-alerts.md](docs/verification/2026-12-21-due-alerts.md).

@@ -11,7 +11,7 @@ use tokio::sync::broadcast;
 use crate::crypto::{b64e, random_bytes};
 use crate::devices::StoreError;
 use crate::persist::write_atomic;
-use crate::protocol::{SlideId, Todo};
+use crate::protocol::{AlertSettings, LEAD_CHOICES, SlideId, Todo};
 
 const FILE_VERSION: u32 = 1;
 const MAX_TITLE_CHARS: usize = 200;
@@ -51,6 +51,7 @@ pub enum DashboardEvent {
     Agenda,
     Slides,
     Place,
+    Alerts,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -60,6 +61,8 @@ struct Data {
     place: Option<SavedPlace>,
     slides: Vec<SlideSetting>,
     todos: Vec<Todo>,
+    #[serde(default)]
+    alerts: AlertSettings,
 }
 
 impl Data {
@@ -72,6 +75,7 @@ impl Data {
                 .map(|&id| SlideSetting { id, enabled: true })
                 .collect(),
             todos: Vec::new(),
+            alerts: AlertSettings::default(),
         }
     }
 }
@@ -90,6 +94,8 @@ struct RawData {
     place: Option<SavedPlace>,
     slides: Vec<RawSlide>,
     todos: Vec<Todo>,
+    #[serde(default)]
+    alerts: AlertSettings,
 }
 
 #[derive(Deserialize)]
@@ -146,7 +152,12 @@ fn validate_slides(slides: &[SlideSetting]) -> Result<(), String> {
     Ok(())
 }
 
-fn validate_todo(title: &str, note: &str, due: &Option<String>) -> Result<String, DashboardError> {
+fn validate_todo(
+    title: &str,
+    note: &str,
+    due: &Option<String>,
+    due_time: &Option<String>,
+) -> Result<String, DashboardError> {
     let title = title.trim();
     if title.is_empty() {
         return Err(DashboardError::Invalid("title must not be empty".into()));
@@ -168,11 +179,48 @@ fn validate_todo(title: &str, note: &str, due: &Option<String>) -> Result<String
             "due must be a real date as YYYY-MM-DD".into(),
         ));
     }
+    if let Some(t) = due_time {
+        if due.is_none() {
+            return Err(DashboardError::Invalid("dueTime needs a due date".into()));
+        }
+        if !is_valid_hhmm(t) {
+            return Err(DashboardError::Invalid(
+                "dueTime must be HH:MM (00:00–23:59)".into(),
+            ));
+        }
+    }
     Ok(title.to_string())
 }
 
+/// Strict zero-padded `HH:MM`, 00:00–23:59.
+pub fn is_valid_hhmm(s: &str) -> bool {
+    let b = s.as_bytes();
+    if b.len() != 5 || b[2] != b':' {
+        return false;
+    }
+    let two = |i: usize| -> Option<u8> {
+        (b[i].is_ascii_digit() && b[i + 1].is_ascii_digit())
+            .then(|| (b[i] - b'0') * 10 + (b[i + 1] - b'0'))
+    };
+    matches!((two(0), two(3)), (Some(h), Some(m)) if h < 24 && m < 60)
+}
+
+fn validate_alerts(a: &AlertSettings) -> Result<(), DashboardError> {
+    let bad = |m: &str| Err(DashboardError::Invalid(m.into()));
+    if !LEAD_CHOICES.contains(&a.lead_minutes) {
+        return bad("leadMinutes must be one of 5, 15, 30, 60, 120");
+    }
+    if !is_valid_hhmm(&a.day_time) {
+        return bad("dayTime must be HH:MM");
+    }
+    if !(5..a.battery_first).contains(&a.battery_second) || a.battery_first > 50 {
+        return bad("battery levels must satisfy 5 ≤ warn again < warn at ≤ 50");
+    }
+    Ok(())
+}
+
 /// Strict `YYYY-MM-DD` that is a real calendar date.
-fn is_valid_date(s: &str) -> bool {
+pub fn is_valid_date(s: &str) -> bool {
     let b = s.as_bytes();
     if b.len() != 10 || b[4] != b'-' || b[7] != b'-' {
         return false;
@@ -221,11 +269,18 @@ impl DashboardStore {
                 }
                 let (slides, migrated) = migrate_slides(raw.slides).map_err(corrupt)?;
                 validate_slides(&slides).map_err(corrupt)?;
+                let mut alerts = raw.alerts;
+                if let Err(e) = validate_alerts(&alerts) {
+                    // A hand-edited file must not feed bad settings to the agent or the phone.
+                    tracing::warn!("invalid alerts in dashboard.json, using defaults: {e}");
+                    alerts = AlertSettings::default();
+                }
                 let data = Data {
                     version: raw.version,
                     place: raw.place,
                     slides,
                     todos: raw.todos,
+                    alerts,
                 };
                 if migrated {
                     // Persist the migrated form right away so the retired id is gone.
@@ -329,8 +384,9 @@ impl DashboardStore {
         title: &str,
         note: &str,
         due: Option<String>,
+        due_time: Option<String>,
     ) -> Result<Todo, DashboardError> {
-        let title = validate_todo(title, note, &due)?;
+        let title = validate_todo(title, note, &due, &due_time)?;
         self.mutate(DashboardEvent::Agenda, |d| {
             let order = d
                 .todos
@@ -347,6 +403,7 @@ impl DashboardStore {
                 title,
                 note: note.to_string(),
                 due,
+                due_time,
                 done: false,
                 order,
             };
@@ -361,8 +418,9 @@ impl DashboardStore {
         title: &str,
         note: &str,
         due: Option<String>,
+        due_time: Option<String>,
     ) -> Result<Todo, DashboardError> {
-        let title = validate_todo(title, note, &due)?;
+        let title = validate_todo(title, note, &due, &due_time)?;
         self.mutate(DashboardEvent::Agenda, |d| {
             let t = d
                 .todos
@@ -372,7 +430,20 @@ impl DashboardStore {
             t.title = title;
             t.note = note.to_string();
             t.due = due;
+            t.due_time = due_time;
             Ok(t.clone())
+        })
+    }
+
+    pub fn alerts(&self) -> AlertSettings {
+        self.lock().alerts.clone()
+    }
+
+    pub fn set_alerts(&self, a: AlertSettings) -> Result<(), DashboardError> {
+        validate_alerts(&a)?;
+        self.mutate(DashboardEvent::Alerts, |d| {
+            d.alerts = a;
+            Ok(())
         })
     }
 
