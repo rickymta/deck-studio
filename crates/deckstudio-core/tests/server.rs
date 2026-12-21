@@ -2057,10 +2057,12 @@ mod live_state {
         // 100 changes, 2 ms apart (~200 ms): at most one `state` per 50 ms may go out.
         let hub = h.rig.hub.clone();
         let burst = tokio::spawn(async move {
+            let began = Instant::now();
             for v in 1..=100u8 {
                 hub.update_audio(audio(v, false));
                 tokio::time::sleep(Duration::from_millis(2)).await;
             }
+            began.elapsed()
         });
         let mut states = Vec::new();
         let start = Instant::now();
@@ -2070,12 +2072,14 @@ mod live_state {
                 other => panic!("unexpected {other:?}"),
             }
         }
-        burst.await.unwrap();
+        let burst_len = burst.await.unwrap();
         assert!(!states.is_empty());
-        // A 2 ms sleep takes ~2-15 ms, so the burst lasts at least 200 ms: allow slack.
+        // A 2 ms sleep takes 2 ms on macOS/Linux but ~15 ms on Windows, so the burst lasts
+        // 200 ms to 1.5 s: at most one state per 50 ms of burst, plus the first and the last.
+        let bound = (burst_len.as_millis() / 50) as usize + 2;
         assert!(
-            states.len() <= 12,
-            "{} state messages for one burst",
+            states.len() <= bound,
+            "{} state messages for a {burst_len:?} burst (bound {bound})",
             states.len()
         );
         for w in states.windows(2) {
