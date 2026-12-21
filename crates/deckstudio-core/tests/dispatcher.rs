@@ -538,6 +538,7 @@ mod live_actions {
     fn audio_on(r: &Rig) {
         r.hub.update_audio(AudioSnapshot {
             available: true,
+            mic_available: true,
             volume: 50,
             muted: false,
             mic_muted: false,
@@ -692,7 +693,36 @@ mod live_actions {
         );
         let mut s = DeviceSession::new("p");
         tap(&r.dispatcher, &mut s, "mute").unwrap();
-        assert!(!r.hub.snapshot().audio.available);
+        // Only the microphone goes dark; the speakers keep working.
+        let audio = r.hub.snapshot().audio;
+        assert!(audio.available && !audio.mic_available);
+    }
+
+    #[test]
+    fn missing_mic_leaves_volume_and_mute_working() {
+        let r = rig_with(vec![
+            sys("mute", SystemOp::Mute),
+            sys("vol", SystemOp::Volume),
+            sys("mic", SystemOp::MicMute),
+        ]);
+        audio_on(&r);
+        r.audio.set_op_error(
+            deckstudio_audio::FakeOp::MicMuted,
+            Some(AudioError::NoDevice),
+        );
+        let mut s = DeviceSession::new("p");
+        // The failing mic press darkens only the mic button.
+        assert!(tap(&r.dispatcher, &mut s, "mic").is_err());
+        let audio = r.hub.snapshot().audio;
+        assert!(audio.available && !audio.mic_available);
+        tap(&r.dispatcher, &mut s, "mute").unwrap();
+        assert_eq!(r.audio.last_set_muted(), Some(true));
+        r.dispatcher.set_level(&mut s, None, "vol", 30).unwrap();
+        assert_eq!(r.audio.last_set_volume(), Some(30));
+        // And a mic button press does nothing while the mic is unavailable.
+        assert_eq!(r.audio.last_set_mic_muted(), None);
+        tap(&r.dispatcher, &mut s, "mic").unwrap();
+        assert_eq!(r.audio.last_set_mic_muted(), None);
     }
 
     #[test]
@@ -738,6 +768,7 @@ mod live_actions {
         let hub = Arc::new(LiveHub::new());
         hub.update_audio(AudioSnapshot {
             available: true,
+            mic_available: true,
             ..AudioSnapshot::default()
         });
         let dir = tempfile::tempdir().unwrap();

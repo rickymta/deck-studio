@@ -32,6 +32,7 @@ async fn watcher_publishes_only_on_change() {
         first,
         AudioSnapshot {
             available: true,
+            mic_available: true,
             volume: 50,
             muted: false,
             mic_muted: false
@@ -69,5 +70,31 @@ async fn watcher_marks_unavailable_on_error() {
     audio.set_error(None);
     audio.set_error(Some(AudioError::Backend("boom".into())));
     until(&hub, |a| !a.available).await;
+    task.abort();
+}
+
+#[tokio::test]
+async fn missing_mic_keeps_speakers_available() {
+    use deckstudio_audio::FakeOp;
+    let audio = Arc::new(FakeAudio::new());
+    audio.set_op_error(FakeOp::MicMuted, Some(AudioError::NoDevice));
+    let hub = Arc::new(LiveHub::new());
+    let task = SystemAudioWatcher::spawn(audio.clone(), hub.clone(), EVERY);
+    let s = until(&hub, |a| a.available).await.audio;
+    assert_eq!(
+        s,
+        AudioSnapshot {
+            available: true,
+            mic_available: false,
+            volume: 50,
+            muted: false,
+            mic_muted: false
+        }
+    );
+    // A speaker failure leaves the mic alone.
+    audio.set_op_error(FakeOp::MicMuted, None);
+    audio.set_op_error(FakeOp::Volume, Some(AudioError::Backend("x".into())));
+    let s = until(&hub, |a| a.mic_available && !a.available).await.audio;
+    assert!(!s.muted && s.volume == 0);
     task.abort();
 }

@@ -12,7 +12,7 @@ use crate::deck_store::DeckStore;
 use crate::input::{InputBackend, InputError};
 use crate::keys::{Chord, Key, parse_chord};
 pub use crate::launcher::{Launcher, SystemLauncher};
-use crate::live::{AudioSnapshot, LiveHub, live_view};
+use crate::live::{LiveHub, live_view};
 use crate::obs::{ObsClient, ObsCommand};
 pub use crate::protocol::ButtonMode;
 
@@ -295,7 +295,7 @@ impl Dispatcher {
         let value = value.min(100);
         self.audio
             .set_volume(value)
-            .map_err(|e| self.audio_err(&e))?;
+            .map_err(|e| self.audio_err(&e, false))?;
         // No read-back: a drag sends many of these. The watcher corrects any drift.
         let mut audio = self.hub.snapshot().audio;
         audio.volume = value;
@@ -307,15 +307,16 @@ impl Dispatcher {
     fn run_system(&self, op: SystemOp) -> Result<(), DispatchError> {
         // Two phones pressing mute at once may both read the same value and both set the
         // opposite one: the result is a single toggle, which is benign.
-        let fail = |e: deckstudio_audio::AudioError| self.audio_err(&e);
+        let fail = |e: deckstudio_audio::AudioError| self.audio_err(&e, false);
+        let fail_mic = |e: deckstudio_audio::AudioError| self.audio_err(&e, true);
         match op {
             SystemOp::Mute => {
                 let now = self.audio.muted().map_err(fail)?;
                 self.audio.set_muted(!now).map_err(fail)?;
             }
             SystemOp::MicMute => {
-                let now = self.audio.mic_muted().map_err(fail)?;
-                self.audio.set_mic_muted(!now).map_err(fail)?;
+                let now = self.audio.mic_muted().map_err(fail_mic)?;
+                self.audio.set_mic_muted(!now).map_err(fail_mic)?;
             }
             // Volume is a slider: it moves by `setLevel`, a tap does nothing.
             SystemOp::Volume => return Ok(()),
@@ -325,41 +326,32 @@ impl Dispatcher {
     }
 
     /// Turns a failed audio call into an error; a device that is gone also darkens the
-    /// audio buttons at once (a plain backend error only gets reported).
-    fn audio_err(&self, e: &deckstudio_audio::AudioError) -> DispatchError {
+    /// audio buttons at once (a plain backend error only gets reported). `mic` says which
+    /// part failed: a mic error never darkens the speaker buttons, nor the reverse.
+    fn audio_err(&self, e: &deckstudio_audio::AudioError, mic: bool) -> DispatchError {
         if matches!(
             e,
             deckstudio_audio::AudioError::NoDevice | deckstudio_audio::AudioError::Unsupported
         ) {
-            self.hub.update_audio(AudioSnapshot::default());
+            let mut audio = self.hub.snapshot().audio;
+            if mic {
+                audio.mic_available = false;
+                audio.mic_muted = false;
+            } else {
+                audio.available = false;
+                audio.volume = 0;
+                audio.muted = false;
+            }
+            self.hub.update_audio(audio);
         }
         DispatchError::System(e.to_string())
     }
 
     /// Reads the audio state back and puts it in the hub at once (the watcher's next read
-    /// would be up to 500 ms later). A failed read means the device is gone.
+    /// would be up to 500 ms later).
     fn publish_audio(&self) {
-        let read = || -> Result<AudioSnapshot, deckstudio_audio::AudioError> {
-            Ok(AudioSnapshot {
-                available: true,
-                volume: self.audio.volume()?,
-                muted: self.audio.muted()?,
-                mic_muted: self.audio.mic_muted()?,
-            })
-        };
-        match read() {
-            Ok(snapshot) => self.hub.update_audio(snapshot),
-            Err(e) => {
-                tracing::warn!("reading the audio state back failed: {e}");
-                if matches!(
-                    e,
-                    deckstudio_audio::AudioError::NoDevice
-                        | deckstudio_audio::AudioError::Unsupported
-                ) {
-                    self.hub.update_audio(AudioSnapshot::default());
-                }
-            }
-        }
+        self.hub
+            .update_audio(crate::audio_watch::read_audio(self.audio.as_ref()));
     }
 
     /// Drops a press that turned out to be a swipe: a tap button runs nothing, a hold button

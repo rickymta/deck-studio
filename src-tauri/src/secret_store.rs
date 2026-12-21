@@ -22,13 +22,14 @@ pub struct KeyringSecretStore {
 
 #[cfg(any(target_os = "macos", windows))]
 impl KeyringSecretStore {
-    /// Opens the entry and probes it once. A platform error here means the secret store
-    /// is unusable (locked down, no Credential Manager, ...): the caller falls back.
+    /// Opens the entry. Fails only when `keyring` could not set up its store at all (the
+    /// caller then uses the file); a read that fails later is an error for the caller.
     pub fn open() -> Result<Self, String> {
+        if let Err(e) = keyring::Entry::store_status() {
+            return Err(e.to_string());
+        }
         let entry = keyring::Entry::new(SERVICE, USER).map_err(|e| e.to_string())?;
-        let store = Self { entry };
-        store.get()?;
-        Ok(store)
+        Ok(Self { entry })
     }
 }
 

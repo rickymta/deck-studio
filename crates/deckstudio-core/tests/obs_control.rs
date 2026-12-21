@@ -183,3 +183,19 @@ async fn watched_set_follows_deck_changes() {
     assert_eq!(*rx.borrow(), Watched::default());
     task.abort();
 }
+
+#[tokio::test]
+async fn watched_initial_value_is_sent_after_subscribing() {
+    let deck = Arc::new(DeckStore::in_memory(deck_with(vec![obs_button(
+        "mic",
+        1,
+        ObsOp::ToggleMute,
+        None,
+        Some("Mic"),
+    )])));
+    // The channel starts from a stale value: the helper corrects it right away.
+    let (tx, rx) = watch::channel(Watched::default());
+    let task = deckstudio_core::obs::keep_watched_in_sync(deck, tx);
+    assert!(rx.borrow().muted.contains("Mic"));
+    task.abort();
+}

@@ -156,9 +156,19 @@ async fn eventually_long(mut cond: impl FnMut() -> bool) {
 /// its `unknownButton` error means all earlier input has been handled.
 async fn barrier(session: &mut Session) {
     session.send(&press("nope")).await;
-    match session.recv().await {
+    match recv_skipping_state(session).await {
         ServerMessage::Error { code, .. } => assert_eq!(code, ErrorCode::UnknownButton),
         other => panic!("expected unknownButton barrier, got {other:?}"),
+    }
+}
+
+/// Next message that is not a `state` push (the hub may change under an action).
+async fn recv_skipping_state(session: &mut Session) -> ServerMessage {
+    loop {
+        match session.recv().await {
+            ServerMessage::State { .. } => {}
+            other => return other,
+        }
     }
 }
 
@@ -1322,15 +1332,10 @@ fn release_on(page: &str, id: &str) -> ClientMessage {
 /// come in between.
 async fn sync(session: &mut Session, t: u64) {
     session.send(&ClientMessage::Ping { t }).await;
-    loop {
-        match session.recv().await {
-            ServerMessage::State { .. } => {}
-            other => {
-                assert_eq!(other, ServerMessage::Pong { t });
-                return;
-            }
-        }
-    }
+    assert_eq!(
+        recv_skipping_state(session).await,
+        ServerMessage::Pong { t }
+    );
 }
 
 async fn expect_layout(session: &mut Session) -> deckstudio_core::protocol::LayoutMessage {
@@ -1341,7 +1346,7 @@ async fn expect_layout(session: &mut Session) -> deckstudio_core::protocol::Layo
 }
 
 async fn expect_bad_message(session: &mut Session) -> String {
-    match session.recv().await {
+    match recv_skipping_state(session).await {
         ServerMessage::Error { code, message } => {
             assert_eq!(code, ErrorCode::BadMessage);
             message
@@ -1755,6 +1760,7 @@ async fn set_level_over_the_wire() {
     ]));
     rig.hub.update_audio(deckstudio_core::live::AudioSnapshot {
         available: true,
+        mic_available: true,
         volume: 50,
         muted: false,
         mic_muted: false,
@@ -1793,6 +1799,7 @@ async fn slider_drag_behind_a_slow_action_is_coalesced() {
     ]));
     rig.hub.update_audio(deckstudio_core::live::AudioSnapshot {
         available: true,
+        mic_available: true,
         volume: 50,
         muted: false,
         mic_muted: false,
@@ -1893,6 +1900,7 @@ mod live_state {
     fn audio(volume: u8, muted: bool) -> AudioSnapshot {
         AudioSnapshot {
             available: true,
+            mic_available: true,
             volume,
             muted,
             mic_muted: false,

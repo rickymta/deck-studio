@@ -24,7 +24,10 @@ pub struct ObsSnapshot {
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct AudioSnapshot {
+    /// Speakers: volume and speaker mute can be read and set.
     pub available: bool,
+    /// Microphone (capture): `mic_muted` is meaningful. Independent of `available`.
+    pub mic_available: bool,
     pub volume: u8,
     pub muted: bool,
     pub mic_muted: bool,
@@ -169,8 +172,8 @@ pub fn live_view(b: &ButtonDef, s: &LiveSnapshot) -> LiveView {
             s.audio.available && s.audio.muted
         }
         Some(Source::Mic) => {
-            v.unavailable = !s.audio.available;
-            s.audio.available && s.audio.mic_muted
+            v.unavailable = !s.audio.mic_available;
+            s.audio.mic_available && s.audio.mic_muted
         }
         Some(Source::Volume) => {
             v.unavailable = !s.audio.available;

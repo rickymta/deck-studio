@@ -172,6 +172,7 @@ fn volume_slider_carries_level() {
     let s = LiveSnapshot {
         audio: AudioSnapshot {
             available: true,
+            mic_available: true,
             volume: 42,
             ..AudioSnapshot::default()
         },
@@ -187,6 +188,7 @@ fn volume_slider_carries_level() {
 fn mute_on_when_muted() {
     let mut s = LiveSnapshot::default();
     s.audio.available = true;
+    s.audio.mic_available = true;
     let spk = btn("s", 0, sys(SystemOp::Mute));
     let mic = btn("m", 1, sys(SystemOp::MicMute));
     assert!(!live_view(&spk, &s).on && !live_view(&mic, &s).on);
@@ -209,6 +211,20 @@ fn audio_unavailable_marks_system_buttons() {
 }
 
 #[test]
+fn missing_mic_only_darkens_the_mic_button() {
+    let mut s = LiveSnapshot::default();
+    s.audio.available = true;
+    s.audio.muted = true;
+    s.audio.mic_muted = true; // stale: no capture device
+    let spk = live_view(&btn("s", 0, sys(SystemOp::Mute)), &s);
+    let vol = live_view(&btn("v", 1, sys(SystemOp::Volume)), &s);
+    let mic = live_view(&btn("m", 2, sys(SystemOp::MicMute)), &s);
+    assert!(spk.on && !spk.unavailable);
+    assert!(!vol.unavailable);
+    assert!(mic.unavailable && !mic.on);
+}
+
+#[test]
 fn hub_publishes_only_real_changes() {
     let hub = LiveHub::new();
     let mut rx = hub.subscribe();
@@ -220,6 +236,7 @@ fn hub_publishes_only_real_changes() {
     assert!(!rx.has_changed().unwrap());
     let a = AudioSnapshot {
         available: true,
+        mic_available: true,
         volume: 7,
         ..AudioSnapshot::default()
     };
@@ -345,6 +362,7 @@ fn state_message_volume_change_carries_level() {
     let at = |volume| LiveSnapshot {
         audio: AudioSnapshot {
             available: true,
+            mic_available: true,
             volume,
             ..AudioSnapshot::default()
         },

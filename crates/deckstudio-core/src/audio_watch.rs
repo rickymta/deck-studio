@@ -28,7 +28,7 @@ impl SystemAudioWatcher {
             loop {
                 ticker.tick().await; // the first tick completes immediately
                 let reader = audio.clone();
-                let snapshot = tokio::task::spawn_blocking(move || read(reader.as_ref()))
+                let snapshot = tokio::task::spawn_blocking(move || read_audio(reader.as_ref()))
                     .await
                     .unwrap_or_else(|e| {
                         tracing::warn!("audio read task failed: {e}");
@@ -40,14 +40,31 @@ impl SystemAudioWatcher {
     }
 }
 
-fn read(audio: &dyn AudioControl) -> AudioSnapshot {
-    let all = || -> Result<AudioSnapshot, AudioError> {
-        Ok(AudioSnapshot {
-            available: true,
-            volume: audio.volume()?,
-            muted: audio.muted()?,
-            mic_muted: audio.mic_muted()?,
-        })
-    };
-    all().unwrap_or_default()
+/// Reads speakers (volume, mute) and microphone independently: a part that fails
+/// (no device, unsupported, backend error) is unavailable, the other keeps working.
+pub fn read_audio(audio: &dyn AudioControl) -> AudioSnapshot {
+    let mut snap = AudioSnapshot::default();
+    let speakers = || -> Result<(u8, bool), AudioError> { Ok((audio.volume()?, audio.muted()?)) };
+    match speakers() {
+        Ok((volume, muted)) => {
+            snap.available = true;
+            snap.volume = volume;
+            snap.muted = muted;
+        }
+        Err(e) => log_unavailable("speakers", &e),
+    }
+    match audio.mic_muted() {
+        Ok(m) => {
+            snap.mic_available = true;
+            snap.mic_muted = m;
+        }
+        Err(e) => log_unavailable("microphone", &e),
+    }
+    snap
+}
+
+fn log_unavailable(part: &str, e: &AudioError) {
+    if let AudioError::Backend(_) = e {
+        tracing::warn!("reading the {part} failed: {e}");
+    }
 }

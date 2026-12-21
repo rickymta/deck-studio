@@ -136,17 +136,22 @@ pub fn watched_from(deck: &DeckConfig) -> Watched {
 /// (a missed event also just means "changed"), and the client is only woken when the set
 /// really differs. Must run inside a tokio runtime; abort the handle to stop.
 pub fn keep_watched_in_sync(deck: Arc<DeckStore>, tx: watch::Sender<Watched>) -> JoinHandle<()> {
+    // Subscribe first, then compute: a save in between is seen twice, never missed.
     let mut events = deck.subscribe();
+    let push = move |deck: &DeckStore, tx: &watch::Sender<Watched>| {
+        let now = watched_from(&deck.get());
+        tx.send_if_modified(|w| {
+            if *w == now {
+                return false;
+            }
+            *w = now;
+            true
+        });
+    };
+    push(&deck, &tx);
     tokio::spawn(async move {
         while let Ok(()) | Err(broadcast::error::RecvError::Lagged(_)) = events.recv().await {
-            let now = watched_from(&deck.get());
-            tx.send_if_modified(|w| {
-                if *w == now {
-                    return false;
-                }
-                *w = now;
-                true
-            });
+            push(&deck, &tx);
         }
     })
 }
