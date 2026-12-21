@@ -52,9 +52,11 @@ function BuiltinTile({
 export default function FacePicker({
   face,
   onChange,
+  legend = 'Face',
 }: {
   face: Face
   onChange: (f: Face) => void
+  legend?: string
 }) {
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
@@ -117,8 +119,8 @@ export default function FacePicker({
 
   return (
     <fieldset>
-      <legend className="text-xs uppercase tracking-wide text-zinc-400">Face</legend>
-      <div role="radiogroup" aria-label="Face type" className="mt-1 flex gap-1">
+      <legend className="text-xs uppercase tracking-wide text-zinc-400">{legend}</legend>
+      <div role="radiogroup" aria-label={`${legend} type`} className="mt-1 flex gap-1">
         {KINDS.map((k) => (
           <button
             key={k}
@@ -152,7 +154,7 @@ export default function FacePicker({
       )}
       {face.kind === 'glyph' && (
         <input
-          aria-label="Glyph text"
+          aria-label={legend === 'Face' ? 'Glyph text' : `${legend} glyph text`}
           value={face.text}
           maxLength={16}
           placeholder="1–4 characters or an emoji"

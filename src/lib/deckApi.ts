@@ -12,7 +12,7 @@ export const saveDeck = (deck: DeckConfig) => invoke<void>('save_deck', { deck }
 export const importIcon = (path: string) => invoke<string>('import_icon', { path })
 export const importSound = (path: string) => invoke<string>('import_sound', { path })
 export const listPresets = () => invoke<Preset[]>('list_presets')
-export const runAction = (action: ActionDef) => invoke<void>('run_action', { action })
+export const runAction = (action: ActionDef) => invoke<number | null>('run_action', { action })
 
 const iconCache = new Map<string, Promise<string>>()
 let builtins: Promise<BuiltinIcon[]> | null = null
@@ -60,3 +60,4 @@ export async function pickFile(
 }
 
 export const isMac = () => /mac/i.test(navigator.platform || navigator.userAgent)
+export const isLinux = () => /linux/i.test(navigator.platform || navigator.userAgent)

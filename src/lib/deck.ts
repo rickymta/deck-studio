@@ -13,6 +13,9 @@ export type Face =
 
 export type MediaKey = 'playPause' | 'next' | 'prev' | 'mute' | 'volUp' | 'volDown'
 export type PageOp = 'goto' | 'open' | 'back'
+export type ObsOp = 'setScene' | 'toggleRecord' | 'toggleStream' | 'toggleMute' | 'toggleSource'
+export type SystemOp = 'volume' | 'mute' | 'micMute'
+export type ButtonMode = 'tap' | 'hold' | 'slider'
 
 export type ActionDef =
   | { type: 'hotkey'; chord: string }
@@ -22,6 +25,16 @@ export type ActionDef =
   | { type: 'media'; key: MediaKey }
   | { type: 'sound'; hash: string; volume: number }
   | { type: 'page'; op: PageOp; target?: string | null }
+  | { type: 'obs'; op: ObsOp; scene?: string | null; source?: string | null }
+  | { type: 'system'; op: SystemOp }
+
+/** Appearance while the live state is on, plus an optional explicit state source. */
+export interface StateDef {
+  source?: string | null
+  onFace?: Face | null
+  onBg?: string | null
+  onLabel?: string | null
+}
 
 export interface ButtonDef {
   id: string
@@ -30,9 +43,9 @@ export interface ButtonDef {
   face: Face
   bg: string
   fg: string
-  mode: 'tap' | 'hold'
+  mode: ButtonMode
   action: ActionDef
-  state: unknown
+  state: StateDef | null
 }
 
 export interface PageConfig {
@@ -57,6 +70,8 @@ export interface Preset {
   face: Face
   action: ActionDef
   bg: string
+  mode?: ButtonMode
+  state?: StateDef | null
 }
 
 export interface DeckIssue {
@@ -299,10 +314,149 @@ export function validateDeck(d: DeckConfig): DeckIssue[] {
         else if ([...text].length > 32) reason = 'it is too long'
         if (reason) add(`button \`${b.id}\`: glyph is not allowed: ${reason}`, p.id, b.id)
       }
+      validateModeAndState(b, (m) => add(m, p.id, b.id))
       validateAction(b, pages, (m) => add(m, p.id, b.id))
     }
   }
   return issues
+}
+
+export function obsRequiredFields(op: ObsOp): { scene: boolean; source: boolean } {
+  switch (op) {
+    case 'setScene':
+      return { scene: true, source: false }
+    case 'toggleRecord':
+    case 'toggleStream':
+      return { scene: false, source: false }
+    case 'toggleMute':
+      return { scene: false, source: true }
+    case 'toggleSource':
+      return { scene: true, source: true }
+  }
+}
+
+/** First required OBS field that is empty (scene before source), or null. */
+export function firstMissingObsField(a: ActionDef): 'scene' | 'source' | null {
+  if (a.type !== 'obs') return null
+  const need = obsRequiredFields(a.op)
+  if (need.scene && !a.scene) return 'scene'
+  if (need.source && !a.source) return 'source'
+  return null
+}
+
+export type StateSource =
+  | { kind: 'recording' }
+  | { kind: 'streaming' }
+  | { kind: 'sourceMuted'; name: string }
+  | { kind: 'scene'; name: string }
+
+/** Same grammar as `parse_state_source`: the name is everything after the FIRST `:`. */
+export function parseStateSource(s: string): StateSource | null {
+  if (s === 'obs.recording') return { kind: 'recording' }
+  if (s === 'obs.streaming') return { kind: 'streaming' }
+  const i = s.indexOf(':')
+  if (i < 0) return null
+  const kind = s.slice(0, i)
+  const name = s.slice(i + 1)
+  if (name === '') return null
+  if (kind === 'obs.sourceMuted') return { kind: 'sourceMuted', name }
+  if (kind === 'obs.scene') return { kind: 'scene', name }
+  return null
+}
+
+export type StateSourceKind = 'auto' | 'recording' | 'streaming' | 'sourceMuted' | 'scene' | 'other'
+
+/** Splits a stored `state.source` into the editor's kind + name (name may contain `:`). */
+export function stateSourceKind(source: string | null | undefined): {
+  kind: StateSourceKind
+  name: string
+} {
+  if (source == null) return { kind: 'auto', name: '' }
+  if (source === 'obs.recording') return { kind: 'recording', name: '' }
+  if (source === 'obs.streaming') return { kind: 'streaming', name: '' }
+  for (const kind of ['sourceMuted', 'scene'] as const) {
+    const prefix = `obs.${kind}:`
+    if (source.startsWith(prefix)) return { kind, name: source.slice(prefix.length) }
+  }
+  return { kind: 'other', name: source }
+}
+
+export function buildStateSource(kind: StateSourceKind, name: string): string | null {
+  switch (kind) {
+    case 'auto':
+      return null
+    case 'recording':
+      return 'obs.recording'
+    case 'streaming':
+      return 'obs.streaming'
+    case 'sourceMuted':
+      return `obs.sourceMuted:${name}`
+    case 'scene':
+      return `obs.scene:${name}`
+    case 'other':
+      return name
+  }
+}
+
+/** Drops empty fields; null when nothing is left (so the deck stores `state: null`). */
+export function normalizeState(st: StateDef): StateDef | null {
+  const out: StateDef = {}
+  if (st.source != null) out.source = st.source
+  if (st.onFace != null) out.onFace = st.onFace
+  if (st.onBg != null && st.onBg !== '') out.onBg = st.onBg
+  if (st.onLabel != null && st.onLabel !== '') out.onLabel = st.onLabel
+  return Object.keys(out).length > 0 ? out : null
+}
+
+const isHexColor = (s: string) => /^#[0-9a-fA-F]{6}$/.test(s)
+
+/** Mode a button must have after its action changed: volume locks slider, hold is hotkey-only. */
+export function modeForAction(a: ActionDef, mode: ButtonMode): ButtonMode {
+  if (a.type === 'system' && a.op === 'volume') return 'slider'
+  if (mode === 'slider') return 'tap'
+  if (mode === 'hold' && a.type !== 'hotkey') return 'tap'
+  return mode
+}
+
+function glyphReason(text: string): string | null {
+  if (!glyphFormatOk(text)) return 'it contains invisible formatting characters'
+  if (glyphLen(text) < 1 || glyphLen(text) > 4) return 'it must be 1 to 4 characters'
+  if ([...text].length > 32) return 'it is too long'
+  return null
+}
+
+function validateModeAndState(b: ButtonDef, add: (m: string) => void) {
+  const isVolume = b.action.type === 'system' && b.action.op === 'volume'
+  if (b.mode === 'slider' && !isVolume) {
+    add(`button \`${b.id}\`: slider mode requires the system volume action`)
+    return
+  }
+  if (isVolume && b.mode !== 'slider') {
+    add(`button \`${b.id}\`: the system volume action requires slider mode`)
+    return
+  }
+  const st = b.state
+  if (!st) return
+  if (st.source != null) {
+    if (b.mode === 'slider') {
+      add(`button \`${b.id}\`: a slider button cannot have a state source`)
+      return
+    }
+    if (parseStateSource(st.source) === null) {
+      add(`button \`${b.id}\`: state source \`${st.source}\` is not valid`)
+      return
+    }
+  }
+  if (st.onFace?.kind === 'glyph') {
+    const reason = glyphReason(st.onFace.text)
+    if (reason) {
+      add(`button \`${b.id}\`: glyph is not allowed: ${reason}`)
+      return
+    }
+  }
+  if (st.onBg != null && !isHexColor(st.onBg)) {
+    add(`button \`${b.id}\`: state color \`${st.onBg}\` must look like #RRGGBB`)
+  }
 }
 
 function validateAction(b: ButtonDef, pages: Map<string, PageConfig>, add: (m: string) => void) {
@@ -339,6 +493,11 @@ function validateAction(b: ButtonDef, pages: Map<string, PageConfig>, add: (m: s
       else if (a.op === 'open' && dest.parent === null) {
         add(`button \`${b.id}\`: \`open\` target \`${a.target}\` is not a folder`)
       }
+      break
+    }
+    case 'obs': {
+      const missing = firstMissingObsField(a)
+      if (missing) add(`button \`${b.id}\`: OBS action needs \`${missing}\``)
       break
     }
     default:
@@ -608,9 +767,9 @@ export function buttonFromPreset(p: Preset): ButtonDef {
     face: p.face,
     bg: p.bg,
     fg: DEFAULT_FG,
-    mode: 'tap',
+    mode: p.mode ?? 'tap',
     action: p.action,
-    state: null,
+    state: p.state ?? null,
   }
 }
 
@@ -691,6 +850,8 @@ export const ACTION_TYPES: { type: ActionDef['type']; label: string }[] = [
   { type: 'media', label: 'Media key' },
   { type: 'sound', label: 'Play sound' },
   { type: 'page', label: 'Page / folder' },
+  { type: 'obs', label: 'OBS' },
+  { type: 'system', label: 'System audio' },
 ]
 
 export function defaultAction(type: ActionDef['type'], deck: DeckConfig): ActionDef {
@@ -709,6 +870,10 @@ export function defaultAction(type: ActionDef['type'], deck: DeckConfig): Action
       return { type, hash: '', volume: 100 }
     case 'page':
       return { type, op: 'goto', target: deck.home }
+    case 'obs':
+      return { type, op: 'toggleRecord' }
+    case 'system':
+      return { type, op: 'mute' }
   }
 }
 

@@ -4,6 +4,7 @@ import {
   History,
   addPage,
   buttonFromPreset,
+  firstMissingObsField,
   canonical,
   copyButton,
   deletePage,
@@ -33,8 +34,10 @@ import {
   saveDeck,
 } from '../../lib/deckApi'
 import Alert from '../Alert'
+import AudioStatus from './AudioStatus'
 import GridEditor from './GridEditor'
 import Inspector from './Inspector'
+import ObsSettings from './ObsSettings'
 import PageTree from './PageTree'
 import PresetLibrary from './PresetLibrary'
 
@@ -53,7 +56,13 @@ export default function ButtonsPanel({
   const [saving, setSaving] = useState(false)
   const [presets, setPresets] = useState<Preset[]>([])
   const [pageId, setPageId] = useState('')
-  const [slot, setSlot] = useState<number | null>(null)
+  const [slot, setSlotRaw] = useState<number | null>(null)
+  const [focusField, setFocusField] = useState<'scene' | 'source' | null>(null)
+  // Any selection change drops a pending "focus the scene/source field" request.
+  const setSlot = useCallback((v: number | null | ((p: number | null) => number | null)) => {
+    setSlotRaw(v)
+    setFocusField(null)
+  }, [])
   const [, bump] = useState(0)
   const [history] = useState(() => new History())
 
@@ -91,7 +100,7 @@ export default function ButtonsPanel({
       setSlot(null)
       bump((n) => n + 1)
     },
-    [history],
+    [history, setSlot],
   )
 
   const load = useCallback(() => {
@@ -270,7 +279,11 @@ export default function ButtonsPanel({
       setNotice('That slot cannot hold a button (slot 0 of a folder is reserved for Back).')
     else {
       commit(next)
-      if (pageRef.current === pid) setSlot(at)
+      if (pageRef.current === pid) {
+        setSlot(at)
+        // Templates (obs-scene, …) arrive with an empty field: send the user straight to it.
+        setFocusField(firstMissingObsField(button.action))
+      }
     }
   }
 
@@ -325,6 +338,10 @@ export default function ButtonsPanel({
     'rounded bg-zinc-700 px-3 py-1 text-sm hover:bg-zinc-600 disabled:opacity-40 disabled:hover:bg-zinc-700'
   return (
     <div className="mt-4">
+      <div className="mb-3 space-y-2">
+        <ObsSettings />
+        <AudioStatus />
+      </div>
       <div className="flex flex-wrap items-center gap-2">
         <button type="button" onClick={undo} disabled={!history.canUndo} className={btn}>
           Undo
@@ -442,7 +459,8 @@ export default function ButtonsPanel({
           onGrid={(rows, cols) => apply(setGrid(cur(), page.id, rows, cols))}
         />
         <Inspector
-          key={`${page.id}:${selected?.id ?? ''}`}
+          key={`${page.id}:${selected?.id ?? ''}:${focusField ?? ''}`}
+          focusField={focusField}
           button={selected}
           deck={deck}
           slotCount={page.rows * page.cols}

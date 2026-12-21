@@ -5,8 +5,12 @@ import {
   type ActionDef,
   type DeckConfig,
   type MediaKey,
+  type ObsOp,
+  type SystemOp,
+  obsRequiredFields,
 } from '../../lib/deck'
-import { SOUND_FILTER, importSound, isMac, pickFile, runAction } from '../../lib/deckApi'
+import { SOUND_FILTER, importSound, isLinux, isMac, pickFile, runAction } from '../../lib/deckApi'
+import { obsLists, type ObsLists } from '../../lib/obsApi'
 import Alert from '../Alert'
 import HotkeyRecorder from './HotkeyRecorder'
 
@@ -19,6 +23,19 @@ const MEDIA: { key: MediaKey; label: string }[] = [
   { key: 'volDown', label: 'Volume down' },
 ]
 
+const OBS_OPS: { op: ObsOp; label: string }[] = [
+  { op: 'toggleRecord', label: 'Start / stop recording' },
+  { op: 'toggleStream', label: 'Start / stop streaming' },
+  { op: 'setScene', label: 'Switch scene' },
+  { op: 'toggleMute', label: 'Mute / unmute a source' },
+  { op: 'toggleSource', label: 'Show / hide a source in a scene' },
+]
+const SYSTEM_OPS: { op: SystemOp; label: string }[] = [
+  { op: 'volume', label: 'Volume (slider)' },
+  { op: 'mute', label: 'Mute speakers' },
+  { op: 'micMute', label: 'Mute microphone' },
+]
+
 const field = 'w-full rounded border border-zinc-700 bg-zinc-800 px-2 py-1 text-sm'
 const COUNTDOWN_S = 2
 
@@ -27,6 +44,7 @@ function RunButton({ action }: { action: ActionDef }) {
   const [count, setCount] = useState<number | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [done, setDone] = useState(false)
+  const [level, setLevel] = useState<number | null>(null)
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
 
   useEffect(() => () => clearTimeout(timer.current), [])
@@ -34,13 +52,17 @@ function RunButton({ action }: { action: ActionDef }) {
     clearTimeout(timer.current)
     setCount(null) // eslint-disable-line react-hooks/set-state-in-effect -- reset when the action changes
     setDone(false)
+    setLevel(null)
     setError(null)
   }, [action])
 
   const fire = () => {
     setCount(null)
     runAction(action)
-      .then(() => setDone(true))
+      .then((l) => {
+        setLevel(l)
+        setDone(true)
+      })
       .catch((e: unknown) => setError(String(e)))
   }
   const tick = (left: number) => {
@@ -86,10 +108,130 @@ function RunButton({ action }: { action: ActionDef }) {
       )}
       {done && count === null && (
         <p role="status" className="mt-1 text-xs text-emerald-400">
-          Done.
+          {level !== null ? `Volume: ${level}%` : 'Done.'}
         </p>
       )}
       <Alert message={error} />
+    </div>
+  )
+}
+
+function ObsFields({
+  action,
+  onChange,
+  focusField,
+}: {
+  action: Extract<ActionDef, { type: 'obs' }>
+  onChange: (a: ActionDef, coalesce?: string) => void
+  focusField?: 'scene' | 'source' | null
+}) {
+  const [lists, setLists] = useState<{ status: 'loading' | 'ready' | 'offline'; data?: ObsLists }>({
+    status: 'loading',
+  })
+  const box = useRef<HTMLDivElement>(null)
+  const focused = useRef(false)
+  useEffect(() => {
+    let active = true
+    obsLists()
+      .then((data) => active && setLists({ status: 'ready', data }))
+      .catch(() => active && setLists({ status: 'offline' }))
+    return () => {
+      active = false
+    }
+  }, [])
+  // Focus once, after the lists settled (the field swaps between input and select).
+  useEffect(() => {
+    if (!focusField || focused.current || lists.status === 'loading') return
+    focused.current = true
+    box.current?.querySelector<HTMLElement>(`[data-obs-field="${focusField}"]`)?.focus()
+  }, [focusField, lists.status])
+
+  const need = obsRequiredFields(action.op)
+  const data = lists.data
+  const scene = action.scene ?? ''
+  const source = action.source ?? ''
+  const sourceOptions = !data
+    ? []
+    : action.op === 'toggleSource'
+      ? data.items.filter((i) => i.scene === scene).map((i) => i.source)
+      : data.inputs
+
+  const pick = (
+    label: string,
+    key: 'scene' | 'source',
+    value: string,
+    options: string[],
+    disabled = false,
+  ) =>
+    data ? (
+      <select
+        aria-label={label}
+        data-obs-field={key}
+        value={value}
+        disabled={disabled}
+        onChange={(e) => onChange({ ...action, [key]: e.target.value })}
+        className={field}
+      >
+        <option value="" disabled>
+          {disabled ? 'Choose a scene first…' : `Choose a ${key}…`}
+        </option>
+        {value !== '' && !options.includes(value) && (
+          <option value={value}>{value} (not in OBS)</option>
+        )}
+        {options.map((o) => (
+          <option key={o} value={o}>
+            {o}
+          </option>
+        ))}
+      </select>
+    ) : (
+      <input
+        aria-label={label}
+        data-obs-field={key}
+        value={value}
+        placeholder={`OBS ${key} name`}
+        onChange={(e) => onChange({ ...action, [key]: e.target.value }, key)}
+        className={field}
+      />
+    )
+
+  return (
+    <div ref={box} className="space-y-2">
+      <select
+        aria-label="OBS operation"
+        value={action.op}
+        onChange={(e) => {
+          const op = e.target.value as ObsOp
+          const n = obsRequiredFields(op)
+          onChange({
+            type: 'obs',
+            op,
+            ...(n.scene ? { scene: action.scene ?? '' } : {}),
+            ...(n.source ? { source: action.source ?? '' } : {}),
+          })
+        }}
+        className={field}
+      >
+        {OBS_OPS.map((o) => (
+          <option key={o.op} value={o.op}>
+            {o.label}
+          </option>
+        ))}
+      </select>
+      {need.scene && pick('Scene', 'scene', scene, data?.scenes ?? [])}
+      {need.source &&
+        pick(
+          'Source',
+          'source',
+          source,
+          sourceOptions,
+          action.op === 'toggleSource' && data !== undefined && scene === '',
+        )}
+      {lists.status === 'offline' && (need.scene || need.source) && (
+        <p className="text-xs text-amber-300">
+          OBS is not connected, so names are typed by hand. They must match OBS exactly.
+        </p>
+      )}
     </div>
   )
 }
@@ -99,7 +241,9 @@ export default function ActionForm({
   deck,
   onChange,
   onPatchAction,
+  focusField,
 }: {
+  focusField?: 'scene' | 'source' | null
   action: ActionDef
   deck: DeckConfig
   /** Applies to the newest action of this button, for results that arrive after an await. */
@@ -257,6 +401,26 @@ export default function ActionForm({
                 className="block w-full"
               />
             </label>
+          </>
+        )}
+        {action.type === 'obs' && (
+          <ObsFields action={action} onChange={onChange} focusField={focusField} />
+        )}
+        {action.type === 'system' && (
+          <>
+            <select
+              aria-label="System operation"
+              value={action.op}
+              onChange={(e) => onChange({ type: 'system', op: e.target.value as SystemOp })}
+              className={field}
+            >
+              {SYSTEM_OPS.map((o) => (
+                <option key={o.op} value={o.op}>
+                  {o.label}
+                </option>
+              ))}
+            </select>
+            {isLinux() && <p className="text-xs text-amber-300">Not supported on this OS</p>}
           </>
         )}
         {action.type === 'page' && (
