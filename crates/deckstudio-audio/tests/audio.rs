@@ -1,4 +1,4 @@
-use deckstudio_audio::{AudioControl, AudioError, FakeAudio, SystemAudio};
+use deckstudio_audio::{AudioControl, AudioError, FakeAudio, FakeOp, SystemAudio};
 
 #[test]
 fn fake_round_trips_and_can_fail() {
@@ -22,6 +22,30 @@ fn fake_round_trips_and_can_fail() {
     fake.set_fail(false);
     assert_eq!(fake.volume().unwrap(), 100, "state survives failures");
     assert!(fake.muted().unwrap(), "a failed set does not change state");
+}
+
+#[test]
+fn fake_fails_per_operation_and_records_last_sets() {
+    let fake = FakeAudio::new();
+    assert_eq!(fake.last_set_volume(), None);
+    fake.set_volume(30).unwrap();
+    fake.set_muted(true).unwrap();
+    fake.set_mic_muted(true).unwrap();
+    assert_eq!(fake.last_set_volume(), Some(30));
+    assert_eq!(fake.last_set_muted(), Some(true));
+    assert_eq!(fake.last_set_mic_muted(), Some(true));
+
+    fake.set_op_error(FakeOp::SetVolume, Some(AudioError::NoDevice));
+    assert_eq!(fake.set_volume(80), Err(AudioError::NoDevice));
+    assert_eq!(
+        fake.last_set_volume(),
+        Some(30),
+        "failed set is not recorded"
+    );
+    assert_eq!(fake.volume().unwrap(), 30, "other operations still work");
+    fake.set_op_error(FakeOp::SetVolume, None);
+    fake.set_volume(80).unwrap();
+    assert_eq!(fake.last_set_volume(), Some(80));
 }
 
 #[test]

@@ -11,7 +11,7 @@
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Mutex;
 use std::sync::mpsc::{self, Sender};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use windows::Win32::Media::Audio::Endpoints::IAudioEndpointVolume;
 use windows::Win32::Media::Audio::{
@@ -49,6 +49,9 @@ enum Value {
 
 struct Request {
     cmd: Cmd,
+    /// The caller stops waiting at this instant; a request still queued after
+    /// it is dropped unexecuted, so a late `set` cannot surprise the user.
+    deadline: Instant,
     reply: Sender<Result<Value, AudioError>>,
 }
 
@@ -67,7 +70,11 @@ impl Backend {
         let (reply, rx) = mpsc::channel();
         {
             let mut guard = self.tx.lock().unwrap_or_else(|e| e.into_inner());
-            let request = Request { cmd, reply };
+            let request = Request {
+                cmd,
+                deadline: Instant::now() + REPLY_TIMEOUT,
+                reply,
+            };
             // A dead worker (it only ends if COM setup failed or the channel
             // broke) is replaced once.
             let mut request = Some(request);
@@ -90,7 +97,11 @@ impl Backend {
         }
         match rx.recv_timeout(REPLY_TIMEOUT) {
             Ok(result) => result,
-            Err(_) => Err(AudioError::Backend("timeout".into())),
+            Err(mpsc::RecvTimeoutError::Timeout) => Err(AudioError::Backend("timeout".into())),
+            // The worker ended (COM init failed); the next call respawns it.
+            Err(mpsc::RecvTimeoutError::Disconnected) => {
+                Err(AudioError::Backend("audio thread stopped".into()))
+            }
         }
     }
 
@@ -161,20 +172,23 @@ impl Drop for ComGuard {
 fn worker(rx: mpsc::Receiver<Request>) {
     // SAFETY: plain FFI call on a thread that has not initialized COM yet.
     let init = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
-    let _guard = if init.is_ok() { Some(ComGuard) } else { None };
     if init.is_err() {
+        // Leaving drops `rx`: pending and future sends fail, and `call`
+        // spawns a fresh worker (which retries COM) on the next command.
         tracing::error!("CoInitializeEx failed: {init:?}");
+        return;
     }
+    let _guard = ComGuard;
     while let Ok(req) = rx.recv() {
-        let result = if init.is_err() {
-            Err(AudioError::Backend("COM initialization failed".into()))
-        } else {
-            match catch_unwind(AssertUnwindSafe(|| execute(req.cmd))) {
-                Ok(r) => r,
-                Err(_) => {
-                    tracing::error!("panic while handling an audio command");
-                    Err(AudioError::Backend("internal error".into()))
-                }
+        if Instant::now() >= req.deadline {
+            tracing::debug!("dropping an audio command that waited past its deadline");
+            continue; // the caller already got a timeout
+        }
+        let result = match catch_unwind(AssertUnwindSafe(|| execute(req.cmd))) {
+            Ok(r) => r,
+            Err(_) => {
+                tracing::error!("panic while handling an audio command");
+                Err(AudioError::Backend("internal error".into()))
             }
         };
         let _ = req.reply.send(result);
@@ -183,10 +197,10 @@ fn worker(rx: mpsc::Receiver<Request>) {
 
 /// A default endpoint's volume interface and device id. The id lets the mic
 /// code skip the second device when `eConsole` and `eCommunications` are the
-/// same one.
+/// same one; `None` (unreadable id) counts as a different device.
 struct Endpoint {
     volume: IAudioEndpointVolume,
-    id: String,
+    id: Option<String>,
 }
 
 fn map_err(e: windows::core::Error) -> AudioError {
@@ -208,7 +222,7 @@ fn endpoint(flow: EDataFlow, role: ERole) -> Result<Endpoint, AudioError> {
             .GetDefaultAudioEndpoint(flow, role)
             .map_err(map_err)?;
         let raw = device.GetId().map_err(map_err)?;
-        let id = raw.to_string().unwrap_or_default();
+        let id = raw.to_string().ok();
         // SAFETY: `GetId` documents the string as CoTaskMem-allocated and
         // owned by the caller; `raw` is not used afterwards.
         CoTaskMemFree(Some(raw.0.cast_const().cast()));
@@ -255,14 +269,31 @@ fn execute(cmd: Cmd) -> Result<Value, AudioError> {
         }
         Cmd::SetMicMuted(m) => {
             let console = endpoint(eCapture, eConsole)?;
-            // Communications apps (Teams, Zoom) follow their own default; a
-            // missing one is not an error.
-            let comms = endpoint(eCapture, eCommunications)
-                .ok()
-                .filter(|c| c.id != console.id);
-            for ep in std::iter::once(&console).chain(comms.as_ref()) {
+            // Communications apps (Teams, Zoom) follow their own default. No
+            // such device is fine; any other failure aborts before changes.
+            let comms = match endpoint(eCapture, eCommunications) {
+                Ok(c) if c.id.is_some() && c.id == console.id => None,
+                Ok(c) => Some(c),
+                Err(AudioError::NoDevice) => None,
+                Err(e) => {
+                    tracing::warn!("cannot resolve the communications microphone: {e}");
+                    return Err(e);
+                }
+            };
+            // SAFETY: live interface owned by `console`.
+            let before = unsafe { console.volume.GetMute() }
+                .map_err(map_err)?
+                .as_bool();
+            // SAFETY: live interface; a null event context is allowed.
+            unsafe { console.volume.SetMute(m, std::ptr::null()) }.map_err(map_err)?;
+            if let Some(comms) = comms {
                 // SAFETY: live interface; a null event context is allowed.
-                unsafe { ep.volume.SetMute(m, std::ptr::null()) }.map_err(map_err)?;
+                if let Err(e) = unsafe { comms.volume.SetMute(m, std::ptr::null()) } {
+                    // Do not leave only one of the two microphones changed.
+                    // SAFETY: live interface; a null event context is allowed.
+                    let _ = unsafe { console.volume.SetMute(before, std::ptr::null()) };
+                    return Err(map_err(e));
+                }
             }
             Ok(Value::Done)
         }

@@ -4,6 +4,7 @@
 //! backend (Windows Core Audio, macOS `osascript`, unsupported elsewhere) and
 //! [`FakeAudio`] is an in-memory stand-in for tests of other crates.
 
+use std::collections::HashMap;
 use std::sync::Mutex;
 
 use thiserror::Error;
@@ -11,12 +12,12 @@ use thiserror::Error;
 #[cfg(target_os = "macos")]
 mod macos;
 #[cfg(windows)]
-mod windows;
+mod win_core_audio;
 
 #[cfg(target_os = "macos")]
 use macos as backend;
 #[cfg(windows)]
-use windows as backend;
+use win_core_audio as backend;
 
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum AudioError {
@@ -108,15 +109,32 @@ impl AudioControl for SystemAudio {
 
 // ------------------------------------------------------------------- fake
 
+/// One [`AudioControl`] operation, for [`FakeAudio::set_op_error`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum FakeOp {
+    Volume,
+    SetVolume,
+    Muted,
+    SetMuted,
+    MicMuted,
+    SetMicMuted,
+}
+
 struct FakeState {
     volume: u8,
     muted: bool,
     mic_muted: bool,
     error: Option<AudioError>,
+    op_errors: HashMap<FakeOp, AudioError>,
+    last_set_volume: Option<u8>,
+    last_set_muted: Option<bool>,
+    last_set_mic_muted: Option<bool>,
 }
 
 /// In-memory [`AudioControl`] for tests. Starts at volume 50, nothing muted.
-/// While an error is set, every call fails and the state stays untouched.
+/// While an error is set (for everything, or for one [`FakeOp`]) the call
+/// fails and the state stays untouched. Successful `set_*` calls are
+/// recorded (`last_set_*`) so tests can tell "never called" from "called".
 pub struct FakeAudio {
     state: Mutex<FakeState>,
 }
@@ -129,6 +147,10 @@ impl FakeAudio {
                 muted: false,
                 mic_muted: false,
                 error: None,
+                op_errors: HashMap::new(),
+                last_set_volume: None,
+                last_set_muted: None,
+                last_set_mic_muted: None,
             }),
         }
     }
@@ -143,21 +165,43 @@ impl FakeAudio {
         self.lock().error = error;
     }
 
+    /// Makes only `op` fail with this error, or works again for `None`.
+    pub fn set_op_error(&self, op: FakeOp, error: Option<AudioError>) {
+        let mut s = self.lock();
+        match error {
+            Some(e) => s.op_errors.insert(op, e),
+            None => s.op_errors.remove(&op),
+        };
+    }
+
+    /// Last volume a `set_volume` call stored (already clamped).
+    pub fn last_set_volume(&self) -> Option<u8> {
+        self.lock().last_set_volume
+    }
+
+    pub fn last_set_muted(&self) -> Option<bool> {
+        self.lock().last_set_muted
+    }
+
+    pub fn last_set_mic_muted(&self) -> Option<bool> {
+        self.lock().last_set_mic_muted
+    }
+
     fn lock(&self) -> std::sync::MutexGuard<'_, FakeState> {
         self.state.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    fn read<T>(&self, f: impl FnOnce(&FakeState) -> T) -> Result<T, AudioError> {
+    fn read<T>(&self, op: FakeOp, f: impl FnOnce(&FakeState) -> T) -> Result<T, AudioError> {
         let s = self.lock();
-        match &s.error {
+        match s.error.as_ref().or_else(|| s.op_errors.get(&op)) {
             Some(e) => Err(e.clone()),
             None => Ok(f(&s)),
         }
     }
 
-    fn write(&self, f: impl FnOnce(&mut FakeState)) -> Result<(), AudioError> {
+    fn write(&self, op: FakeOp, f: impl FnOnce(&mut FakeState)) -> Result<(), AudioError> {
         let mut s = self.lock();
-        match &s.error {
+        match s.error.as_ref().or_else(|| s.op_errors.get(&op)) {
             Some(e) => Err(e.clone()),
             None => {
                 f(&mut s);
@@ -175,22 +219,31 @@ impl Default for FakeAudio {
 
 impl AudioControl for FakeAudio {
     fn volume(&self) -> Result<u8, AudioError> {
-        self.read(|s| s.volume)
+        self.read(FakeOp::Volume, |s| s.volume)
     }
     fn set_volume(&self, v: u8) -> Result<(), AudioError> {
-        self.write(|s| s.volume = v.min(100))
+        self.write(FakeOp::SetVolume, |s| {
+            s.volume = v.min(100);
+            s.last_set_volume = Some(s.volume);
+        })
     }
     fn muted(&self) -> Result<bool, AudioError> {
-        self.read(|s| s.muted)
+        self.read(FakeOp::Muted, |s| s.muted)
     }
     fn set_muted(&self, m: bool) -> Result<(), AudioError> {
-        self.write(|s| s.muted = m)
+        self.write(FakeOp::SetMuted, |s| {
+            s.muted = m;
+            s.last_set_muted = Some(m);
+        })
     }
     fn mic_muted(&self) -> Result<bool, AudioError> {
-        self.read(|s| s.mic_muted)
+        self.read(FakeOp::MicMuted, |s| s.mic_muted)
     }
     fn set_mic_muted(&self, m: bool) -> Result<(), AudioError> {
-        self.write(|s| s.mic_muted = m)
+        self.write(FakeOp::SetMicMuted, |s| {
+            s.mic_muted = m;
+            s.last_set_mic_muted = Some(m);
+        })
     }
 }
 
