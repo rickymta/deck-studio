@@ -61,6 +61,10 @@ Phần này gồm hai đợt, cùng một thiết kế:
 
 ## 3. Ràng buộc
 
+- **Hệ điều hành chính là Windows** (người dùng chốt 2026-12-21). Mọi hành động, mẫu và kiểm thử tay ưu tiên Windows.
+  macOS được hỗ trợ ở mức "dùng được" (đã có quyền Accessibility, `launch`/`url`/`sound`/`hotkey` chạy được); phím
+  media và âm lượng trên macOS để sau (nút `media` trên macOS báo không hỗ trợ trong UI và không làm gì).
+
 - Giữ mọi ràng buộc hiện có:
   - minSdk 21, không AndroidX;
   - Rust `rust-version = "1.90"`, `unsafe_code = "forbid"`;
