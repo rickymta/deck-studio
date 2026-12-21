@@ -54,4 +54,22 @@ class BatteryMonitorTest {
         listOf(25, 20, 19, 18).forEach { m.onReading(it, false) }
         assertEquals(listOf(AlertRules.batteryTextPhone(20)), notified)
     }
+
+    @Test fun restoredWarnedStateDoesNotWarnAgain() {
+        val kv = HashMap<String, Pair<Boolean, Boolean>>()
+        fun m(initial: Pair<Boolean, Boolean>) = BatteryMonitor(
+            settings = { Alerts() },
+            notify = { t, b -> notified += t to b },
+            send = { p, c -> sent += p to c; sendOk },
+            watch = BatteryWatch(initial.first, initial.second) { f, s -> kv["w"] = f to s },
+        )
+        m(false to false).onReading(18, false)
+        assertEquals(1, notified.size)
+        // A recreated activity restores the persisted flags and stays quiet at the same level.
+        m(kv.getValue("w")).onReading(18, false)
+        assertEquals(1, notified.size)
+        // Charging resets the persisted state.
+        m(kv.getValue("w")).onReading(18, true)
+        assertEquals(false to false, kv["w"])
+    }
 }

@@ -62,8 +62,18 @@ class ReminderStore(private val kv: KeyValue) {
         kv.putString(FIRED, Protocol.json.encodeToString(stringList, s.sorted()))
     }
 
+    /** Low-battery warnings already shown (first, second); kept until the phone charges. */
+    fun batteryWarned(): Pair<Boolean, Boolean> {
+        val v = kv.getString(BATTERY_WARNED) ?: return false to false
+        return (v == "1" || v == "2") to (v == "2")
+    }
+
+    fun saveBatteryWarned(first: Boolean, second: Boolean) {
+        kv.putString(BATTERY_WARNED, if (second) "2" else if (first) "1" else null)
+    }
+
     fun wipe() {
-        kv.putAll(arrayOf(AGENT_ID, TODOS, ALERTS, FIRED).associateWith { null })
+        kv.putAll(arrayOf(AGENT_ID, TODOS, ALERTS, FIRED, BATTERY_WARNED).associateWith { null })
     }
 
     /** Whether the notification permission prompt was already shown; survives [wipe]. */
@@ -97,6 +107,7 @@ class ReminderStore(private val kv: KeyValue) {
         private const val TODOS = "todos"
         private const val ALERTS = "alerts"
         private const val FIRED = "fired"
+        private const val BATTERY_WARNED = "batteryWarned"
         private const val NOTIF_ASKED = "notifAsked"
 
         fun of(context: Context): ReminderStore =

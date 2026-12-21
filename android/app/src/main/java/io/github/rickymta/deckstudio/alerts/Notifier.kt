@@ -53,6 +53,7 @@ object Notifier {
             .setStyle(Notification.BigTextStyle().bigText(body))
             .setContentIntent(tap)
             .setAutoCancel(true)
+            .setOnlyAlertOnce(true)
             .build()
         try {
             nm.notify(id, n)

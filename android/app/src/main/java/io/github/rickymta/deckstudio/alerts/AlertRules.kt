@@ -20,32 +20,41 @@ data class Firing(
 
 enum class BatteryAlert { First, Second }
 
-/** Per-phone low-battery state. State is updated even when alerts are off. */
-class BatteryWatch {
-    private var warnedFirst = false
-    private var warnedSecond = false
+/**
+ * Per-phone low-battery state. State is updated even when alerts are off. [onChange] is called with
+ * (warnedFirst, warnedSecond) whenever the flags change, so the caller can persist them.
+ */
+class BatteryWatch(
+    warnedFirst: Boolean = false,
+    warnedSecond: Boolean = false,
+    private val onChange: (Boolean, Boolean) -> Unit = { _, _ -> },
+) {
+    private var warnedFirst = warnedFirst
+    private var warnedSecond = warnedSecond
+
+    private fun set(first: Boolean, second: Boolean) {
+        if (first == warnedFirst && second == warnedSecond) return
+        warnedFirst = first
+        warnedSecond = second
+        onChange(first, second)
+    }
 
     fun onReading(pct: Int, charging: Boolean, s: Alerts): BatteryAlert? {
         val alert: BatteryAlert? = when {
             charging -> {
-                warnedFirst = false
-                warnedSecond = false
+                set(false, false)
                 null
             }
             pct <= s.batterySecond && !warnedSecond -> {
-                warnedFirst = true
-                warnedSecond = true
+                set(true, true)
                 BatteryAlert.Second
             }
             pct <= s.batteryFirst && !warnedFirst -> {
-                warnedFirst = true
+                set(true, warnedSecond)
                 BatteryAlert.First
             }
             else -> {
-                if (pct > s.batteryFirst) {
-                    warnedFirst = false
-                    warnedSecond = false
-                }
+                if (pct > s.batteryFirst) set(false, false)
                 null
             }
         }

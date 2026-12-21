@@ -24,6 +24,7 @@ import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
 import io.github.rickymta.deckstudio.alerts.BatteryMonitor
+import io.github.rickymta.deckstudio.alerts.BatteryWatch
 import io.github.rickymta.deckstudio.alerts.Notifier
 import io.github.rickymta.deckstudio.alerts.ReminderStore
 import io.github.rickymta.deckstudio.alerts.Reminders
@@ -240,6 +241,10 @@ class DeckActivity : Activity() {
             settings = { ReminderStore.of(this).alerts() },
             notify = { title, body -> Notifier.battery(this, title, body) },
             send = { pct, charging -> welcomed && conn?.battery(pct, charging) == true },
+            // Persisted, so recreating the activity or the process does not warn again.
+            watch = ReminderStore.of(this).batteryWarned().let { (first, second) ->
+                BatteryWatch(first, second) { f, s -> ReminderStore.of(this).saveBatteryWarned(f, s) }
+            },
         )
         registerReceiver(batteryReceiver, IntentFilter(Intent.ACTION_BATTERY_CHANGED))?.let(::onBatteryIntent)
         loop = ReconnectLoop(
@@ -509,6 +514,8 @@ class DeckActivity : Activity() {
         when {
             pairingAttempt -> showTerminal(getString(R.string.pairing_failed, code), Action.ScanAgain)
             code == "unknownDevice" || code == "authFailed" -> {
+                // This phone is no longer paired: stop reminders from the old agent's data.
+                Reminders.forget(this)
                 val name = store.load()?.agentName ?: getString(R.string.unnamed_agent)
                 showTerminal(getString(R.string.no_longer_paired, name), Action.PairAgain)
             }
@@ -533,7 +540,10 @@ class DeckActivity : Activity() {
                 actionBtn.setText(R.string.pair_again)
                 // Keep the stored agent: a successful re-pairing replaces it, and an attacker's
                 // "unknownDevice" must not be able to wipe a still-valid token.
-                actionBtn.setOnClickListener { finish() }
+                actionBtn.setOnClickListener {
+                    Reminders.forget(this)
+                    finish()
+                }
             }
             Action.ScanAgain -> {
                 actionBtn.setText(R.string.scan_again)

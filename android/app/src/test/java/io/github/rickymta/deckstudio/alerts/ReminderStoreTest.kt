@@ -77,6 +77,22 @@ class ReminderStoreTest {
     }
 
     @Test
+    fun batteryWarnedPersistsAndWipes() {
+        val kv = MemoryKeyValue()
+        val a = ReminderStore(kv)
+        assertEquals(false to false, a.batteryWarned())
+        a.saveBatteryWarned(true, false)
+        assertEquals(true to false, ReminderStore(kv).batteryWarned())
+        a.saveBatteryWarned(true, true)
+        assertEquals(true to true, ReminderStore(kv).batteryWarned())
+        a.saveBatteryWarned(false, false)
+        assertEquals(false to false, ReminderStore(kv).batteryWarned())
+        a.saveBatteryWarned(true, true)
+        a.wipe()
+        assertEquals(false to false, a.batteryWarned())
+    }
+
+    @Test
     fun wipeClearsAll() {
         val s = ReminderStore(MemoryKeyValue())
         s.saveAgenda("A", listOf(todo("1")))

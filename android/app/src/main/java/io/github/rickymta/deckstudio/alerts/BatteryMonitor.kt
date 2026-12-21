@@ -10,8 +10,8 @@ class BatteryMonitor(
     private val settings: () -> Alerts,
     private val notify: (String, String) -> Unit,
     private val send: (Int, Boolean) -> Boolean,
+    private val watch: BatteryWatch = BatteryWatch(),
 ) {
-    private val watch = BatteryWatch()
     private var latest: Pair<Int, Boolean>? = null
     private var lastSent: Pair<Int, Boolean>? = null
 
