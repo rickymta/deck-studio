@@ -1,0 +1,7 @@
+{
+  "results": [
+    {"id": 1581130, "name": "Hà Nội", "latitude": 21.0245, "longitude": 105.84117, "country": "Vietnam", "country_code": "VN", "admin1": "Hà Nội", "timezone": "Asia/Bangkok"},
+    {"id": 1, "name": "Hanoi", "latitude": 20.5, "longitude": 105.0, "country": "Vietnam", "timezone": "Asia/Ho_Chi_Minh"}
+  ],
+  "generationtime_ms": 0.5
+}
