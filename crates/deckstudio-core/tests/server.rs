@@ -1096,7 +1096,11 @@ async fn subscribe(s: &mut Session, on: bool) {
 #[tokio::test]
 async fn after_layout_session_gets_slides_weather_agenda() {
     let h = start().await;
-    let todo = h.state.dashboard().add_todo("Buy milk", "", None).unwrap();
+    let todo = h
+        .state
+        .dashboard()
+        .add_todo("Buy milk", "", None, None)
+        .unwrap();
     h.state.publish_weather(weather(21.0));
     let phone = h.pair_phone("dev1").await;
     let mut s = phone.authenticate(connect(&h.url).await).await;
@@ -1190,7 +1194,11 @@ async fn subscribe_sends_history_once() {
 #[tokio::test]
 async fn todo_set_broadcasts_agenda_to_all_sessions() {
     let h = start().await;
-    let todo = h.state.dashboard().add_todo("Task", "", None).unwrap();
+    let todo = h
+        .state
+        .dashboard()
+        .add_todo("Task", "", None, None)
+        .unwrap();
     let (_a, mut a) = h.login("dev1").await;
     let (_b, mut b) = h.login("dev2").await;
     a.send(&ClientMessage::TodoSet {

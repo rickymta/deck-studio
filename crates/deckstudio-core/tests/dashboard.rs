@@ -2,7 +2,7 @@ use deckstudio_core::dashboard::{
     DashboardError, DashboardEvent, DashboardStore, SavedPlace, SlideSetting,
 };
 use deckstudio_core::devices::StoreError;
-use deckstudio_core::protocol::SlideId;
+use deckstudio_core::protocol::{AlertSettings, SlideId};
 
 fn place() -> SavedPlace {
     SavedPlace {
@@ -41,13 +41,13 @@ fn add_update_done_remove_todo_roundtrip_persists() {
     let s = DashboardStore::load_or_create(path.clone()).unwrap();
     s.set_place(Some(place())).unwrap();
     let a = s
-        .add_todo("  Buy milk ", "2L", Some("2026-12-31".into()))
+        .add_todo("  Buy milk ", "2L", Some("2026-12-31".into()), None)
         .unwrap();
-    let b = s.add_todo("Call", "", None).unwrap();
+    let b = s.add_todo("Call", "", None, None).unwrap();
     assert_eq!(a.title, "Buy milk");
     assert_ne!(a.id, b.id);
     assert!(b.order > a.order);
-    let a2 = s.update_todo(&a.id, "Buy bread", "1", None).unwrap();
+    let a2 = s.update_todo(&a.id, "Buy bread", "1", None, None).unwrap();
     assert_eq!(a2.title, "Buy bread");
     assert_eq!(a2.due, None);
     s.set_done(&b.id, true).unwrap();
@@ -65,24 +65,24 @@ fn add_update_done_remove_todo_roundtrip_persists() {
 fn title_validation() {
     let s = DashboardStore::in_memory();
     assert!(matches!(
-        s.add_todo("   ", "", None),
+        s.add_todo("   ", "", None, None),
         Err(DashboardError::Invalid(_))
     ));
     assert!(matches!(
-        s.add_todo(&"a".repeat(201), "", None),
+        s.add_todo(&"a".repeat(201), "", None, None),
         Err(DashboardError::Invalid(_))
     ));
-    assert!(s.add_todo(&"a".repeat(200), "", None).is_ok());
+    assert!(s.add_todo(&"a".repeat(200), "", None, None).is_ok());
     // 200 multi-byte chars are fine (chars, not bytes)
-    assert!(s.add_todo(&"ệ".repeat(200), "", None).is_ok());
+    assert!(s.add_todo(&"ệ".repeat(200), "", None, None).is_ok());
     assert!(matches!(
-        s.add_todo("x", &"n".repeat(1001), None),
+        s.add_todo("x", &"n".repeat(1001), None, None),
         Err(DashboardError::Invalid(_))
     ));
-    assert!(s.add_todo("x", &"n".repeat(1000), None).is_ok());
+    assert!(s.add_todo("x", &"n".repeat(1000), None, None).is_ok());
     let t = s.todos()[0].clone();
     assert!(matches!(
-        s.update_todo(&t.id, " ", "", None),
+        s.update_todo(&t.id, " ", "", None, None),
         Err(DashboardError::Invalid(_))
     ));
 }
@@ -90,8 +90,8 @@ fn title_validation() {
 #[test]
 fn due_must_be_yyyy_mm_dd() {
     let s = DashboardStore::in_memory();
-    assert!(s.add_todo("a", "", Some("2026-12-31".into())).is_ok());
-    assert!(s.add_todo("a", "", Some("2028-02-29".into())).is_ok());
+    assert!(s.add_todo("a", "", Some("2026-12-31".into()), None).is_ok());
+    assert!(s.add_todo("a", "", Some("2028-02-29".into()), None).is_ok());
     for bad in [
         "31/12",
         "2026-02-30",
@@ -107,7 +107,7 @@ fn due_must_be_yyyy_mm_dd() {
     ] {
         assert!(
             matches!(
-                s.add_todo("a", "", Some(bad.into())),
+                s.add_todo("a", "", Some(bad.into()), None),
                 Err(DashboardError::Invalid(_))
             ),
             "{bad:?} should be invalid"
@@ -118,9 +118,9 @@ fn due_must_be_yyyy_mm_dd() {
 #[test]
 fn reorder_requires_exact_permutation() {
     let s = DashboardStore::in_memory();
-    let a = s.add_todo("a", "", None).unwrap().id;
-    let b = s.add_todo("b", "", None).unwrap().id;
-    let c = s.add_todo("c", "", None).unwrap().id;
+    let a = s.add_todo("a", "", None, None).unwrap().id;
+    let b = s.add_todo("b", "", None, None).unwrap().id;
+    let c = s.add_todo("c", "", None, None).unwrap().id;
     s.reorder_todos(&[c.clone(), a.clone(), b.clone()]).unwrap();
     let ids: Vec<_> = s.todos().into_iter().map(|t| t.id).collect();
     assert_eq!(ids, vec![c.clone(), a.clone(), b.clone()]);
@@ -215,9 +215,9 @@ fn mutations_emit_events() {
     assert_eq!(rx.try_recv().unwrap(), DashboardEvent::Place);
     s.set_slides(all([true, false, true])).unwrap();
     assert_eq!(rx.try_recv().unwrap(), DashboardEvent::Slides);
-    let t = s.add_todo("a", "", None).unwrap();
+    let t = s.add_todo("a", "", None, None).unwrap();
     assert_eq!(rx.try_recv().unwrap(), DashboardEvent::Agenda);
-    s.update_todo(&t.id, "b", "", None).unwrap();
+    s.update_todo(&t.id, "b", "", None, None).unwrap();
     assert_eq!(rx.try_recv().unwrap(), DashboardEvent::Agenda);
     s.set_done(&t.id, true).unwrap();
     assert_eq!(rx.try_recv().unwrap(), DashboardEvent::Agenda);
@@ -226,21 +226,21 @@ fn mutations_emit_events() {
     s.remove_todo(&t.id).unwrap();
     assert_eq!(rx.try_recv().unwrap(), DashboardEvent::Agenda);
     // failed mutation emits nothing
-    let _ = s.add_todo("", "", None);
+    let _ = s.add_todo("", "", None, None);
     assert!(rx.try_recv().is_err());
 }
 
 #[test]
 fn no_receivers_does_not_fail() {
     let s = DashboardStore::in_memory();
-    s.add_todo("a", "", None).unwrap();
+    s.add_todo("a", "", None, None).unwrap();
 }
 
 #[test]
 fn unknown_id_is_not_found() {
     let s = DashboardStore::in_memory();
     assert!(matches!(
-        s.update_todo("nope", "a", "", None),
+        s.update_todo("nope", "a", "", None, None),
         Err(DashboardError::NotFound)
     ));
     assert!(matches!(
@@ -339,4 +339,110 @@ fn migration_survives_unwritable_dir() {
     let s = DashboardStore::load_or_create(path.clone()).unwrap();
     assert_eq!(s.slides().len(), 3);
     assert_eq!(std::fs::read_to_string(&path).unwrap(), OLD_FOUR);
+}
+
+fn invalid(r: Result<impl std::fmt::Debug, DashboardError>) -> String {
+    match r {
+        Err(DashboardError::Invalid(m)) => m,
+        other => panic!("expected Invalid, got {other:?}"),
+    }
+}
+
+#[test]
+fn due_time_roundtrip_and_validation() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("dashboard.json");
+    let s = DashboardStore::load_or_create(path.clone()).unwrap();
+    let t = s
+        .add_todo("a", "", Some("2026-12-31".into()), Some("14:30".into()))
+        .unwrap();
+    assert_eq!(t.due_time.as_deref(), Some("14:30"));
+    for ok in ["00:00", "23:59"] {
+        assert!(
+            s.add_todo("a", "", Some("2026-12-31".into()), Some(ok.into()))
+                .is_ok()
+        );
+    }
+    let reloaded = DashboardStore::load_or_create(path).unwrap();
+    assert_eq!(reloaded.todos()[0].due_time.as_deref(), Some("14:30"));
+
+    for bad in ["24:00", "9:05", "09:5", "ab:cd"] {
+        assert_eq!(
+            invalid(s.add_todo("a", "", Some("2026-12-31".into()), Some(bad.into()))),
+            "dueTime must be HH:MM (00:00–23:59)"
+        );
+        assert_eq!(
+            invalid(s.update_todo(&t.id, "a", "", Some("2026-12-31".into()), Some(bad.into()))),
+            "dueTime must be HH:MM (00:00–23:59)"
+        );
+    }
+    assert_eq!(
+        invalid(s.add_todo("a", "", None, Some("09:00".into()))),
+        "dueTime needs a due date"
+    );
+    assert_eq!(
+        invalid(s.update_todo(&t.id, "a", "", None, Some("09:00".into()))),
+        "dueTime needs a due date"
+    );
+    let u = s
+        .update_todo(&t.id, "a", "", Some("2027-01-01".into()), None)
+        .unwrap();
+    assert_eq!(u.due_time, None);
+}
+
+fn alerts(lead: u16, day: &str, first: u8, second: u8) -> AlertSettings {
+    AlertSettings {
+        lead_minutes: lead,
+        day_time: day.into(),
+        battery_first: first,
+        battery_second: second,
+        ..AlertSettings::default()
+    }
+}
+
+#[test]
+fn alerts_default_set_and_persist() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("dashboard.json");
+    let s = DashboardStore::load_or_create(path.clone()).unwrap();
+    assert_eq!(s.alerts(), AlertSettings::default());
+    let mut rx = s.subscribe();
+    let a = alerts(60, "07:30", 30, 15);
+    s.set_alerts(a.clone()).unwrap();
+    assert_eq!(rx.try_recv().unwrap(), DashboardEvent::Alerts);
+    assert_eq!(s.alerts(), a);
+    let reloaded = DashboardStore::load_or_create(path).unwrap();
+    assert_eq!(reloaded.alerts(), a);
+}
+
+#[test]
+fn alerts_validation() {
+    let s = DashboardStore::in_memory();
+    let lead = "leadMinutes must be one of 5, 15, 30, 60, 120";
+    let day = "dayTime must be HH:MM";
+    let bat = "battery levels must satisfy 5 ≤ warn again < warn at ≤ 50";
+    for (bad, msg) in [
+        (alerts(10, "09:00", 20, 10), lead),
+        (alerts(30, "7:30", 20, 10), day),
+        (alerts(30, "09:00", 20, 20), bat),
+        (alerts(30, "09:00", 51, 10), bat),
+        (alerts(30, "09:00", 20, 4), bat),
+    ] {
+        assert_eq!(invalid(s.set_alerts(bad)), msg);
+        assert_eq!(s.alerts(), AlertSettings::default());
+    }
+}
+
+#[test]
+fn loads_file_without_alerts_with_defaults() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("dashboard.json");
+    std::fs::write(
+        &path,
+        r#"{"version":1,"place":null,"slides":[{"id":"details","enabled":true},{"id":"deck","enabled":true},{"id":"agenda","enabled":true}],"todos":[{"id":"t1","title":"x","note":"","due":"2026-12-31","done":false,"order":0}]}"#,
+    )
+    .unwrap();
+    let s = DashboardStore::load_or_create(path).unwrap();
+    assert_eq!(s.alerts(), AlertSettings::default());
+    assert_eq!(s.todos()[0].due_time, None);
 }

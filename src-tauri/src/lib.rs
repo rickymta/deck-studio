@@ -264,7 +264,7 @@ fn forward_dashboard_events(app: tauri::AppHandle, state: &AgentState) {
                 Ok(event) => dashboard_cmd::event_payload(&event),
                 // Missed some events: tell the UI to refresh everything it shows.
                 Err(RecvError::Lagged(_)) => {
-                    for kind in ["agenda", "slides", "place"] {
+                    for kind in ["agenda", "slides", "place", "alerts"] {
                         let _ = app.emit("dashboard-changed", serde_json::json!({ "kind": kind }));
                     }
                     continue;

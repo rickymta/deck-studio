@@ -173,7 +173,7 @@ pub(super) async fn session_loop<I, O>(
             ev = dash.recv(), if dash_open => match ev {
                 Ok(DashboardEvent::Agenda) => out.push(agenda_message(state)),
                 Ok(DashboardEvent::Slides) => out.push(slides_message(state)),
-                Ok(DashboardEvent::Place) => {}
+                Ok(DashboardEvent::Place | DashboardEvent::Alerts) => {}
                 // Missed some events: the current state covers them all.
                 Err(broadcast::error::RecvError::Lagged(_)) => {
                     out.push(slides_message(state));

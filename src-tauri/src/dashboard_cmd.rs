@@ -41,6 +41,7 @@ pub fn event_payload(event: &DashboardEvent) -> Value {
         DashboardEvent::Agenda => "agenda",
         DashboardEvent::Slides => "slides",
         DashboardEvent::Place => "place",
+        DashboardEvent::Alerts => "alerts",
     };
     json!({ "kind": kind })
 }
@@ -107,10 +108,11 @@ pub fn add_todo(
     title: String,
     note: String,
     due: Option<String>,
+    due_time: Option<String>,
 ) -> Result<Todo, String> {
     running(&agent)?
         .dashboard()
-        .add_todo(&title, &note, due)
+        .add_todo(&title, &note, due, due_time)
         .map_err(err)
 }
 
@@ -121,10 +123,11 @@ pub fn update_todo(
     title: String,
     note: String,
     due: Option<String>,
+    due_time: Option<String>,
 ) -> Result<Todo, String> {
     running(&agent)?
         .dashboard()
-        .update_todo(&id, &title, &note, due)
+        .update_todo(&id, &title, &note, due, due_time)
         .map_err(err)
 }
 
@@ -176,6 +179,10 @@ mod tests {
         assert_eq!(
             event_payload(&DashboardEvent::Place),
             json!({"kind": "place"})
+        );
+        assert_eq!(
+            event_payload(&DashboardEvent::Alerts),
+            json!({"kind": "alerts"})
         );
         assert_eq!(weather_payload(), json!({"kind": "weather"}));
     }
