@@ -17,7 +17,7 @@ class FixturesTest {
         val dir = File(javaClass.classLoader!!.getResource("client.hello.json")!!.toURI()).parentFile!!
         val files = dir.listFiles { f -> f.name.endsWith(".json") }!!.sortedBy { it.name }
         assertTrue("crypto.vectors.json" in files.map { it.name })
-        assertEquals(23, files.size)
+        assertEquals(25, files.size)
         for (f in files) {
             if (f.name == "crypto.vectors.json") continue // not a message; see SessionCryptoTest
             val text = f.readText()
