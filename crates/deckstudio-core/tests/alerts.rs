@@ -174,16 +174,12 @@ fn points_follow_the_todo_shape() {
 #[test]
 fn prune_drops_gone_and_expired() {
     let s = AlertSettings::default();
-    let todos = vec![
-        todo("a", Some("2026-12-23"), None, false),
-        todo("done", Some("2026-12-23"), None, true),
-    ];
+    let todos = vec![todo("a", Some("2026-12-23"), None, false)];
     let fired: HashSet<String> = [
         "a|2026-12-23||dayBefore",
         "a|2026-12-23||dueDay",
         "a|2026-12-20||dueDay", // old date: no longer a current point
         "gone|2026-12-23||dueDay",
-        "done|2026-12-23||dueDay",
     ]
     .iter()
     .map(|s| s.to_string())
@@ -230,4 +226,39 @@ fn battery_texts() {
             "Plug in your phone to keep the deck running.".into()
         )
     );
+}
+
+fn keys(list: &[&str]) -> HashSet<String> {
+    list.iter().map(|s| s.to_string()).collect()
+}
+
+#[test]
+fn prune_keeps_keys_of_done_todo_until_deadline() {
+    let s = AlertSettings::default();
+    let todos = vec![todo("a", Some("2026-12-23"), None, true)];
+    let fired = keys(&["a|2026-12-23||dayBefore", "a|2026-12-23||dueDay"]);
+    let now = local_minute(2026, 12, 23, 10, 0);
+    assert_eq!(prune_fired(&fired, &todos, &s, now), fired);
+    let after = local_minute(2026, 12, 24, 0, 0);
+    assert!(prune_fired(&fired, &todos, &s, after).is_empty());
+    // Timed: kept through the 15-min grace, dropped after.
+    let timed = vec![todo("t", Some("2026-12-23"), Some("14:30"), true)];
+    let f = keys(&["t|2026-12-23|14:30|lead"]);
+    assert_eq!(
+        prune_fired(&f, &timed, &s, local_minute(2026, 12, 23, 14, 44)),
+        f
+    );
+    assert!(prune_fired(&f, &timed, &s, local_minute(2026, 12, 23, 14, 45)).is_empty());
+}
+
+#[test]
+fn prune_keeps_keys_while_reminders_off() {
+    let off = AlertSettings {
+        todo_reminders: false,
+        ..AlertSettings::default()
+    };
+    let todos = vec![todo("a", Some("2026-12-23"), None, false)];
+    let fired = keys(&["a|2026-12-23||dueDay"]);
+    let now = local_minute(2026, 12, 23, 10, 0);
+    assert_eq!(prune_fired(&fired, &todos, &off, now), fired);
 }

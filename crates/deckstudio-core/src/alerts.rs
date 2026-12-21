@@ -91,7 +91,16 @@ pub struct ReminderPoint {
 
 /// The reminder points of one to-do (empty when reminders are off, done, or no `due`).
 pub fn reminder_points(todo: &Todo, s: &AlertSettings) -> Vec<ReminderPoint> {
-    let (true, false, Some(due)) = (s.todo_reminders, todo.done, todo.due.as_deref()) else {
+    if !s.todo_reminders || todo.done {
+        return Vec::new();
+    }
+    schedule_points(todo, s)
+}
+
+/// Points of a to-do regardless of `done` and the reminders switch. Used to
+/// keep fired keys alive (pruning) so un-ticking or re-enabling never re-fires.
+fn schedule_points(todo: &Todo, s: &AlertSettings) -> Vec<ReminderPoint> {
+    let Some(due) = todo.due.as_deref() else {
         return Vec::new();
     };
     let due_time = todo.due_time.as_deref();
@@ -259,7 +268,9 @@ pub fn next_point(
         .min()
 }
 
-/// Keeps only keys that belong to a current point whose deadline has not passed.
+/// Drops keys whose to-do is gone or whose deadline has passed. Keys of done
+/// to-dos (or with reminders off) stay until their deadline: un-ticking or
+/// re-enabling must not re-fire a point that already fired.
 pub fn prune_fired(
     fired: &HashSet<String>,
     todos: &[Todo],
@@ -268,7 +279,7 @@ pub fn prune_fired(
 ) -> HashSet<String> {
     todos
         .iter()
-        .flat_map(|t| reminder_points(t, s))
+        .flat_map(|t| schedule_points(t, s))
         .filter(|p| now < p.deadline && fired.contains(&p.key))
         .map(|p| p.key)
         .collect()
