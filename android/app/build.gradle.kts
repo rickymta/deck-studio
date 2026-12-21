@@ -11,8 +11,30 @@ android {
         applicationId = "io.github.rickymta.deckstudio"
         minSdk = 21
         targetSdk = 36
+        // versionCode = major * 10000 + minor * 100 + patch (0.0.1 -> 1). `pnpm release` keeps it in sync.
         versionCode = 1
-        versionName = "0.1.0"
+        versionName = "0.0.1"
+    }
+
+    // Release signing comes from the environment only (CI decodes the keystore secret into a temp
+    // file); nothing secret lives in the repo and local builds are unaffected when the variables are unset.
+    val releaseKeystore = System.getenv("DECKSTUDIO_KEYSTORE_FILE")
+    val releaseSigning =
+        if (!releaseKeystore.isNullOrBlank() && file(releaseKeystore).isFile) {
+            signingConfigs.create("release") {
+                storeFile = file(releaseKeystore)
+                storePassword = System.getenv("DECKSTUDIO_KEYSTORE_PASSWORD")
+                keyAlias = System.getenv("DECKSTUDIO_KEY_ALIAS")
+                keyPassword = System.getenv("DECKSTUDIO_KEY_PASSWORD")
+            }
+        } else {
+            null
+        }
+
+    buildTypes {
+        release {
+            if (releaseSigning != null) signingConfig = releaseSigning
+        }
     }
 
     compileOptions {
