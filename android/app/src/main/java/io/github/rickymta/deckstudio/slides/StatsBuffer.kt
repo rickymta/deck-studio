@@ -22,6 +22,11 @@ class StatsBuffer(private val capacity: Int = 720) {
         version++
     }
 
+    fun clear() {
+        points.clear()
+        version++
+    }
+
     fun add(p: StatsPoint) {
         if (points.size >= capacity) points.removeFirst()
         points.addLast(p)
@@ -40,12 +45,19 @@ class StatsBuffer(private val capacity: Int = 720) {
     fun series(sel: (StatsPoint) -> Number?): FloatArray = toSeries(points, sel)
 
     /** Same over the last [minutes] minutes only. */
-    fun series(minutes: Int, sel: (StatsPoint) -> Number?): FloatArray = toSeries(lastMinutes(minutes), sel)
-
-    fun lastMinutes(n: Int): List<StatsPoint> {
-        val count = (n.toLong() * 60_000L / intervalMs).toInt().coerceAtLeast(0)
-        return if (count >= points.size) points.toList() else points.toList().takeLast(count)
+    fun series(minutes: Int, sel: (StatsPoint) -> Number?): FloatArray {
+        val from = points.size - countFor(minutes)
+        return FloatArray(points.size - from) { sel(points[from + it])?.toFloat() ?: Float.NaN }
     }
+
+    /** The newest [n] minutes, copied exactly once. */
+    fun lastMinutes(n: Int): List<StatsPoint> {
+        val from = points.size - countFor(n)
+        return List(points.size - from) { points[from + it] }
+    }
+
+    private fun countFor(minutes: Int): Int =
+        (minutes.toLong() * 60_000L / intervalMs).toInt().coerceIn(0, points.size)
 
     private fun toSeries(src: Collection<StatsPoint>, sel: (StatsPoint) -> Number?): FloatArray {
         val out = FloatArray(src.size)

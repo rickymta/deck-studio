@@ -19,6 +19,7 @@ abstract class DashView(context: Context) : View(context) {
     private var sc = 1f
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val rect = RectF()
+    private val lightFace: Typeface = Typeface.create("sans-serif-light", Typeface.NORMAL)
     private val line = Path()
     private val area = Path()
 
@@ -49,7 +50,7 @@ abstract class DashView(context: Context) : View(context) {
         paint.color = color
         paint.typeface = when {
             bold -> Typeface.DEFAULT_BOLD
-            light -> Typeface.create("sans-serif-light", Typeface.NORMAL)
+            light -> lightFace
             else -> Typeface.DEFAULT
         }
         paint.textAlign = align
@@ -65,10 +66,51 @@ abstract class DashView(context: Context) : View(context) {
         return w
     }
 
+    /** Like [text] but cuts with an ellipsis instead of shrinking. */
+    protected fun textClip(c: Canvas, s: String, x: Float, y: Float, sizeDp: Float, color: Int, maxW: Float, bold: Boolean = false) {
+        paint.style = Paint.Style.FILL
+        paint.color = color
+        paint.typeface = if (bold) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
+        paint.textAlign = Paint.Align.LEFT
+        paint.textSize = u(sizeDp)
+        val n = paint.breakText(s, true, maxW, null)
+        if (n >= s.length) c.drawText(s, x, y, paint)
+        else c.drawText(s.substring(0, (n - 1).coerceAtLeast(0)) + "…", x, y, paint)
+    }
+
+    protected fun seg(c: Canvas, x1: Float, y1: Float, x2: Float, y2: Float, color: Int, strokeDp: Float) {
+        paint.style = Paint.Style.STROKE
+        paint.strokeCap = Paint.Cap.ROUND
+        paint.strokeWidth = max(1f, u(strokeDp))
+        paint.color = color
+        c.drawLine(x1, y1, x2, y2, paint)
+        paint.strokeCap = Paint.Cap.BUTT
+    }
+
+    protected fun outline(c: Canvas, l: Float, t: Float, r: Float, b: Float, color: Int, radiusDp: Float, strokeDp: Float, fill: Int = 0) {
+        rect.set(l, t, r, b)
+        val rad = u(radiusDp)
+        if (fill != 0) {
+            paint.style = Paint.Style.FILL
+            paint.color = fill
+            c.drawRoundRect(rect, rad, rad, paint)
+        }
+        paint.style = Paint.Style.STROKE
+        paint.strokeWidth = max(1f, u(strokeDp))
+        paint.color = color
+        c.drawRoundRect(rect, rad, rad, paint)
+    }
+
+    protected fun weatherIcon(c: Canvas, icon: WxIcon, isDay: Boolean, l: Float, t: Float, r: Float, b: Float) {
+        rect.set(l, t, r, b)
+        WeatherIcons.draw(c, icon, isDay, rect, paint)
+        paint.strokeCap = Paint.Cap.BUTT
+    }
+
     protected fun measure(s: String, sizeDp: Float, bold: Boolean = false, light: Boolean = false): Float {
         paint.typeface = when {
             bold -> Typeface.DEFAULT_BOLD
-            light -> Typeface.create("sans-serif-light", Typeface.NORMAL)
+            light -> lightFace
             else -> Typeface.DEFAULT
         }
         paint.textSize = u(sizeDp)

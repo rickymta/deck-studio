@@ -68,4 +68,25 @@ class StatsBufferTest {
         assertEquals(v1, b.version)
         assertTrue(v1 != v0)
     }
+
+    @Test fun clearEmptiesAndBumpsVersion() {
+        val b = StatsBuffer()
+        b.add(pt(0))
+        val v = b.version
+        b.clear()
+        assertEquals(0, b.size)
+        assertTrue(b.version > v)
+    }
+
+    @Test fun lastMinutesHonoursIntervalAndHandlesShortBuffers() {
+        val b = StatsBuffer()
+        b.intervalMs = 1000L // 1 s points: 1 minute = 60 points
+        for (i in 0 until 200) b.add(pt(i * 1000L, i.toDouble()))
+        assertEquals(60, b.lastMinutes(1).size)
+        assertEquals(199f, b.series(1) { it.cpuLoadPct }.last(), 0f)
+        assertEquals(140f, b.series(1) { it.cpuLoadPct }.first(), 0f)
+        assertEquals(200, b.lastMinutes(10).size)
+        assertEquals(0, b.lastMinutes(0).size)
+        assertEquals(0, b.series(-1) { it.cpuLoadPct }.size)
+    }
 }

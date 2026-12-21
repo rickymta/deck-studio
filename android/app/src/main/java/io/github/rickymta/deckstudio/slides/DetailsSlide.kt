@@ -12,10 +12,52 @@ class DetailsSlide(context: Context) : DashView(context) {
     private var buf: StatsBuffer? = null
     private var shownVersion = -1
 
+    // Derived once per data change (never in onDraw).
+    private var cpuTemp: FloatArray? = null
+    private var gpuTemp: FloatArray? = null
+    private var down: FloatArray? = null
+    private var up: FloatArray? = null
+    private var netHi = 1024f
+    private var cpuTiles: List<Tile> = emptyList()
+    private var gpuTiles: List<Tile> = emptyList()
+
+    private fun rebuild() {
+        val b = buf
+        val s = stats
+        val cpu = s?.cpu
+        val gpu = s?.gpu
+        cpuTemp = b?.series(5) { it.cpuTempC }
+        gpuTemp = b?.series(5) { it.gpuTempC }
+        cpuTiles = listOf(
+            Tile("Load", Format.pct(cpu?.loadPct?.toFloat()), b?.series(5) { it.cpuLoadPct }, 100f),
+            Tile("Power", Format.watts(cpu?.powerW?.toFloat())),
+            Tile("Clock", Format.ghz(cpu?.clockMHz?.toInt())),
+            Tile("Voltage", Format.volts(cpu?.voltageV?.toFloat())),
+        )
+        gpuTiles = listOf(
+            Tile("Load", Format.pct(gpu?.loadPct?.toFloat()), b?.series(5) { it.gpuLoadPct }, 100f),
+            Tile("Power", Format.watts(gpu?.powerW?.toFloat())),
+            Tile("Hot spot", Format.temp(gpu?.hotspotC?.toFloat()), valueColor = DashTheme.tempColor(gpu?.hotspotC?.toFloat())),
+            Tile("VRAM", Format.mb(gpu?.vramUsedMB, gpu?.vramTotalMB),
+                barFrac = if (gpu?.vramUsedMB != null && gpu.vramTotalMB != null && gpu.vramTotalMB > 0) gpu.vramUsedMB * 1f / gpu.vramTotalMB else null),
+        )
+        if (b != null) {
+            val d = b.series(5) { it.downBps }
+            val upv = b.series(5) { it.upBps }
+            down = d
+            up = upv
+            netHi = maxOf(d, upv).coerceAtLeast(1024f)
+        } else {
+            down = null
+            up = null
+        }
+    }
+
     fun setBuffer(b: StatsBuffer) {
         buf = b
         if (b.version != shownVersion) {
             shownVersion = b.version
+            rebuild()
             invalidate()
         }
     }
@@ -27,13 +69,15 @@ class DetailsSlide(context: Context) : DashView(context) {
         stats = s
         this.buf = buf
         shownVersion = buf.version
-        if (!same) invalidate()
+        if (!same) {
+            rebuild()
+            invalidate()
+        }
     }
 
     override fun onDraw(c: Canvas) {
         c.drawColor(DashTheme.BG)
         val s = stats
-        val b = buf
         val pad = u(12f)
         val gap = u(10f)
         val bottomH = u(100f)
@@ -43,21 +87,8 @@ class DetailsSlide(context: Context) : DashView(context) {
 
         val cpu = s?.cpu
         val gpu = s?.gpu
-        val cpuTemp = b?.series(5) { it.cpuTempC }
-        val gpuTemp = b?.series(5) { it.gpuTempC }
-        deviceCard(c, pad, pad, cw, topH, "CPU", DashTheme.CPU, cpu?.name, cpu?.tempC?.toFloat(), cpuTemp, listOf(
-            Tile("Load", Format.pct(cpu?.loadPct?.toFloat()), b?.series(5) { it.cpuLoadPct }, 100f),
-            Tile("Power", Format.watts(cpu?.powerW?.toFloat())),
-            Tile("Clock", Format.ghz(cpu?.clockMHz?.toInt())),
-            Tile("Voltage", Format.volts(cpu?.voltageV?.toFloat())),
-        ))
-        deviceCard(c, pad + cw + gap, pad, cw, topH, "GPU", DashTheme.GPU, gpu?.name, gpu?.tempC?.toFloat(), gpuTemp, listOf(
-            Tile("Load", Format.pct(gpu?.loadPct?.toFloat()), b?.series(5) { it.gpuLoadPct }, 100f),
-            Tile("Power", Format.watts(gpu?.powerW?.toFloat())),
-            Tile("Hot spot", Format.temp(gpu?.hotspotC?.toFloat()), valueColor = DashTheme.tempColor(gpu?.hotspotC?.toFloat())),
-            Tile("VRAM", Format.mb(gpu?.vramUsedMB, gpu?.vramTotalMB),
-                barFrac = if (gpu?.vramUsedMB != null && gpu.vramTotalMB != null && gpu.vramTotalMB > 0) gpu.vramUsedMB * 1f / gpu.vramTotalMB else null),
-        ))
+        deviceCard(c, pad, pad, cw, topH, "CPU", DashTheme.CPU, cpu?.name, cpu?.tempC?.toFloat(), cpuTemp, cpuTiles)
+        deviceCard(c, pad + cw + gap, pad, cw, topH, "GPU", DashTheme.GPU, gpu?.name, gpu?.tempC?.toFloat(), gpuTemp, gpuTiles)
 
         val y = pad + topH + gap
         val w1 = (width - 2 * pad - 2 * gap) / 3.4f
@@ -68,7 +99,7 @@ class DetailsSlide(context: Context) : DashView(context) {
         val diskPct = if (disk != null && disk.totalGB > 0) disk.usedGB * 100f / disk.totalGB else null
         miniBar(c, pad + w1 + gap, y, w1, bottomH, if (disk == null) "Disk" else "Disk ${disk.name}", DashTheme.DISK, diskPct,
             if (disk == null) Format.DASH else Format.gb(disk.usedGB, disk.totalGB))
-        network(c, pad + 2 * (w1 + gap), y, width - pad - (pad + 2 * (w1 + gap)), bottomH, s, b)
+        network(c, pad + 2 * (w1 + gap), y, width - pad - (pad + 2 * (w1 + gap)), bottomH, s)
     }
 
     private class Tile(val label: String, val value: String, val series: FloatArray? = null, val max: Float = 100f, val barFrac: Float? = null, val valueColor: Int = DashTheme.TEXT)
@@ -134,18 +165,17 @@ class DetailsSlide(context: Context) : DashView(context) {
         bar(c, l + p, t + h - p - u(6f), l + w - p, t + h - p, pct?.div(100f), color)
     }
 
-    private fun network(c: Canvas, l: Float, t: Float, w: Float, h: Float, s: Stats?, b: StatsBuffer?) {
+    private fun network(c: Canvas, l: Float, t: Float, w: Float, h: Float, s: Stats?) {
         card(c, l, t, l + w, t + h)
         val p = u(12f)
         text(c, "NETWORK", l + p, t + p + u(8f), 10f, DashTheme.MUTED)
         text(c, "↓ ${Format.rate(s?.net?.downBps)} · ↑ ${Format.rate(s?.net?.upBps)}", l + w - p, t + p + u(8f), 10f, DashTheme.MUTED,
             align = Paint.Align.RIGHT, maxW = w - 2 * p - u(60f))
-        if (b != null) {
-            val d = b.series(5) { it.downBps }
-            val up = b.series(5) { it.upBps }
-            val hi = maxOf(d, up).coerceAtLeast(1024f)
-            spark(c, d, l + p, t + p + u(18f), l + w - p, t + h - p, DashTheme.NET, 0f, hi, true)
-            spark(c, up, l + p, t + p + u(18f), l + w - p, t + h - p, DashTheme.MUTED, 0f, hi, false, 1f)
+        val d = down
+        val u2 = up
+        if (d != null && u2 != null) {
+            spark(c, d, l + p, t + p + u(18f), l + w - p, t + h - p, DashTheme.NET, 0f, netHi, true)
+            spark(c, u2, l + p, t + p + u(18f), l + w - p, t + h - p, DashTheme.MUTED, 0f, netHi, false, 1f)
         }
     }
 }

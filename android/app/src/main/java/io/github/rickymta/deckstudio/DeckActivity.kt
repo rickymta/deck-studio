@@ -26,12 +26,15 @@ import io.github.rickymta.deckstudio.pairing.AgentStore
 import io.github.rickymta.deckstudio.pairing.AgentSession
 import io.github.rickymta.deckstudio.pairing.PairingUri
 import io.github.rickymta.deckstudio.pairing.PrefsAgentStore
+import io.github.rickymta.deckstudio.protocol.Agenda
 import io.github.rickymta.deckstudio.protocol.Layout
 import io.github.rickymta.deckstudio.protocol.Screen
 import io.github.rickymta.deckstudio.protocol.Slides
 import io.github.rickymta.deckstudio.protocol.Stats
 import io.github.rickymta.deckstudio.protocol.StatsHistory
+import io.github.rickymta.deckstudio.protocol.Weather
 import io.github.rickymta.deckstudio.protocol.Welcome
+import io.github.rickymta.deckstudio.slides.AgendaSlide
 import io.github.rickymta.deckstudio.slides.DetailsSlide
 import io.github.rickymta.deckstudio.slides.OverviewSlide
 import io.github.rickymta.deckstudio.slides.SlidePager
@@ -54,6 +57,7 @@ class DeckActivity : Activity() {
     private lateinit var pager: SlidePager
     private lateinit var overview: OverviewSlide
     private lateinit var details: DetailsSlide
+    private lateinit var agenda: AgendaSlide
     private val statsBuffer = StatsBuffer()
     private var lastStats: Stats? = null
 
@@ -148,6 +152,7 @@ class DeckActivity : Activity() {
 
         override fun onStatsHistory(m: StatsHistory) = runOnUiThread {
             if (current()) {
+                if (m.intervalMs > 0) statsBuffer.intervalMs = m.intervalMs
                 statsBuffer.seed(m.points)
                 refreshSlide()
             }
@@ -160,6 +165,10 @@ class DeckActivity : Activity() {
                 refreshSlide()
             }
         }
+
+        override fun onWeather(m: Weather) = runOnUiThread { if (current()) agenda.setWeather(m) }
+
+        override fun onAgenda(m: Agenda) = runOnUiThread { if (current()) agenda.setAgenda(m) }
 
         override fun onClosed(reason: String) = runOnUiThread { if (current()) handleClosed() }
     }
@@ -201,6 +210,7 @@ class DeckActivity : Activity() {
     override fun onResume() {
         super.onResume()
         paused = false
+        agenda.startTicker()
         if (terminal) return
         if (live) {
             if (welcomed) {
@@ -215,6 +225,7 @@ class DeckActivity : Activity() {
 
     override fun onPause() {
         paused = true
+        agenda.stopTicker()
         syncSubscription() // stats off while backgrounded
         loop.cancel()
         handler.removeCallbacks(pinger)
@@ -233,6 +244,7 @@ class DeckActivity : Activity() {
         grid.onButtonCancel = { conn?.cancel(it) }
         overview = OverviewSlide(this)
         details = DetailsSlide(this)
+        agenda = AgendaSlide(this).apply { onToggle = { id, done -> conn?.todoSet(id, done) } }
         pager = SlidePager(this).apply {
             onSwipeStart = { grid.cancelForSwipe() }
             isHolding = { grid.holdingHold() }
@@ -292,12 +304,13 @@ class DeckActivity : Activity() {
     private fun viewFor(id: String): View = when (id) {
         SLIDE_OVERVIEW -> overview
         SLIDE_DETAILS -> details
+        SLIDE_AGENDA -> agenda
         else -> grid
     }
 
-    /** `slides` from the agent. Only slides this build can draw; none known (or none sent) → the deck. */
+    /** `slides` from the agent; none known (or none sent) → the deck. */
     private fun applySlides(order: List<String>) {
-        val known = order.filter { it == SLIDE_OVERVIEW || it == SLIDE_DETAILS || it == SLIDE_DECK }.distinct()
+        val known = order.filter { it == SLIDE_OVERVIEW || it == SLIDE_DETAILS || it == SLIDE_DECK || it == SLIDE_AGENDA }.distinct()
         pager.setSlides(known.ifEmpty { listOf(SLIDE_DECK) }, ::viewFor)
         syncSubscription()
         refreshSlide()
@@ -336,6 +349,9 @@ class DeckActivity : Activity() {
         welcomed = false
         subscribed = false
         pairSaved = false
+        lastStats = null // the previous session's numbers must not flash
+        statsBuffer.clear()
+        refreshSlide()
         latency.text = ""
         if (policy.failures() == 0) overlay.visibility = View.GONE
         val (host, port) = session.address() ?: run {
@@ -483,5 +499,6 @@ class DeckActivity : Activity() {
         private const val SLIDE_OVERVIEW = "overview"
         private const val SLIDE_DETAILS = "details"
         private const val SLIDE_DECK = "deck"
+        private const val SLIDE_AGENDA = "agenda"
     }
 }

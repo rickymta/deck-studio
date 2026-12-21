@@ -19,6 +19,7 @@ class DeckGridView(context: Context) : View(context) {
     private val density = resources.displayMetrics.density
     private val gap = 8f * density
     private val radius = 12f * density
+    private val dotsInset = 18f * density
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
     private val text = Paint(Paint.ANTI_ALIAS_FLAG).apply { textAlign = Paint.Align.CENTER }
     private val rect = RectF()
@@ -73,7 +74,7 @@ class DeckGridView(context: Context) : View(context) {
     private fun rebuildGeometry() {
         val l = layout
         geometry = if (l == null || width == 0 || height == 0 || l.rows <= 0 || l.cols <= 0) null
-        else GridGeometry(l.rows, l.cols, width.toFloat(), height.toFloat(), gap)
+        else GridGeometry(l.rows, l.cols, width.toFloat(), height - dotsInset, gap) // bottom strip stays free for the page dots
     }
 
     private fun buttonAt(x: Float, y: Float): String? {
