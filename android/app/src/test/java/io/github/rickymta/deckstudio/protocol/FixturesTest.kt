@@ -17,9 +17,10 @@ class FixturesTest {
         val dir = File(javaClass.classLoader!!.getResource("client.hello.json")!!.toURI()).parentFile!!
         val files = dir.listFiles { f -> f.name.endsWith(".json") }!!.sortedBy { it.name }
         assertTrue("crypto.vectors.json" in files.map { it.name })
-        assertEquals(25, files.size)
+        assertTrue("alerts.cases.json" in files.map { it.name })
+        assertEquals(28, files.size)
         for (f in files) {
-            if (f.name == "crypto.vectors.json") continue // not a message; see SessionCryptoTest
+            if (f.name == "crypto.vectors.json" || f.name == "alerts.cases.json") continue // not messages; see SessionCryptoTest, AlertRulesTest
             val text = f.readText()
             val original = Json.parseToJsonElement(text)
             val again = when {
@@ -52,6 +53,20 @@ class FixturesTest {
         val m = Protocol.decodeServer(text) as Stats
         assertNull(m.gpu); assertNull(m.cpu.tempC); assertNull(m.cpu.clockMHz)
         assertTrue(m.disks.isEmpty())
+    }
+
+    @Test fun unknownAlertsFieldsIgnored() {
+        val m = Protocol.decodeServer(
+            """{"type":"alerts","todoReminders":false,"leadMinutes":60,"dayTime":"08:15","batteryAlerts":true,"batteryFirst":30,"batterySecond":5,"snooze":1}""",
+        )
+        assertEquals(Alerts(false, 60, "08:15", true, 30, 5), m)
+    }
+
+    @Test fun agendaWithoutDueTimeDecodes() {
+        val m = Protocol.decodeServer(
+            """{"type":"agenda","todos":[{"id":"a","title":"t","note":"","due":"2026-12-22","done":false,"order":0}]}""",
+        ) as Agenda
+        assertNull(m.todos[0].dueTime)
     }
 
     @Test fun weatherClearDecodes() {

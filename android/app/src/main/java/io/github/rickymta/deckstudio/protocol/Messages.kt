@@ -63,6 +63,11 @@ data class TodoSet(val id: String, val done: Boolean) : ClientMessage
 @SerialName("cancel")
 data class Cancel(val buttonId: String, val pageId: String? = null) : ClientMessage
 
+/** Phone battery level, sent after `welcome` and on every change (encrypted phase only). */
+@Serializable
+@SerialName("battery")
+data class Battery(val pct: Int, val charging: Boolean) : ClientMessage
+
 /** Asks the agent for the PNG behind a face hash (encrypted phase only). */
 @Serializable
 @SerialName("iconGet")
@@ -234,6 +239,8 @@ data class Todo(
     val title: String,
     val note: String,
     val due: String?,
+    /** `"HH:MM"`, only with [due]; omitted from the wire when null. */
+    val dueTime: String? = null,
     val done: Boolean,
     val order: Long,
 )
@@ -241,6 +248,19 @@ data class Todo(
 @Serializable
 @SerialName("agenda")
 data class Agenda(val todos: List<Todo>) : ServerMessage
+
+/** Reminder and battery-alert settings pushed by the agent; defaults match the agent's. */
+@OptIn(ExperimentalSerializationApi::class)
+@Serializable
+@SerialName("alerts")
+data class Alerts(
+    @EncodeDefault val todoReminders: Boolean = true,
+    @EncodeDefault val leadMinutes: Int = 30,
+    @EncodeDefault val dayTime: String = "09:00",
+    @EncodeDefault val batteryAlerts: Boolean = true,
+    @EncodeDefault val batteryFirst: Int = 20,
+    @EncodeDefault val batterySecond: Int = 10,
+) : ServerMessage
 
 object Protocol {
     const val VERSION = 2

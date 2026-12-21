@@ -198,7 +198,7 @@ class AgendaSlide(context: Context) : DashView(context) {
         subs = Array(todos.size) { i ->
             val t = todos[i]
             val note = t.note.lineSequence().map { it.trim() }.firstOrNull { it.isNotEmpty() }
-            listOfNotNull(AgendaLogic.dueLabel(t.due), note).joinToString(" · ").ifEmpty { null }
+            listOfNotNull(AgendaLogic.dueLabel(t.due, t.dueTime), note).joinToString(" · ").ifEmpty { null }
         }
         dueDates = AgendaLogic.dueDates(rawTodos)
         fitTodos()

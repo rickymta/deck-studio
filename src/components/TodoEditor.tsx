@@ -1,6 +1,6 @@
 import { invoke } from '@tauri-apps/api/core'
 import { useCallback, useState } from 'react'
-import { canMove, sortTodos, validateTodo, type Todo } from '../lib/dashboard'
+import { canMove, formatDue, sortTodos, validateTodo, type Todo } from '../lib/dashboard'
 import { useDashboardChanged } from '../lib/useDashboardChanged'
 import Alert from './Alert'
 
@@ -13,6 +13,7 @@ interface Draft {
   title: string
   note: string
   due: string
+  dueTime: string
 }
 
 export default function TodoEditor() {
@@ -20,7 +21,7 @@ export default function TodoEditor() {
   const [failure, setFailure] = useState<string | null>(null)
   const [loadError, setLoadError] = useState<string | null>(null)
   const [liveError, setLiveError] = useState<string | null>(null)
-  const [draft, setDraft] = useState<Draft>({ title: '', note: '', due: '' })
+  const [draft, setDraft] = useState<Draft>({ title: '', note: '', due: '', dueTime: '' })
   const [editing, setEditing] = useState<{ id: string; draft: Draft } | null>(null)
   const [busy, setBusy] = useState(false)
   const [pendingDelete, setPendingDelete] = useState<string | null>(null)
@@ -53,7 +54,7 @@ export default function TodoEditor() {
   }
 
   const add = () => {
-    const problem = validateTodo(draft.title, draft.note, draft.due)
+    const problem = validateTodo(draft.title, draft.note, draft.due, draft.dueTime)
     if (busy) return
     if (problem) return setFailure(problem)
     void guarded(
@@ -61,15 +62,16 @@ export default function TodoEditor() {
         title: draft.title.trim(),
         note: draft.note,
         due: draft.due || null,
+        dueTime: draft.due && draft.dueTime ? draft.dueTime : null,
       }),
-      () => setDraft({ title: '', note: '', due: '' }),
+      () => setDraft({ title: '', note: '', due: '', dueTime: '' }),
     )
   }
 
   const saveEdit = () => {
     if (!editing) return
     const d = editing.draft
-    const problem = validateTodo(d.title, d.note, d.due)
+    const problem = validateTodo(d.title, d.note, d.due, d.dueTime)
     if (busy) return
     if (problem) return setFailure(problem)
     void guarded(
@@ -78,6 +80,7 @@ export default function TodoEditor() {
         title: d.title.trim(),
         note: d.note,
         due: d.due || null,
+        dueTime: d.due && d.dueTime ? d.dueTime : null,
       }),
       () => setEditing(null),
     )
@@ -135,8 +138,22 @@ export default function TodoEditor() {
             type="date"
             aria-label="Due date"
             value={draft.due}
-            onChange={(e) => setDraft({ ...draft, due: e.target.value })}
+            onChange={(e) =>
+              setDraft({
+                ...draft,
+                due: e.target.value,
+                dueTime: e.target.value ? draft.dueTime : '',
+              })
+            }
             className="rounded border border-zinc-700 bg-zinc-800 px-3 py-2 text-zinc-100 [color-scheme:dark]"
+          />
+          <input
+            type="time"
+            aria-label="Due time"
+            value={draft.dueTime}
+            disabled={draft.due === ''}
+            onChange={(e) => setDraft({ ...draft, dueTime: e.target.value })}
+            className="rounded border border-zinc-700 bg-zinc-800 px-3 py-2 text-zinc-100 [color-scheme:dark] disabled:opacity-40"
           />
           <button type="submit" disabled={busy} className={btn}>
             Add
@@ -179,10 +196,27 @@ export default function TodoEditor() {
                       onChange={(e) =>
                         setEditing({
                           id: todo.id,
-                          draft: { ...editing.draft, due: e.target.value },
+                          draft: {
+                            ...editing.draft,
+                            due: e.target.value,
+                            dueTime: e.target.value ? editing.draft.dueTime : '',
+                          },
                         })
                       }
                       className="rounded border border-zinc-700 bg-zinc-800 px-3 py-2 text-zinc-100 [color-scheme:dark]"
+                    />
+                    <input
+                      type="time"
+                      aria-label="Edit due time"
+                      value={editing.draft.dueTime}
+                      disabled={editing.draft.due === ''}
+                      onChange={(e) =>
+                        setEditing({
+                          id: todo.id,
+                          draft: { ...editing.draft, dueTime: e.target.value },
+                        })
+                      }
+                      className="rounded border border-zinc-700 bg-zinc-800 px-3 py-2 text-zinc-100 [color-scheme:dark] disabled:opacity-40"
                     />
                     <button type="button" disabled={busy} onClick={saveEdit} className={btn}>
                       Save
@@ -206,7 +240,7 @@ export default function TodoEditor() {
                     <p className={todo.done ? 'text-zinc-500 line-through' : ''}>{todo.title}</p>
                     {(todo.note || todo.due) && (
                       <p className="text-sm text-zinc-400">
-                        {todo.due}
+                        {formatDue(todo.due, todo.dueTime)}
                         {todo.due && todo.note ? ' · ' : ''}
                         {todo.note}
                       </p>
@@ -236,7 +270,12 @@ export default function TodoEditor() {
                       setPendingDelete(null)
                       setEditing({
                         id: todo.id,
-                        draft: { title: todo.title, note: todo.note, due: todo.due ?? '' },
+                        draft: {
+                          title: todo.title,
+                          note: todo.note,
+                          due: todo.due ?? '',
+                          dueTime: todo.dueTime ?? '',
+                        },
                       })
                     }}
                     className={btn}

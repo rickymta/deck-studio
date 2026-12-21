@@ -7,7 +7,7 @@ use serde::Serialize;
 
 use crate::devices::StoreError;
 
-pub(crate) fn write_atomic<T: Serialize>(path: &Path, data: &T) -> Result<(), StoreError> {
+pub fn write_atomic<T: Serialize>(path: &Path, data: &T) -> Result<(), StoreError> {
     let io = |source| StoreError::Io {
         path: path.to_path_buf(),
         source,

@@ -14,8 +14,8 @@ use deckstudio_core::input::{InputBackend, InputError, InputEvent, RecordingBack
 use deckstudio_core::keys::Key;
 use deckstudio_core::pairing::PairingManager;
 use deckstudio_core::protocol::{
-    ClientMessage, CpuStats, ErrorCode, NetStats, RamStats, ServerMessage, SlideId, StatsPoint,
-    StatsSnapshot, WeatherDay, WeatherMessage, WeatherNow, WeatherPlace,
+    AlertSettings, ClientMessage, CpuStats, ErrorCode, NetStats, RamStats, ServerMessage, SlideId,
+    StatsPoint, StatsSnapshot, WeatherDay, WeatherMessage, WeatherNow, WeatherPlace,
 };
 use deckstudio_core::server::{AgentEvent, AgentState, BindError, bind, router, serve};
 use deckstudio_sound::SoundPlayer;
@@ -1094,9 +1094,13 @@ async fn subscribe(s: &mut Session, on: bool) {
 }
 
 #[tokio::test]
-async fn after_layout_session_gets_slides_weather_agenda() {
+async fn after_layout_session_gets_slides_weather_agenda_alerts() {
     let h = start().await;
-    let todo = h.state.dashboard().add_todo("Buy milk", "", None).unwrap();
+    let todo = h
+        .state
+        .dashboard()
+        .add_todo("Buy milk", "", None, None)
+        .unwrap();
     h.state.publish_weather(weather(21.0));
     let phone = h.pair_phone("dev1").await;
     let mut s = phone.authenticate(connect(&h.url).await).await;
@@ -1111,7 +1115,70 @@ async fn after_layout_session_gets_slides_weather_agenda() {
     );
     assert_eq!(s.recv().await, ServerMessage::Weather(weather(21.0)));
     assert_eq!(s.recv().await, ServerMessage::Agenda { todos: vec![todo] });
+    assert_eq!(
+        s.recv().await,
+        ServerMessage::Alerts(AlertSettings::default())
+    );
     s.expect_silence(QUIET).await;
+}
+
+#[tokio::test]
+async fn set_alerts_broadcasts_to_all_sessions() {
+    let h = start().await;
+    let (_a, mut a) = h.login("dev1").await;
+    let (_b, mut b) = h.login("dev2").await;
+    let new = AlertSettings {
+        lead_minutes: 60,
+        battery_first: 30,
+        battery_second: 15,
+        ..AlertSettings::default()
+    };
+    h.state.dashboard().set_alerts(new.clone()).unwrap();
+    for s in [&mut a, &mut b] {
+        assert_eq!(s.recv().await, ServerMessage::Alerts(new.clone()));
+    }
+}
+
+#[tokio::test]
+async fn battery_emits_agent_event() {
+    let h = start().await;
+    let mut rx = h.state.subscribe();
+    let (_p, mut s) = h.login("dev1").await;
+    s.send(&ClientMessage::Battery {
+        pct: 18,
+        charging: false,
+    })
+    .await;
+    let (device_id, pct, charging) = loop {
+        if let AgentEvent::Battery {
+            device_id,
+            pct,
+            charging,
+        } = next_event(&mut rx).await
+        {
+            break (device_id, pct, charging);
+        }
+    };
+    assert_eq!((device_id.as_str(), pct, charging), ("dev1", 18, false));
+    s.expect_silence(QUIET).await;
+}
+
+#[tokio::test]
+async fn battery_over_100_is_bad_message_and_keeps_session() {
+    let h = start().await;
+    let (_p, mut s) = h.login("dev1").await;
+    s.send(&ClientMessage::Battery {
+        pct: 101,
+        charging: false,
+    })
+    .await;
+    match s.recv().await {
+        ServerMessage::Error { code, .. } => assert_eq!(code, ErrorCode::BadMessage),
+        other => panic!("expected error, got {other:?}"),
+    }
+    s.send(&ClientMessage::Ping { t: 3 }).await;
+    assert_eq!(s.recv().await, ServerMessage::Pong { t: 3 });
+    assert_eq!(h.state.connected(), 1);
 }
 
 #[tokio::test]
@@ -1190,7 +1257,11 @@ async fn subscribe_sends_history_once() {
 #[tokio::test]
 async fn todo_set_broadcasts_agenda_to_all_sessions() {
     let h = start().await;
-    let todo = h.state.dashboard().add_todo("Task", "", None).unwrap();
+    let todo = h
+        .state
+        .dashboard()
+        .add_todo("Task", "", None, None)
+        .unwrap();
     let (_a, mut a) = h.login("dev1").await;
     let (_b, mut b) = h.login("dev2").await;
     a.send(&ClientMessage::TodoSet {

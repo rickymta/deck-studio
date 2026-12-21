@@ -1,6 +1,11 @@
 package io.github.rickymta.deckstudio
 
 import android.app.Activity
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.os.BatteryManager
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.Typeface
@@ -18,6 +23,11 @@ import android.widget.Button
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
+import io.github.rickymta.deckstudio.alerts.BatteryMonitor
+import io.github.rickymta.deckstudio.alerts.BatteryWatch
+import io.github.rickymta.deckstudio.alerts.Notifier
+import io.github.rickymta.deckstudio.alerts.ReminderStore
+import io.github.rickymta.deckstudio.alerts.Reminders
 import io.github.rickymta.deckstudio.net.AgentFinder
 import io.github.rickymta.deckstudio.net.Credentials
 import io.github.rickymta.deckstudio.net.DeckConnection
@@ -29,6 +39,7 @@ import io.github.rickymta.deckstudio.pairing.AgentSession
 import io.github.rickymta.deckstudio.pairing.PairingUri
 import io.github.rickymta.deckstudio.pairing.PrefsAgentStore
 import io.github.rickymta.deckstudio.protocol.Agenda
+import io.github.rickymta.deckstudio.protocol.Alerts
 import io.github.rickymta.deckstudio.protocol.Icon
 import io.github.rickymta.deckstudio.protocol.Layout
 import io.github.rickymta.deckstudio.protocol.Screen
@@ -91,6 +102,17 @@ class DeckActivity : Activity() {
     private var live = false
     private var welcomed = false
 
+    private lateinit var batteryMonitor: BatteryMonitor
+    private val batteryReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) = onBatteryIntent(intent)
+    }
+
+    /** An `alerts` message arrived on the current connection. */
+    private var alertsThisConnection = false
+    private val askWithDefaults = Runnable {
+        if (!destroyed) Reminders.maybeRequestPermission(this, Alerts())
+    }
+
     /** The current connection sends `pair` with a QR secret; [pairSaved] once `paired` was stored. */
     @Volatile private var pairingAttempt = false
     @Volatile private var pairSaved = false
@@ -127,6 +149,9 @@ class DeckActivity : Activity() {
                 runOnUiThread { if (current()) showTerminal(getString(R.string.wrong_computer), Action.ScanAgain) }
             } else {
                 pairSaved = true
+                // Pairing with a different agent: its reminders must not keep firing meanwhile.
+                val reminders = ReminderStore.of(this@DeckActivity)
+                if (reminders.agentId() != agentId) Reminders.forget(this@DeckActivity)
             }
         }
 
@@ -183,7 +208,24 @@ class DeckActivity : Activity() {
 
         override fun onWeatherClear() = runOnUiThread { if (current()) agenda.setWeather(null) }
 
-        override fun onAgenda(m: Agenda) = runOnUiThread { if (current()) agenda.setAgenda(m) }
+        override fun onAgenda(m: Agenda) = runOnUiThread {
+            if (!current()) return@runOnUiThread
+            agenda.setAgenda(m)
+            store.load()?.let { Reminders.onAgenda(this@DeckActivity, it.agentId, m.todos) }
+            // Fallback for agents that never send `alerts`: wait briefly for them, then use defaults.
+            if (!alertsThisConnection && !ReminderStore.of(this@DeckActivity).hasAlerts()) {
+                handler.removeCallbacks(askWithDefaults)
+                handler.postDelayed(askWithDefaults, ALERTS_WAIT_MS)
+            }
+        }
+
+        override fun onAlerts(m: Alerts) = runOnUiThread {
+            if (!current()) return@runOnUiThread
+            alertsThisConnection = true
+            handler.removeCallbacks(askWithDefaults)
+            store.load()?.let { Reminders.onAlerts(this@DeckActivity, it.agentId, m) }
+            Reminders.maybeRequestPermission(this@DeckActivity, m)
+        }
 
         override fun onClosed(reason: String) = runOnUiThread { if (current()) handleClosed() }
     }
@@ -195,6 +237,16 @@ class DeckActivity : Activity() {
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         store = PrefsAgentStore(getSharedPreferences(PrefsAgentStore.FILE, MODE_PRIVATE))
         finder = AgentFinder(this)
+        batteryMonitor = BatteryMonitor(
+            settings = { ReminderStore.of(this).alerts() },
+            notify = { title, body -> Notifier.battery(this, title, body) },
+            send = { pct, charging -> welcomed && conn?.battery(pct, charging) == true },
+            // Persisted, so recreating the activity or the process does not warn again.
+            watch = ReminderStore.of(this).batteryWarned().let { (first, second) ->
+                BatteryWatch(first, second) { f, s -> ReminderStore.of(this).saveBatteryWarned(f, s) }
+            },
+        )
+        registerReceiver(batteryReceiver, IntentFilter(Intent.ACTION_BATTERY_CHANGED))?.let(::onBatteryIntent)
         loop = ReconnectLoop(
             policy,
             scheduler,
@@ -261,7 +313,10 @@ class DeckActivity : Activity() {
         details = DetailsSlide(this)
         agenda = AgendaSlide(this).apply {
             canToggle = { welcomed && conn != null }
-            onToggle = { id, done -> conn?.todoSet(id, done) }
+            onToggle = { id, done ->
+                conn?.todoSet(id, done)
+                Reminders.onTodoTick(this@DeckActivity, id, done)
+            }
         }
         pager = SlidePager(this).apply {
             onSwipeStart = { grid.cancelForSwipe() }
@@ -410,8 +465,21 @@ class DeckActivity : Activity() {
         }
     }
 
+    private fun onBatteryIntent(intent: Intent) {
+        val level = intent.getIntExtra(BatteryManager.EXTRA_LEVEL, -1)
+        val scale = intent.getIntExtra(BatteryManager.EXTRA_SCALE, -1)
+        if (level < 0 || scale <= 0) return
+        val status = intent.getIntExtra(BatteryManager.EXTRA_STATUS, -1)
+        val charging = intent.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) != 0 ||
+            status == BatteryManager.BATTERY_STATUS_CHARGING ||
+            status == BatteryManager.BATTERY_STATUS_FULL
+        batteryMonitor.onReading((level * 100 / scale).coerceIn(0, 100), charging)
+    }
+
     private fun onWelcomeUi() {
         welcomed = true
+        batteryMonitor.onWelcomed()
+        alertsThisConnection = false
         icons.activate() // the encrypted session is up: icon requests may go out
         subscribed = false // a fresh session starts unsubscribed
         syncSubscription()
@@ -446,6 +514,8 @@ class DeckActivity : Activity() {
         when {
             pairingAttempt -> showTerminal(getString(R.string.pairing_failed, code), Action.ScanAgain)
             code == "unknownDevice" || code == "authFailed" -> {
+                // This phone is no longer paired: stop reminders from the old agent's data.
+                Reminders.forget(this)
                 val name = store.load()?.agentName ?: getString(R.string.unnamed_agent)
                 showTerminal(getString(R.string.no_longer_paired, name), Action.PairAgain)
             }
@@ -470,7 +540,10 @@ class DeckActivity : Activity() {
                 actionBtn.setText(R.string.pair_again)
                 // Keep the stored agent: a successful re-pairing replaces it, and an attacker's
                 // "unknownDevice" must not be able to wipe a still-valid token.
-                actionBtn.setOnClickListener { finish() }
+                actionBtn.setOnClickListener {
+                    Reminders.forget(this)
+                    finish()
+                }
             }
             Action.ScanAgain -> {
                 actionBtn.setText(R.string.scan_again)
@@ -505,6 +578,7 @@ class DeckActivity : Activity() {
         handler.removeCallbacksAndMessages(null)
         loop.cancel()
         grid.cancelAll()
+        unregisterReceiver(batteryReceiver)
         conn?.close()
         super.onDestroy()
     }
@@ -522,6 +596,7 @@ class DeckActivity : Activity() {
     companion object {
         const val EXTRA_PAIRING = "pairing"
         private const val PING_MS = 2000L
+        private const val ALERTS_WAIT_MS = 2000L
         private const val ICON_CAP_PX = 256
         private const val UI_PREFS = "deckstudio_ui"
         private const val KEY_SLIDE = "slide"

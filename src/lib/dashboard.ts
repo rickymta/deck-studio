@@ -10,6 +10,7 @@ export interface Todo {
   title: string
   note: string
   due: string | null
+  dueTime?: string | null
   done: boolean
   order: number
 }
@@ -39,8 +40,27 @@ export interface WeatherMessage {
 }
 
 export interface DashboardChanged {
-  kind: 'agenda' | 'slides' | 'place' | 'weather'
+  kind: 'agenda' | 'slides' | 'place' | 'weather' | 'alerts'
 }
+
+export type LeadMinutes = 5 | 15 | 30 | 60 | 120
+
+export interface AlertSettings {
+  todoReminders: boolean
+  leadMinutes: LeadMinutes
+  dayTime: string
+  batteryAlerts: boolean
+  batteryFirst: number
+  batterySecond: number
+}
+
+export const LEAD_OPTIONS: { value: LeadMinutes; label: string }[] = [
+  { value: 5, label: '5 min' },
+  { value: 15, label: '15 min' },
+  { value: 30, label: '30 min' },
+  { value: 60, label: '1 h' },
+  { value: 120, label: '2 h' },
+]
 
 export const MAX_TITLE = 200
 export const MAX_NOTE = 1000
@@ -85,13 +105,61 @@ function validDate(due: string): boolean {
   return date.getUTCFullYear() === y && date.getUTCMonth() === mo - 1 && date.getUTCDate() === d
 }
 
-export function validateTodo(title: string, note: string, due: string): string | null {
+function validTime(t: string): boolean {
+  return /^([01]\d|2[0-3]):[0-5]\d$/.test(t)
+}
+
+export function validateTodo(
+  title: string,
+  note: string,
+  due: string,
+  dueTime: string,
+): string | null {
   const t = title.trim()
   if (t.length === 0) return 'Title is required.'
   if (t.length > MAX_TITLE) return `Title must be at most ${MAX_TITLE} characters.`
   if (note.length > MAX_NOTE) return `Note must be at most ${MAX_NOTE} characters.`
   if (due !== '' && !validDate(due)) return 'Due date must be a valid date (YYYY-MM-DD).'
+  if (dueTime !== '') {
+    if (due === '') return 'dueTime needs a due date'
+    if (!validTime(dueTime)) return 'dueTime must be HH:MM (00:00–23:59)'
+  }
   return null
+}
+
+export function validateAlerts(a: AlertSettings): string | null {
+  if (!LEAD_OPTIONS.some((o) => o.value === a.leadMinutes))
+    return 'leadMinutes must be one of 5, 15, 30, 60, 120'
+  if (!validTime(a.dayTime)) return 'dayTime must be HH:MM'
+  if (
+    !Number.isInteger(a.batteryFirst) ||
+    !Number.isInteger(a.batterySecond) ||
+    a.batterySecond < 5 ||
+    a.batterySecond >= a.batteryFirst ||
+    a.batteryFirst > 50
+  )
+    return 'battery levels must satisfy 5 ≤ warn again < warn at ≤ 50'
+  return null
+}
+
+/**
+ * Merge one edit into the draft of the settings form. The draft always holds what the
+ * fields show; `error` is set while the whole draft is invalid, and then nothing may be
+ * saved. `save` is the draft to send when it is valid, otherwise `null`.
+ */
+export function applyAlertsDraft(
+  draft: AlertSettings,
+  patch: Partial<AlertSettings>,
+): { draft: AlertSettings; error: string | null; save: AlertSettings | null } {
+  const next = { ...draft, ...patch }
+  const error = validateAlerts(next)
+  return { draft: next, error, save: error ? null : next }
+}
+
+/** `"2026-12-23 14:30"` with a time, `"2026-12-23"` without, empty without a date. */
+export function formatDue(due: string | null, dueTime: string | null | undefined): string {
+  if (!due) return ''
+  return dueTime ? `${due} ${dueTime}` : due
 }
 
 export function placeLabel(p: { name: string; admin1?: string | null; country: string }): string {
