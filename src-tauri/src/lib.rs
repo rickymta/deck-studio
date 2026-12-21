@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use deckstudio_audio::SystemAudio;
+use deckstudio_audio::{AudioControl, SystemAudio};
 use deckstudio_core::audio_watch::SystemAudioWatcher;
 use deckstudio_core::dashboard::DashboardStore;
 use deckstudio_core::deck_store::DeckStore;
@@ -28,6 +28,7 @@ use tokio::sync::broadcast::error::RecvError;
 
 mod dashboard_cmd;
 mod deck_cmd;
+mod obs_cmd;
 mod pairing_cmd;
 mod sampler;
 mod secret_store;
@@ -43,7 +44,6 @@ const AUDIO_POLL: Duration = Duration::from_millis(500);
 /// What the OBS settings commands (Task 7) work on: the connection, its settings, the
 /// password store and the live state everything writes to.
 #[derive(Clone)]
-#[allow(dead_code)] // read by the OBS settings commands
 struct ObsParts {
     client: Arc<ObsClient>,
     settings: Arc<ObsSettingsStore>,
@@ -51,6 +51,7 @@ struct ObsParts {
     settings_error: Option<String>,
     secrets: Arc<dyn SecretStore>,
     hub: Arc<LiveHub>,
+    audio: Arc<dyn AudioControl>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -69,7 +70,6 @@ struct Agent {
     /// Commands of the button editor; `None` when the agent failed to start.
     deck_api: Option<Arc<DeckApi>>,
     /// OBS client, settings, password store and live hub; `None` when the agent failed to start.
-    #[allow(dead_code)] // read by the OBS settings commands
     obs: Option<ObsParts>,
     port: u16,
     error: Option<String>,
@@ -232,10 +232,11 @@ fn start_server(port: u16, app_handle: &tauri::AppHandle) -> Result<Started, Str
         obs_client.clone(),
         tauri::async_runtime::handle().inner().clone(),
     ));
-    let audio = Arc::new(SystemAudio::new());
+    let audio: Arc<dyn AudioControl> = Arc::new(SystemAudio::new());
     tauri::async_runtime::block_on(async {
         SystemAudioWatcher::spawn(audio.clone(), hub.clone(), AUDIO_POLL);
     });
+    let audio_control = audio.clone();
     let addr = SocketAddr::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED), port);
     let listener = tauri::async_runtime::block_on(bind(addr)).map_err(|e| e.to_string())?;
     let name = gethostname::gethostname().to_string_lossy().into_owned();
@@ -248,7 +249,7 @@ fn start_server(port: u16, app_handle: &tauri::AppHandle) -> Result<Started, Str
         sound_store.clone(),
         hub.clone(),
         obs_control,
-        audio,
+        audio.clone(),
         Arc::new(devices),
         Arc::new(PairingManager::new()),
         Arc::new(dashboard),
@@ -285,6 +286,7 @@ fn start_server(port: u16, app_handle: &tauri::AppHandle) -> Result<Started, Str
             settings_error: obs_settings_error,
             secrets,
             hub,
+            audio: audio_control,
         },
         advertiser,
     })
@@ -397,6 +399,7 @@ pub fn run() {
                     forward_events(app.handle().clone(), &state);
                     forward_deck_events(app.handle().clone(), &state);
                     forward_dashboard_events(app.handle().clone(), &state);
+                    obs_cmd::spawn_forwarders(app.handle().clone(), &obs);
                     sampler::spawn(state.clone());
                     match deckstudio_weather::build_client() {
                         Ok(client) => {
@@ -470,7 +473,14 @@ pub fn run() {
             deck_cmd::icon_data,
             deck_cmd::builtin_icons,
             deck_cmd::list_presets,
-            deck_cmd::run_action
+            deck_cmd::run_action,
+            obs_cmd::get_obs_settings,
+            obs_cmd::save_obs_settings,
+            obs_cmd::set_obs_password,
+            obs_cmd::test_obs,
+            obs_cmd::obs_lists,
+            obs_cmd::obs_status,
+            obs_cmd::audio_status
         ])
         .build(tauri::generate_context!())
         .expect("error while building DeckStudio")

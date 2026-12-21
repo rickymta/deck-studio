@@ -215,7 +215,7 @@ impl DeckApi {
             }
             ActionDef::Page { .. } => Err("Page actions only work on the phone.".to_owned()),
             ActionDef::Obs { .. } | ActionDef::System { .. } => {
-                Err("OBS and system actions are not available here yet.".to_owned())
+                Err("OBS and system actions run through the OBS commands.".to_owned())
             }
         }
     }
@@ -335,9 +335,15 @@ pub fn list_presets() -> Vec<Preset> {
 }
 
 #[tauri::command]
-pub async fn run_action(agent: State<'_, Agent>, action: ActionDef) -> Result<(), String> {
+pub async fn run_action(agent: State<'_, Agent>, action: ActionDef) -> Result<Option<u8>, String> {
+    // OBS and system actions go through the OBS client / audio device, not the input
+    // backend; `system.volume` answers the current level (it only reads).
+    if matches!(action, ActionDef::Obs { .. } | ActionDef::System { .. }) {
+        return crate::obs_cmd::parts(&agent)?.run(&action).await;
+    }
     let api = api(&agent)?;
-    blocking(move || api.run_action(&action)).await
+    blocking(move || api.run_action(&action)).await?;
+    Ok(None)
 }
 
 #[cfg(test)]

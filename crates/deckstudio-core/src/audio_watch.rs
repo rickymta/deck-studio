@@ -63,6 +63,12 @@ pub fn read_audio(audio: &dyn AudioControl) -> AudioSnapshot {
     snap
 }
 
+/// Reads the audio state and puts it in the hub at once (the watcher's next read would be
+/// up to one poll interval later). Blocking: call it from the blocking pool.
+pub fn publish_audio(audio: &dyn AudioControl, hub: &LiveHub) {
+    hub.update_audio(read_audio(audio));
+}
+
 fn log_unavailable(part: &str, e: &AudioError) {
     if let AudioError::Backend(_) = e {
         tracing::warn!("reading the {part} failed: {e}");

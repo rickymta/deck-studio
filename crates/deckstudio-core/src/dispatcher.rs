@@ -350,8 +350,7 @@ impl Dispatcher {
     /// Reads the audio state back and puts it in the hub at once (the watcher's next read
     /// would be up to 500 ms later).
     fn publish_audio(&self) {
-        self.hub
-            .update_audio(crate::audio_watch::read_audio(self.audio.as_ref()));
+        crate::audio_watch::publish_audio(self.audio.as_ref(), &self.hub);
     }
 
     /// Drops a press that turned out to be a swipe: a tap button runs nothing, a hold button
@@ -410,7 +409,8 @@ impl Dispatcher {
     }
 }
 
-fn obs_command(
+/// The OBS command a button's `obs` action stands for (its scene/source must be set).
+pub fn obs_command(
     op: ObsOp,
     scene: Option<&str>,
     source: Option<&str>,

@@ -374,13 +374,139 @@
   }
  },
  {
-  "id": "mic-mute",
+  "id": "obs-record",
+  "name": "OBS record",
+  "group": "stream",
+  "face": "record",
+  "action": {
+   "type": "obs",
+   "op": "toggleRecord"
+  },
+  "state": {
+   "onBg": "#B91C1C",
+   "onLabel": "REC"
+  }
+ },
+ {
+  "id": "obs-stream",
+  "name": "OBS stream",
+  "group": "stream",
+  "face": "stream",
+  "action": {
+   "type": "obs",
+   "op": "toggleStream"
+  },
+  "state": {
+   "onBg": "#B91C1C",
+   "onLabel": "LIVE"
+  }
+ },
+ {
+  "id": "obs-scene",
+  "name": "OBS scene",
+  "group": "stream",
+  "face": "scene",
+  "action": {
+   "type": "obs",
+   "op": "setScene",
+   "scene": ""
+  }
+ },
+ {
+  "id": "obs-mute-source",
+  "name": "OBS mute source",
+  "group": "stream",
+  "face": "mic",
+  "action": {
+   "type": "obs",
+   "op": "toggleMute",
+   "source": ""
+  },
+  "state": {
+   "onFace": {
+    "kind": "builtin",
+    "name": "mic-off"
+   }
+  }
+ },
+ {
+  "id": "obs-toggle-source",
+  "name": "OBS show/hide source",
+  "group": "stream",
+  "face": "eye",
+  "action": {
+   "type": "obs",
+   "op": "toggleSource",
+   "scene": "",
+   "source": ""
+  }
+ },
+ {
+  "id": "system-volume",
+  "name": "Volume",
+  "group": "stream",
+  "face": "volume-up",
+  "action": {
+   "type": "system",
+   "op": "volume"
+  },
+  "mode": "slider",
+  "notOnLinux": true
+ },
+ {
+  "id": "system-mute",
+  "name": "Mute speakers",
+  "group": "stream",
+  "face": "mute",
+  "action": {
+   "type": "system",
+   "op": "mute"
+  },
+  "notOnLinux": true
+ },
+ {
+  "id": "system-mute-office",
+  "name": "Mute speakers",
+  "group": "office",
+  "face": "mute",
+  "action": {
+   "type": "system",
+   "op": "mute"
+  },
+  "notOnLinux": true
+ },
+ {
+  "id": "system-mic-mute",
   "name": "Mic mute",
   "group": "stream",
-  "face": "mic-off",
-  "hotkey": {
-   "windows": "meta+alt+k",
-   "macos": null
+  "face": "mic",
+  "action": {
+   "type": "system",
+   "op": "micMute"
+  },
+  "notOnLinux": true,
+  "state": {
+   "onFace": {
+    "kind": "builtin",
+    "name": "mic-off"
+   }
+  }
+ },
+ {
+  "id": "system-mic-mute-office",
+  "name": "Mic mute",
+  "group": "office",
+  "face": "mic",
+  "action": {
+   "type": "system",
+   "op": "micMute"
+  },
+  "notOnLinux": true,
+  "state": {
+   "onFace": {
+    "kind": "builtin",
+    "name": "mic-off"
+   }
   }
  }
 ]
