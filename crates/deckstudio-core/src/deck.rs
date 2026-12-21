@@ -263,6 +263,8 @@ pub enum DeckError {
     ObsMissingField { button: String, field: &'static str },
     #[error("button `{button}`: state source `{value}` is not valid")]
     BadStateSource { button: String, value: String },
+    #[error("button `{0}`: a slider button cannot have a state source")]
+    SliderHasStateSource(String),
     #[error("button `{button}`: state color `{color}` must look like #RRGGBB")]
     BadStateColor { button: String, color: String },
 }
@@ -583,6 +585,9 @@ impl DeckConfig {
         }
         if let Some(st) = &b.state {
             if let Some(src) = &st.source {
+                if b.mode == ButtonMode::Slider {
+                    return Err(DeckError::SliderHasStateSource(b.id.clone()));
+                }
                 parse_state_source(src).map_err(|_| DeckError::BadStateSource {
                     button: b.id.clone(),
                     value: src.clone(),
@@ -781,7 +786,11 @@ impl DeckConfig {
         self.pages
             .iter()
             .flat_map(|p| &p.buttons)
-            .filter_map(|b| match &b.face {
+            .flat_map(|b| {
+                let on_face = b.state.as_ref().and_then(|s| s.on_face.as_ref());
+                [Some(&b.face), on_face]
+            })
+            .filter_map(|f| match f? {
                 Face::Image { hash } => Some(hash.clone()),
                 _ => None,
             })

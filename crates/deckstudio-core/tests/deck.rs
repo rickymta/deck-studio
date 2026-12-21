@@ -728,3 +728,38 @@ fn old_deck_with_null_state_still_loads() {
         Some("#B91C1C")
     );
 }
+
+#[test]
+fn image_hashes_include_on_face() {
+    let mut b = btn("b", 0, hk("ctrl+c"));
+    b.face = Face::Image {
+        hash: "aaaa".into(),
+    };
+    b.state = Some(StateDef {
+        on_face: Some(Face::Image {
+            hash: "bbbb".into(),
+        }),
+        ..StateDef::default()
+    });
+    let h = single(b).image_hashes();
+    assert!(h.contains("aaaa") && h.contains("bbbb"), "{h:?}");
+}
+
+#[test]
+fn slider_rejects_state_source() {
+    let mut b = btn(
+        "v",
+        0,
+        ActionDef::System {
+            op: SystemOp::Volume,
+        },
+    );
+    b.mode = ButtonMode::Slider;
+    b.state = Some(StateDef {
+        source: Some("obs.recording".into()),
+        ..StateDef::default()
+    });
+    let err = single(b).validate().unwrap_err();
+    assert_eq!(err, DeckError::SliderHasStateSource("v".into()));
+    assert!(err.to_string().contains("`v`"));
+}

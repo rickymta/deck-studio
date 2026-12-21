@@ -299,3 +299,87 @@ fn state_message_restores_base_face_when_turning_off() {
     assert_eq!(buttons[0].bg.as_deref(), Some("#1F2937"));
     assert_eq!(buttons[0].label.as_deref(), Some("rec"));
 }
+
+fn only_state(m: Option<ServerMessage>) -> Vec<deckstudio_core::protocol::ButtonState> {
+    match m {
+        Some(ServerMessage::State { buttons }) => buttons,
+        other => panic!("expected state, got {other:?}"),
+    }
+}
+
+#[test]
+fn state_message_partial_override_leaves_other_fields_none() {
+    let mut b = btn("rec", 0, obs(ObsOp::ToggleRecord, None, None));
+    b.state = Some(StateDef {
+        on_face: Some(Face::Glyph { text: "R".into() }),
+        ..StateDef::default()
+    });
+    let d = deck(vec![b]);
+    let off = connected();
+    let mut on = off.clone();
+    on.obs.recording = true;
+    for (a, z) in [(&off, &on), (&on, &off)] {
+        let bs = only_state(state_message(&d, "main", &no_icons, a, z));
+        assert!(bs[0].face.is_some());
+        assert_eq!((bs[0].bg.as_deref(), bs[0].label.as_deref()), (None, None));
+    }
+}
+
+#[test]
+fn state_message_unavailable_to_available() {
+    let d = deck(vec![btn("rec", 0, obs(ObsOp::ToggleRecord, None, None))]);
+    let down = LiveSnapshot::default();
+    let mut up = connected();
+    up.obs.recording = true;
+    let bs = only_state(state_message(&d, "main", &no_icons, &down, &up));
+    assert!(bs[0].on && !bs[0].unavailable);
+    let bs = only_state(state_message(&d, "main", &no_icons, &up, &down));
+    assert!(!bs[0].on && bs[0].unavailable);
+}
+
+#[test]
+fn state_message_volume_change_carries_level() {
+    let mut v = btn("v", 0, sys(SystemOp::Volume));
+    v.mode = ButtonMode::Slider;
+    let d = deck(vec![v]);
+    let at = |volume| LiveSnapshot {
+        audio: AudioSnapshot {
+            available: true,
+            volume,
+            ..AudioSnapshot::default()
+        },
+        ..LiveSnapshot::default()
+    };
+    let bs = only_state(state_message(&d, "main", &no_icons, &at(10), &at(55)));
+    assert_eq!(bs[0].level, Some(55));
+    assert!(state_message(&d, "main", &no_icons, &at(55), &at(55)).is_none());
+}
+
+#[test]
+fn state_message_folder_page_never_includes_back() {
+    let mut d = deck(vec![btn("rec", 0, obs(ObsOp::ToggleRecord, None, None))]);
+    d.pages.push(PageConfig {
+        id: "sub".into(),
+        name: "Sub".into(),
+        parent: Some("main".into()),
+        rows: 3,
+        cols: 5,
+        buttons: vec![btn("rec2", 1, obs(ObsOp::ToggleRecord, None, None))],
+    });
+    let off = connected();
+    let mut on = off.clone();
+    on.obs.recording = true;
+    let bs = only_state(state_message(&d, "sub", &no_icons, &off, &on));
+    let ids: Vec<_> = bs.iter().map(|b| b.id.as_str()).collect();
+    assert_eq!(ids, ["rec2"]);
+}
+
+#[test]
+fn state_message_unknown_page_falls_back_to_home() {
+    let d = deck(vec![btn("rec", 0, obs(ObsOp::ToggleRecord, None, None))]);
+    let off = connected();
+    let mut on = off.clone();
+    on.obs.recording = true;
+    let bs = only_state(state_message(&d, "nope", &no_icons, &off, &on));
+    assert_eq!(bs[0].id, "rec");
+}

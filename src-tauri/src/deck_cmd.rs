@@ -133,10 +133,13 @@ impl DeckApi {
                     return Err(format!("button `{}`: sound file is missing", b.id));
                 }
             }
-            if let Face::Image { hash } = &b.face
-                && self.icons.get(hash).is_none()
-            {
-                return Err(format!("button `{}`: image is missing", b.id));
+            let on_face = b.state.as_ref().and_then(|s| s.on_face.as_ref());
+            for face in [Some(&b.face), on_face].into_iter().flatten() {
+                if let Face::Image { hash } = face
+                    && self.icons.get(hash).is_none()
+                {
+                    return Err(format!("button `{}`: image is missing", b.id));
+                }
             }
         }
         Ok(())
@@ -521,6 +524,35 @@ mod tests {
         r.api.save_deck(with).unwrap();
         r.api.save_deck(deck_of(vec![])).unwrap();
         assert!(r.api.icon_data(&used).is_ok());
+    }
+
+    #[test]
+    fn on_face_icons_are_kept_and_checked() {
+        use deckstudio_core::deck::StateDef;
+        let r = rig();
+        let img = r.api.import_icon(&png_file(&r.dir, "a.png", 33)).unwrap();
+        let with_on_face = |hash: &str| {
+            let mut b = button("rec", Face::None, text("x"));
+            b.state = Some(StateDef {
+                on_face: Some(Face::Image { hash: hash.into() }),
+                ..StateDef::default()
+            });
+            deck_of(vec![b])
+        };
+        r.api.save_deck(with_on_face(&img)).unwrap();
+        // Replace with an empty deck twice: only the stored deck keeps it via the
+        // replaced-deck rule once, so check the hash set directly as well.
+        assert!(with_on_face(&img).image_hashes().contains(&img));
+        r.api.save_deck(with_on_face(&img)).unwrap();
+        assert!(r.api.icon_data(&img).is_ok(), "on-face icon survives gc");
+        let err = r
+            .api
+            .save_deck(with_on_face("0123456789abcdef"))
+            .unwrap_err();
+        assert!(
+            err.contains("`rec`") && err.contains("image is missing"),
+            "{err}"
+        );
     }
 
     #[test]
