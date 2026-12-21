@@ -5,6 +5,7 @@ use std::sync::Arc;
 
 use deckstudio_core::devices::DeviceStore;
 use deckstudio_core::discovery::{Advertiser, advertise};
+use deckstudio_core::input::InputError;
 use deckstudio_core::layout::default_page;
 use deckstudio_core::pairing::PairingManager;
 use deckstudio_core::server::{AgentState, bind, serve};
@@ -66,15 +67,34 @@ fn lan_addresses() -> Vec<String> {
         .collect()
 }
 
+/// macOS needs keyboard-layout lookups (Text Services Manager) on the main thread.
+#[cfg(target_os = "macos")]
+fn create_backend(app_handle: &tauri::AppHandle) -> Result<EnigoBackend, InputError> {
+    let handle = app_handle.clone();
+    EnigoBackend::with_main_thread_runner(Arc::new(move |job| {
+        if let Err(e) = handle.run_on_main_thread(job) {
+            tracing::warn!("cannot schedule input job on the main thread: {e}");
+        }
+    }))
+}
+
+#[cfg(not(target_os = "macos"))]
+fn create_backend(_app_handle: &tauri::AppHandle) -> Result<EnigoBackend, InputError> {
+    EnigoBackend::new()
+}
+
 /// Starts the server. Failures are returned as the message shown in the UI.
-fn start_server(port: u16) -> Result<(AgentState, Option<Advertiser>), String> {
+fn start_server(
+    port: u16,
+    app_handle: &tauri::AppHandle,
+) -> Result<(AgentState, Option<Advertiser>), String> {
     let devices_path = dirs::config_dir()
         .ok_or_else(|| "Cannot find the user configuration folder".to_owned())?
         .join("DeckStudio")
         .join("devices.json");
     let devices = DeviceStore::load_or_create(devices_path).map_err(|e| e.to_string())?;
     let backend =
-        EnigoBackend::new().map_err(|e| format!("Cannot simulate keyboard input: {e}"))?;
+        create_backend(app_handle).map_err(|e| format!("Cannot simulate keyboard input: {e}"))?;
     let addr = SocketAddr::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED), port);
     let listener = tauri::async_runtime::block_on(bind(addr)).map_err(|e| e.to_string())?;
     let name = gethostname::gethostname().to_string_lossy().into_owned();
@@ -151,7 +171,7 @@ pub fn run() {
     tauri::Builder::default()
         .setup(|app| {
             let port = port_from_env();
-            let (state, advertiser, error) = match start_server(port) {
+            let (state, advertiser, error) = match start_server(port, app.handle()) {
                 Ok((state, advertiser)) => {
                     forward_events(app.handle().clone(), &state);
                     (Some(state), advertiser, None)
