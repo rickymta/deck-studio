@@ -203,7 +203,7 @@ fn glyph_len(s: &str) -> usize {
     let mut pending_flag = false;
     for c in s.chars() {
         let attaches = matches!(c,
-            '\u{FE0E}' | '\u{FE0F}' | '\u{1F3FB}'..='\u{1F3FF}' | '\u{0300}'..='\u{036F}' | '\u{20E3}');
+            '\u{FE0E}' | '\u{FE0F}' | '\u{E0020}'..='\u{E007F}' | '\u{1F3FB}'..='\u{1F3FF}' | '\u{0300}'..='\u{036F}' | '\u{20E3}');
         if c == '\u{200D}' {
             joined = true;
             continue;
@@ -234,6 +234,36 @@ fn is_format_char(c: char) -> bool {
         | 0x180E | 0x200B..=0x200F | 0x202A..=0x202E | 0x2060..=0x2064 | 0x2066..=0x206F
         | 0xFEFF | 0xFFF9..=0xFFFB | 0x110BD | 0x110CD | 0x13430..=0x1343F
         | 0x1BCA0..=0x1BCA3 | 0x1D173..=0x1D17A | 0xE0001 | 0xE0020..=0xE007F)
+}
+
+/// Glyph text may contain ZWJ and emoji tag sequences (England/Scotland/Wales flags:
+/// U+1F3F4, tag characters U+E0020..=U+E007E, cancel tag U+E007F); any other Cf is rejected.
+fn glyph_format_ok(text: &str) -> bool {
+    let mut in_tags = false; // inside `1F3F4 tag+`, waiting for the cancel tag
+    let mut prev = '\0';
+    for c in text.chars() {
+        match c {
+            '\u{E0020}'..='\u{E007E}' => {
+                if !(in_tags || prev == '\u{1F3F4}') {
+                    return false;
+                }
+                in_tags = true;
+            }
+            '\u{E007F}' => {
+                if !in_tags {
+                    return false;
+                }
+                in_tags = false;
+            }
+            _ => {
+                if in_tags || (c != '\u{200D}' && is_format_char(c)) {
+                    return false;
+                }
+            }
+        }
+        prev = c;
+    }
+    !in_tags
 }
 
 /// Strict `http(s)` URL check on the stored string: no whitespace, control or
@@ -400,8 +430,8 @@ impl DeckConfig {
             }
             if let Face::Glyph { text } = &b.face {
                 let n = glyph_len(text);
-                // ZWJ is a Cf character but joins emoji sequences, so it is allowed.
-                if text.chars().any(|c| c != '\u{200D}' && is_format_char(c)) {
+                // ZWJ and flag tag sequences are Cf but legitimate in emoji; other Cf is not.
+                if !glyph_format_ok(text) {
                     return Err(DeckError::BadGlyph {
                         button: b.id.clone(),
                         reason: "it contains invisible formatting characters",

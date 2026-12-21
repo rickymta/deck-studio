@@ -233,15 +233,16 @@ async fn press_release_types_chord() {
     session.send(&release("copy")).await;
     session.send(&ClientMessage::Ping { t: 1 }).await; // barrier: processed in order
     assert_eq!(session.recv().await, ServerMessage::Pong { t: 1 });
-    assert_eq!(
-        h.backend.events(),
-        vec![
-            InputEvent::Down(Key::Ctrl),
-            InputEvent::Down(Key::Char('c')),
-            InputEvent::Up(Key::Char('c')),
-            InputEvent::Up(Key::Ctrl),
-        ]
-    );
+    eventually_long(|| {
+        h.backend.events()
+            == vec![
+                InputEvent::Down(Key::Ctrl),
+                InputEvent::Down(Key::Char('c')),
+                InputEvent::Up(Key::Char('c')),
+                InputEvent::Up(Key::Ctrl),
+            ]
+    })
+    .await;
 }
 
 #[tokio::test]
@@ -258,6 +259,8 @@ async fn cancel_message_over_session_runs_nothing() {
     session.send(&release("copy")).await;
     session.send(&ClientMessage::Ping { t: 5 }).await; // barrier: next reply must be the pong, no error
     assert_eq!(session.recv().await, ServerMessage::Pong { t: 5 });
+    // Actions run off-thread now: give a wrongly dispatched one time to show up.
+    tokio::time::sleep(Duration::from_millis(100)).await;
     assert!(h.backend.events().is_empty());
 }
 
@@ -280,6 +283,8 @@ async fn unknown_button_keeps_connection() {
     }
     session.send(&ClientMessage::Ping { t: 7 }).await;
     assert_eq!(session.recv().await, ServerMessage::Pong { t: 7 });
+    // Actions run off-thread now: give a wrongly dispatched one time to show up.
+    tokio::time::sleep(Duration::from_millis(100)).await;
     assert!(h.backend.events().is_empty());
 }
 
@@ -296,6 +301,8 @@ async fn malformed_json_in_valid_frame_keeps_connection() {
     }
     session.send(&ClientMessage::Ping { t: 3 }).await;
     assert_eq!(session.recv().await, ServerMessage::Pong { t: 3 });
+    // Actions run off-thread now: give a wrongly dispatched one time to show up.
+    tokio::time::sleep(Duration::from_millis(100)).await;
     assert!(h.backend.events().is_empty());
 }
 
@@ -606,7 +613,7 @@ async fn replayed_frame_closes_session() {
     session.send(&release("ptt")).await;
     session.send(&ClientMessage::Ping { t: 1 }).await;
     assert_eq!(session.recv().await, ServerMessage::Pong { t: 1 });
-    assert_eq!(h.backend.events(), ptt_down_up());
+    eventually_long(|| h.backend.events() == ptt_down_up()).await;
 
     session.send_raw_binary(press_frame).await; // replay
     session.expect_closed().await; // no error frame, just a close
@@ -621,7 +628,7 @@ async fn tampered_frame_closes_session_and_releases_keys() {
     session.send(&press("ptt")).await;
     session.send(&ClientMessage::Ping { t: 1 }).await;
     assert_eq!(session.recv().await, ServerMessage::Pong { t: 1 });
-    assert_eq!(h.backend.events(), vec![InputEvent::Down(Key::F(13))]);
+    eventually_long(|| h.backend.events() == vec![InputEvent::Down(Key::F(13))]).await;
 
     let mut frame = session
         .c2s
@@ -680,7 +687,7 @@ async fn hold_press_then_drop_releases_keys() {
     session.send(&press("ptt")).await;
     session.send(&ClientMessage::Ping { t: 1 }).await;
     assert_eq!(session.recv().await, ServerMessage::Pong { t: 1 });
-    assert_eq!(h.backend.events(), vec![InputEvent::Down(Key::F(13))]);
+    eventually_long(|| h.backend.events() == vec![InputEvent::Down(Key::F(13))]).await;
     drop(session);
     eventually(|| h.backend.events() == ptt_down_up()).await;
 }
@@ -692,7 +699,7 @@ async fn shutdown_releases_held_keys_and_closes_sessions() {
     session.send(&press("ptt")).await;
     session.send(&ClientMessage::Ping { t: 1 }).await;
     assert_eq!(session.recv().await, ServerMessage::Pong { t: 1 });
-    assert_eq!(h.backend.events(), vec![InputEvent::Down(Key::F(13))]);
+    eventually_long(|| h.backend.events() == vec![InputEvent::Down(Key::F(13))]).await;
 
     h.state.shutdown();
     tokio::time::timeout(Duration::from_millis(500), async {
@@ -757,7 +764,7 @@ async fn revoking_connected_device_closes_session_and_releases_keys() {
     session.send(&press("ptt")).await;
     session.send(&ClientMessage::Ping { t: 1 }).await;
     assert_eq!(session.recv().await, ServerMessage::Pong { t: 1 });
-    assert_eq!(h.backend.events(), vec![InputEvent::Down(Key::F(13))]);
+    eventually_long(|| h.backend.events() == vec![InputEvent::Down(Key::F(13))]).await;
 
     assert!(h.state.revoke_device("dev1").unwrap());
     tokio::time::timeout(Duration::from_millis(500), session.expect_closed())
@@ -1337,7 +1344,7 @@ async fn stale_page_press_is_ignored() {
     assert!(h.backend.events().is_empty());
     s.send(&press_on("main", "ptt")).await;
     sync(&mut s, 2).await;
-    assert_eq!(h.backend.events(), vec![InputEvent::Down(Key::F(13))]);
+    eventually_long(|| h.backend.events() == vec![InputEvent::Down(Key::F(13))]).await;
 }
 
 #[tokio::test]
@@ -1347,7 +1354,7 @@ async fn layout_change_releases_held_keys() {
     // 1) A deck save while a hold button is down.
     s.send(&press_on("main", "ptt")).await;
     sync(&mut s, 1).await;
-    assert_eq!(h.backend.events(), vec![InputEvent::Down(Key::F(13))]);
+    eventually_long(|| h.backend.events() == vec![InputEvent::Down(Key::F(13))]).await;
     let mut deck = h.rig.deck.get();
     deck.pages[0].buttons[0].label = "Renamed".into();
     h.rig.deck.save(deck).unwrap();
@@ -1388,7 +1395,7 @@ async fn page_open_and_back_per_session() {
     b.send(&press_on("main", "copy")).await;
     b.send(&release_on("main", "copy")).await;
     sync(&mut b, 1).await;
-    assert_eq!(h.backend.events().len(), 4);
+    eventually_long(|| h.backend.events().len() == 4).await;
     a.send(&press_on("sub", "__back")).await;
     a.send(&release_on("sub", "__back")).await;
     assert_eq!(expect_layout(&mut a).await.page_id, "main");
@@ -1410,7 +1417,7 @@ async fn deleted_current_page_falls_back_home() {
     // The session really is on `main` now.
     s.send(&press_on("main", "ptt")).await;
     sync(&mut s, 1).await;
-    assert_eq!(h.backend.events(), vec![InputEvent::Down(Key::F(13))]);
+    eventually_long(|| h.backend.events() == vec![InputEvent::Down(Key::F(13))]).await;
 }
 
 #[tokio::test]
@@ -1452,10 +1459,10 @@ async fn url_action_uses_launcher() {
     s.send(&press("web")).await;
     s.send(&release("web")).await;
     sync(&mut s, 1).await;
-    assert_eq!(
-        h.rig.launcher.calls(),
-        vec![LaunchCall::Url("https://example.com/x".into())]
-    );
+    eventually_long(|| {
+        h.rig.launcher.calls() == vec![LaunchCall::Url("https://example.com/x".into())]
+    })
+    .await;
 }
 
 /// A backend like macOS's: keys work, media keys do not.
@@ -1493,7 +1500,7 @@ async fn media_unsupported_on_macos_is_logged() {
     s.send(&press("copy")).await;
     s.send(&release("copy")).await;
     sync(&mut s, 1).await;
-    assert_eq!(h.backend.events().len(), 4);
+    eventually_long(|| h.backend.events().len() == 4).await;
 }
 
 #[tokio::test]
@@ -1503,10 +1510,10 @@ async fn media_key_reaches_the_backend() {
     s.send(&press("vol")).await;
     s.send(&release("vol")).await;
     sync(&mut s, 1).await;
-    assert_eq!(
-        h.backend.events(),
-        vec![InputEvent::Media(deckstudio_core::deck::MediaKey::VolUp)]
-    );
+    eventually_long(|| {
+        h.backend.events() == vec![InputEvent::Media(deckstudio_core::deck::MediaKey::VolUp)]
+    })
+    .await;
 }
 
 #[tokio::test]
@@ -1516,16 +1523,21 @@ async fn sound_toggle_via_player() {
     s.send(&press("beep")).await;
     s.send(&release("beep")).await;
     sync(&mut s, 1).await;
-    assert_eq!(h.rig.out.started.load(Ordering::SeqCst), 1);
+    eventually_long(|| h.rig.out.started.load(Ordering::SeqCst) == 1).await;
     s.send(&press("beep")).await;
     s.send(&release("beep")).await;
     sync(&mut s, 2).await;
+    eventually_long(|| {
+        h.rig
+            .out
+            .states
+            .lock()
+            .unwrap()
+            .first()
+            .is_some_and(|st| st.stopped.load(Ordering::SeqCst))
+    })
+    .await;
     assert_eq!(h.rig.out.started.load(Ordering::SeqCst), 1);
-    assert!(
-        h.rig.out.states.lock().unwrap()[0]
-            .stopped
-            .load(Ordering::SeqCst)
-    );
 }
 
 #[tokio::test]
@@ -1567,4 +1579,73 @@ async fn unknown_icon_is_bad_message() {
         expect_bad_message(&mut s).await;
     }
     sync(&mut s, 1).await; // connection kept
+}
+
+// ------------------------------------------------ actions in flight (blocking pool)
+
+async fn start_gated() -> (Harness, Arc<GatedBackend>) {
+    let recording = Arc::new(RecordingBackend::default());
+    let gated = Arc::new(GatedBackend::new(recording.clone()));
+    let h = start_with_backend(
+        Arc::new(DeviceStore::in_memory()),
+        recording,
+        gated.clone(),
+        |s| s,
+    )
+    .await;
+    (h, gated)
+}
+
+#[tokio::test]
+async fn revoke_while_hold_press_is_in_flight_releases_the_key() {
+    let (h, gated) = start_gated().await;
+    let (_, mut session) = h.login("dev1").await;
+    session.send(&press("ptt")).await; // key_down blocks in the gate
+    eventually_long(|| gated.entered.load(Ordering::SeqCst)).await;
+    assert!(h.state.revoke_device("dev1").unwrap());
+    session.expect_closed().await;
+    eventually_long(|| h.state.connected() == 0).await;
+    gated.open(); // the press completes after the session is gone
+    eventually_long(|| h.backend.events() == ptt_down_up()).await;
+}
+
+#[tokio::test]
+async fn shutdown_while_hold_press_is_in_flight_releases_the_key() {
+    let (h, gated) = start_gated().await;
+    let (_, mut session) = h.login("dev1").await;
+    session.send(&press("ptt")).await;
+    eventually_long(|| gated.entered.load(Ordering::SeqCst)).await;
+    h.state.shutdown();
+    eventually_long(|| h.state.connected() == 0).await;
+    gated.open();
+    eventually_long(|| h.backend.events() == ptt_down_up()).await;
+    session.expect_closed().await;
+}
+
+#[tokio::test]
+async fn ping_is_answered_during_a_slow_action_and_order_is_kept() {
+    let (h, gated) = start_gated().await;
+    let (_, mut s) = h.login("dev1").await;
+    s.send(&press("ptt")).await;
+    eventually_long(|| gated.entered.load(Ordering::SeqCst)).await;
+    // Queued behind the blocked action, in this order.
+    s.send(&release("ptt")).await;
+    s.send(&press("copy")).await;
+    s.send(&release("copy")).await;
+    sync(&mut s, 1).await; // answered while the action is still blocked
+    assert!(h.backend.events().is_empty());
+    gated.open();
+    eventually_long(|| h.backend.events().len() == 6).await;
+    assert_eq!(
+        h.backend.events(),
+        vec![
+            InputEvent::Down(Key::F(13)),
+            InputEvent::Up(Key::F(13)),
+            InputEvent::Down(Key::Ctrl),
+            InputEvent::Down(Key::Char('c')),
+            InputEvent::Up(Key::Char('c')),
+            InputEvent::Up(Key::Ctrl),
+        ]
+    );
+    sync(&mut s, 2).await;
 }

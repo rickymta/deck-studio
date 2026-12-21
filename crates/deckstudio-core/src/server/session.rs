@@ -4,6 +4,9 @@ use futures_util::{Sink, Stream, StreamExt};
 use tokio::sync::broadcast;
 use tokio_util::sync::CancellationToken;
 
+use std::collections::VecDeque;
+use std::sync::Arc;
+
 use super::{AgentState, Channel, Incoming, Outgoing, error, send_encrypted};
 use crate::crypto::b64e;
 use crate::dashboard::{DashboardError, DashboardEvent};
@@ -66,6 +69,10 @@ pub(super) async fn session_loop<I, O>(
     tokio::pin!(idle);
     let mut dash_open = true;
     let mut deck_open = true;
+    let mut flight: Option<Flight> = None;
+    let mut queue: VecDeque<ClientMessage> = VecDeque::new();
+    // A deck change that arrived while the session state was away with an action.
+    let mut relayout = false;
     loop {
         let mut out: Vec<ServerMessage> = Vec::new();
         tokio::select! {
@@ -101,10 +108,12 @@ pub(super) async fn session_loop<I, O>(
                         | ClientMessage::Release { .. }
                         | ClientMessage::Cancel { .. }),
                     ) => {
-                        out.extend(handle_input(state, session, msg).await);
-                        // The action may have blocked (audio device, launcher): that is not
-                        // the phone being silent.
-                        idle.as_mut().reset(tokio::time::Instant::now() + state.idle_timeout);
+                        // Strict order per session: one action at a time, the rest wait.
+                        if flight.is_none() {
+                            flight = Some(start_input(state, session, msg));
+                        } else {
+                            queue.push_back(msg);
+                        }
                     }
                     Ok(msg) => {
                         let is_todo = matches!(msg, ClientMessage::TodoSet { .. });
@@ -130,9 +139,26 @@ pub(super) async fn session_loop<I, O>(
                     out.push(ServerMessage::Stats(s));
                 }
             }
+            done = async { flight.as_mut().expect("guarded").await }, if flight.is_some() => {
+                flight = None;
+                out.extend(finish_input(state, session, done));
+                if relayout {
+                    relayout = false;
+                    state.dispatcher.release_all(session);
+                    out.push(layout_message(state, session));
+                }
+                if let Some(next) = queue.pop_front() {
+                    flight = Some(start_input(state, session, next));
+                }
+                // A slow action is not the phone being silent.
+                idle.as_mut().reset(tokio::time::Instant::now() + state.idle_timeout);
+            }
             ev = deck_events.recv(), if deck_open => match ev {
                 // Saved deck (or missed events: the current deck covers them): let go of
                 // everything held, then show the page again; a deleted page means `home`.
+                Ok(()) | Err(broadcast::error::RecvError::Lagged(_)) if flight.is_some() => {
+                    relayout = true;
+                }
                 Ok(()) | Err(broadcast::error::RecvError::Lagged(_)) => {
                     state.dispatcher.release_all(session);
                     out.push(layout_message(state, session));
@@ -173,30 +199,63 @@ fn layout_message(state: &AgentState, session: &mut DeviceSession) -> ServerMess
     ServerMessage::Layout(layout)
 }
 
-/// Runs a press/release/cancel on the blocking pool (actions may start programs or open the
-/// audio device) and turns the outcome into messages for the phone.
-async fn handle_input(
-    state: &AgentState,
-    session: &mut DeviceSession,
-    msg: ClientMessage,
-) -> Vec<ServerMessage> {
+type Outcome = std::thread::Result<Result<Nav, DispatchError>>;
+
+/// The session state while an action runs on the blocking pool. Whoever drops it without
+/// handing it back (session cancelled, task never ran) releases every key it holds.
+struct SessionGuard {
+    state: Option<DeviceSession>,
+    dispatcher: Arc<Dispatcher>,
+}
+
+impl SessionGuard {
+    fn into_inner(mut self) -> DeviceSession {
+        self.state.take().unwrap_or_default()
+    }
+}
+
+impl Drop for SessionGuard {
+    fn drop(&mut self) {
+        if let Some(mut s) = self.state.take() {
+            self.dispatcher.release_all(&mut s);
+        }
+    }
+}
+
+/// An action in flight: resolves with the session state and the action's outcome.
+type Flight = tokio::sync::oneshot::Receiver<(SessionGuard, Outcome)>;
+
+/// Starts a press/release/cancel on the blocking pool (actions may start programs or open
+/// the audio device). The session state travels with it until [`finish_input`].
+fn start_input(state: &AgentState, session: &mut DeviceSession, msg: ClientMessage) -> Flight {
     let dispatcher = state.dispatcher.clone();
-    let owned = std::mem::take(session);
+    let mut guard = SessionGuard {
+        state: Some(std::mem::take(session)),
+        dispatcher: dispatcher.clone(),
+    };
     let (done_tx, done_rx) = tokio::sync::oneshot::channel();
     tokio::task::spawn_blocking(move || {
-        let mut owned = owned;
         let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            run_input(&dispatcher, &mut owned, msg)
+            guard
+                .state
+                .as_mut()
+                .map_or(Ok(Nav::Stay), |s| run_input(&dispatcher, s, msg))
         }));
-        // The session task may have been dropped meanwhile (revoked, shut down): the session
-        // state came with us, so the keys it holds must be released here.
-        if let Err((mut owned, _)) = done_tx.send((owned, outcome)) {
-            dispatcher.release_all(&mut owned);
-        }
+        // If the receiver is gone the guard comes back in `Err` and is dropped: keys released.
+        let _ = done_tx.send((guard, outcome));
     });
-    let outcome = match done_rx.await {
-        Ok((owned, outcome)) => {
-            *session = owned;
+    done_rx
+}
+
+/// Takes the session state back and turns the outcome into messages for the phone.
+fn finish_input(
+    state: &AgentState,
+    session: &mut DeviceSession,
+    done: Result<(SessionGuard, Outcome), tokio::sync::oneshot::error::RecvError>,
+) -> Vec<ServerMessage> {
+    let outcome = match done {
+        Ok((guard, outcome)) => {
+            *session = guard.into_inner();
             outcome
         }
         Err(_) => {

@@ -520,3 +520,31 @@ fn error_messages_name_the_actual_cause() {
     assert!(glyph_err("A\u{200B}").contains("invisible"));
     assert!(glyph_err("\u{202E}A").contains("invisible"));
 }
+
+#[test]
+fn glyph_allows_tag_flags_but_not_stray_tags() {
+    let glyph = |t: &str| {
+        let mut b = btn("a", 0, hk("ctrl+c"));
+        b.face = Face::Glyph { text: t.into() };
+        single(b).validate()
+    };
+    // England: black flag + "gbeng" tags + cancel tag.
+    glyph("\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}").unwrap();
+    // Scotland and Wales.
+    glyph("\u{1F3F4}\u{E0067}\u{E0062}\u{E0073}\u{E0063}\u{E0074}\u{E007F}").unwrap();
+    glyph("\u{1F3F4}\u{E0067}\u{E0062}\u{E0077}\u{E006C}\u{E0073}\u{E007F}").unwrap();
+    for bad in [
+        "A\u{E0067}",                   // tag without the flag base
+        "\u{E007F}",                    // cancel tag alone
+        "\u{1F3F4}\u{E0067}\u{E0062}",  // unterminated
+        "\u{1F3F4}\u{E007F}",           // cancel without any tag
+        "\u{1F3F4}\u{E0067}A\u{E007F}", // text inside the sequence
+        "\u{1F3F4}\u{200B}",            // other Cf
+        "\u{E0001}",
+    ] {
+        assert!(
+            matches!(glyph(bad), Err(DeckError::BadGlyph { .. })),
+            "{bad:?}"
+        );
+    }
+}

@@ -422,7 +422,7 @@ fn media_action_goes_to_the_backend() {
 #[test]
 fn media_unsupported_on_macos_is_logged() {
     let deck = single_page_deck(
-        1,
+        2,
         vec![
             button(
                 "m",
@@ -432,12 +432,9 @@ fn media_unsupported_on_macos_is_logged() {
                     key: MediaKey::Mute,
                 },
             ),
-            button("t", 0, ButtonMode::Tap, hotkey("f13")),
+            button("t", 1, ButtonMode::Tap, hotkey("f13")),
         ],
     );
-    let mut deck = deck;
-    deck.pages[0].cols = 2;
-    deck.pages[0].buttons[1].slot = 1;
     let b = FailingBackend::new(None, None);
     let d = dispatcher_with(deck, b.clone());
     let mut s = DeviceSession::new("p");
