@@ -111,6 +111,11 @@ pub(super) async fn session_loop<I, O>(
                         // Strict order per session: one action at a time, the rest wait.
                         if flight.is_none() {
                             flight = Some(start_input(state, session, msg));
+                        } else if queue.len() >= MAX_QUEUED_INPUT {
+                            // Never drop a queued release silently: end the session instead
+                            // (its drop releases whatever is held).
+                            tracing::warn!("device {device_id}: input queue overflow; closing");
+                            return;
                         } else {
                             queue.push_back(msg);
                         }
@@ -198,6 +203,9 @@ fn layout_message(state: &AgentState, session: &mut DeviceSession) -> ServerMess
     session.page_id.clone_from(&layout.page_id);
     ServerMessage::Layout(layout)
 }
+
+/// Most press/release/cancel messages kept waiting behind one slow action.
+const MAX_QUEUED_INPUT: usize = 64;
 
 type Outcome = std::thread::Result<Result<Nav, DispatchError>>;
 
@@ -370,5 +378,53 @@ fn handle_message(
                 Some(error(ErrorCode::BadMessage, "cannot update the todo"))
             }
         },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use super::{Outcome, SessionGuard};
+    use crate::deck::TargetOs;
+    use crate::deck::default_deck;
+    use crate::deck_store::DeckStore;
+    use crate::dispatcher::{DeviceSession, Dispatcher, Nav};
+    use crate::input::{InputEvent, RecordingBackend};
+    use crate::keys::Key;
+    use crate::launcher::RecordingLauncher;
+    use deckstudio_sound::{AudioOut, Playing, SoundError, SoundPlayer, SoundStore};
+
+    struct NoAudio;
+    impl AudioOut for NoAudio {
+        fn play(&self, _: &std::path::Path, _: f32) -> Result<Box<dyn Playing>, SoundError> {
+            Err(SoundError::NoDevice)
+        }
+    }
+
+    #[test]
+    fn guard_releases_held_keys_when_the_receiver_is_dropped_unpolled() {
+        let dir = tempfile::tempdir().unwrap();
+        let backend = Arc::new(RecordingBackend::default());
+        let dispatcher = Arc::new(Dispatcher::new(
+            Arc::new(DeckStore::in_memory(default_deck(TargetOs::Windows))),
+            backend.clone(),
+            Arc::new(RecordingLauncher::default()),
+            Arc::new(SoundPlayer::new(Arc::new(NoAudio))),
+            Arc::new(SoundStore::open(dir.path().join("s")).unwrap()),
+        ));
+        let mut s = DeviceSession::new("main");
+        dispatcher.press(&mut s, None, "ptt").unwrap(); // hold: F13 down
+        let guard = SessionGuard {
+            state: Some(s),
+            dispatcher,
+        };
+        let (tx, rx) = tokio::sync::oneshot::channel::<(SessionGuard, Outcome)>();
+        assert!(tx.send((guard, Ok(Ok(Nav::Stay)))).is_ok());
+        drop(rx); // the session future was dropped before polling the result
+        assert_eq!(
+            backend.events(),
+            vec![InputEvent::Down(Key::F(13)), InputEvent::Up(Key::F(13))]
+        );
     }
 }

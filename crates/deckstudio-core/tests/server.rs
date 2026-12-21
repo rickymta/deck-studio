@@ -149,6 +149,16 @@ async fn eventually_long(mut cond: impl FnMut() -> bool) {
     .expect("condition not met within 5 s");
 }
 
+/// Ordered barrier: an unknown button is dispatched behind everything queued before it, so
+/// its `unknownButton` error means all earlier input has been handled.
+async fn barrier(session: &mut Session) {
+    session.send(&press("nope")).await;
+    match session.recv().await {
+        ServerMessage::Error { code, .. } => assert_eq!(code, ErrorCode::UnknownButton),
+        other => panic!("expected unknownButton barrier, got {other:?}"),
+    }
+}
+
 fn ptt_down_up() -> Vec<InputEvent> {
     vec![InputEvent::Down(Key::F(13)), InputEvent::Up(Key::F(13))]
 }
@@ -257,10 +267,7 @@ async fn cancel_message_over_session_runs_nothing() {
         })
         .await;
     session.send(&release("copy")).await;
-    session.send(&ClientMessage::Ping { t: 5 }).await; // barrier: next reply must be the pong, no error
-    assert_eq!(session.recv().await, ServerMessage::Pong { t: 5 });
-    // Actions run off-thread now: give a wrongly dispatched one time to show up.
-    tokio::time::sleep(Duration::from_millis(100)).await;
+    barrier(&mut session).await;
     assert!(h.backend.events().is_empty());
 }
 
@@ -283,8 +290,6 @@ async fn unknown_button_keeps_connection() {
     }
     session.send(&ClientMessage::Ping { t: 7 }).await;
     assert_eq!(session.recv().await, ServerMessage::Pong { t: 7 });
-    // Actions run off-thread now: give a wrongly dispatched one time to show up.
-    tokio::time::sleep(Duration::from_millis(100)).await;
     assert!(h.backend.events().is_empty());
 }
 
@@ -301,8 +306,6 @@ async fn malformed_json_in_valid_frame_keeps_connection() {
     }
     session.send(&ClientMessage::Ping { t: 3 }).await;
     assert_eq!(session.recv().await, ServerMessage::Pong { t: 3 });
-    // Actions run off-thread now: give a wrongly dispatched one time to show up.
-    tokio::time::sleep(Duration::from_millis(100)).await;
     assert!(h.backend.events().is_empty());
 }
 
@@ -875,7 +878,7 @@ async fn revoke_with_buffered_presses_stops_dispatching() {
     .await;
     let (_, mut session) = h.login("dev1").await;
     // Pipeline a burst of taps (each release types a ctrl+c chord).
-    for _ in 0..400 {
+    for _ in 0..20 {
         session.send(&press("copy")).await;
         session.send(&release("copy")).await;
     }
@@ -1364,7 +1367,7 @@ async fn layout_change_releases_held_keys() {
     assert_eq!(h.backend.events(), ptt_down_up());
     // A late release for the old press is ignored (nothing held any more).
     s.send(&release_on("main", "ptt")).await;
-    sync(&mut s, 2).await;
+    barrier(&mut s).await;
     assert_eq!(h.backend.events(), ptt_down_up());
 
     // 2) A page change while a hold button is down.
@@ -1376,7 +1379,7 @@ async fn layout_change_releases_held_keys() {
     assert_eq!(h.backend.events(), [ptt_down_up(), ptt_down_up()].concat());
     // And the press from the old page no longer runs on the new one.
     s.send(&release_on("main", "ptt")).await;
-    sync(&mut s, 3).await;
+    barrier(&mut s).await;
     assert_eq!(h.backend.events().len(), 4);
 }
 
@@ -1648,4 +1651,25 @@ async fn ping_is_answered_during_a_slow_action_and_order_is_kept() {
         ]
     );
     sync(&mut s, 2).await;
+}
+
+#[tokio::test]
+async fn input_queue_overflow_closes_the_session_and_releases_keys() {
+    let (h, gated) = start_gated().await;
+    let (_, mut s) = h.login("dev1").await;
+    s.send(&press("ptt")).await; // blocks in the gate
+    eventually_long(|| gated.entered.load(Ordering::SeqCst)).await;
+    // Just over the cap queues up behind the blocked action.
+    for _ in 0..66 {
+        s.send(&press("copy")).await;
+    }
+    s.expect_closed().await;
+    gated.open();
+    eventually_long(|| h.state.connected() == 0).await;
+    eventually_long(|| {
+        let ev = h.backend.events();
+        ev.first() == Some(&InputEvent::Down(Key::F(13)))
+            && ev.contains(&InputEvent::Up(Key::F(13)))
+    })
+    .await;
 }
