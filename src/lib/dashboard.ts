@@ -1,4 +1,4 @@
-export type SlideId = 'overview' | 'details' | 'deck' | 'agenda'
+export type SlideId = 'details' | 'deck' | 'agenda'
 
 export interface SlideSetting {
   id: SlideId
@@ -114,8 +114,7 @@ export function weatherLabel(code: number): string {
 }
 
 const SLIDE_NAMES: Record<SlideId, string> = {
-  overview: 'Overview',
-  details: 'Details',
+  details: 'Computer stats',
   deck: 'Buttons',
   agenda: 'Calendar & to-dos',
 }

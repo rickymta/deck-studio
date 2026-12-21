@@ -1060,12 +1060,7 @@ async fn after_layout_session_gets_slides_weather_agenda() {
     assert_eq!(
         s.recv().await,
         ServerMessage::Slides {
-            order: vec![
-                SlideId::Overview,
-                SlideId::Details,
-                SlideId::Deck,
-                SlideId::Agenda
-            ]
+            order: vec![SlideId::Details, SlideId::Deck, SlideId::Agenda]
         }
     );
     assert_eq!(s.recv().await, ServerMessage::Weather(weather(21.0)));
@@ -1201,7 +1196,7 @@ async fn slides_change_is_pushed() {
     assert_eq!(
         s.recv().await,
         ServerMessage::Slides {
-            order: vec![SlideId::Overview, SlideId::Deck, SlideId::Agenda]
+            order: vec![SlideId::Details, SlideId::Agenda]
         }
     );
 }

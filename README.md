@@ -58,8 +58,8 @@ Notes on the agent:
 
 ## Dashboard (slides)
 
-The phone shows up to four slides you swipe between (page dots at the bottom): **Overview** and **Details**
-(CPU, GPU, RAM, disks, network, temperatures, one hour of history), the button **deck**, and **Agenda** (clock,
+The phone shows up to three slides you swipe between (page dots at the bottom): **Details**
+(CPU, GPU, RAM, disks, temperatures, and a last-hour network chart), the button **deck**, and **Agenda** (clock,
 weather, month calendar, to-do list). A swipe has to travel at least 48 dp sideways; a button under the finger is
 cancelled, and while a `hold` button is held the slide never changes.
 
@@ -68,8 +68,8 @@ cancelled, and while a `hold` button is held the slide never changes.
   phone updates the desktop and the other phones.
 - Settings, the to-do list and the slide order live in `dashboard.json` next to `devices.json` (same config folder). It is
   written atomically; if it is corrupt the UI reports the error and the file is never overwritten.
-- Live numbers are sent once a second, only to phones that are on the Overview or Details slide; the agent keeps a
-  60 min history (720 points × 5 s) that is sent when a phone opens one of those slides. Sensors that cannot be read
+- Live numbers are sent once a second, only to phones that are on the Details slide; the agent keeps a
+  60 min history (720 points × 5 s) that is sent when a phone opens that slide. Sensors that cannot be read
   (no NVIDIA GPU, no CPU temperature, no disk) show "—".
 - Weather comes from [Open-Meteo](https://open-meteo.com) (no API key). The agent sends HTTPS requests to Open-Meteo containing the saved city's coordinates and timezone for the forecast, and the
   name you type (plus the UI language) when you search for a city. It refreshes every 15 min and when the city changes, keeps the last data when a refresh fails, and retries after 1 min

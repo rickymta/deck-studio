@@ -14,31 +14,21 @@ fn place() -> SavedPlace {
     }
 }
 
-fn all(enabled: [bool; 4]) -> Vec<SlideSetting> {
-    [
-        SlideId::Overview,
-        SlideId::Details,
-        SlideId::Deck,
-        SlideId::Agenda,
-    ]
-    .into_iter()
-    .zip(enabled)
-    .map(|(id, enabled)| SlideSetting { id, enabled })
-    .collect()
+fn all(enabled: [bool; 3]) -> Vec<SlideSetting> {
+    [SlideId::Details, SlideId::Deck, SlideId::Agenda]
+        .into_iter()
+        .zip(enabled)
+        .map(|(id, enabled)| SlideSetting { id, enabled })
+        .collect()
 }
 
 #[test]
-fn defaults_have_four_slides_all_enabled_in_order() {
+fn defaults_have_three_slides_all_enabled_in_order() {
     let s = DashboardStore::in_memory();
-    assert_eq!(s.slides(), all([true; 4]));
+    assert_eq!(s.slides(), all([true; 3]));
     assert_eq!(
         s.enabled_order(),
-        vec![
-            SlideId::Overview,
-            SlideId::Details,
-            SlideId::Deck,
-            SlideId::Agenda
-        ]
+        vec![SlideId::Details, SlideId::Deck, SlideId::Agenda]
     );
     assert!(s.place().is_none());
     assert!(s.todos().is_empty());
@@ -154,37 +144,32 @@ fn reorder_requires_exact_permutation() {
 fn cannot_disable_last_slide() {
     let s = DashboardStore::in_memory();
     assert!(matches!(
-        s.set_slides(all([false; 4])),
+        s.set_slides(all([false; 3])),
         Err(DashboardError::Invalid(_))
     ));
-    s.set_slides(all([false, false, false, true])).unwrap();
+    s.set_slides(all([false, false, true])).unwrap();
     assert_eq!(s.enabled_order(), vec![SlideId::Agenda]);
 }
 
 #[test]
 fn set_slides_rejects_duplicates_or_missing() {
     let s = DashboardStore::in_memory();
-    let mut dup = all([true; 4]);
-    dup[1].id = SlideId::Overview;
+    let mut dup = all([true; 3]);
+    dup[1].id = SlideId::Details;
     assert!(matches!(s.set_slides(dup), Err(DashboardError::Invalid(_))));
-    let mut missing = all([true; 4]);
+    let mut missing = all([true; 3]);
     missing.pop();
     assert!(matches!(
         s.set_slides(missing),
         Err(DashboardError::Invalid(_))
     ));
     // reordering is allowed and reflected
-    let mut reordered = all([true; 4]);
+    let mut reordered = all([true; 3]);
     reordered.reverse();
     s.set_slides(reordered).unwrap();
     assert_eq!(
         s.enabled_order(),
-        vec![
-            SlideId::Agenda,
-            SlideId::Deck,
-            SlideId::Details,
-            SlideId::Overview
-        ]
+        vec![SlideId::Agenda, SlideId::Deck, SlideId::Details]
     );
 }
 
@@ -200,7 +185,7 @@ fn corrupt_file_is_reported_not_overwritten() {
     assert_eq!(std::fs::read_to_string(&path).unwrap(), "{ not json");
 
     // valid JSON but all slides disabled is also corrupt
-    let bad = r#"{"version":1,"place":null,"slides":[{"id":"overview","enabled":false},{"id":"details","enabled":false},{"id":"deck","enabled":false},{"id":"agenda","enabled":false}],"todos":[]}"#;
+    let bad = r#"{"version":1,"place":null,"slides":[{"id":"details","enabled":false},{"id":"deck","enabled":false},{"id":"agenda","enabled":false}],"todos":[]}"#;
     std::fs::write(&path, bad).unwrap();
     assert!(matches!(
         DashboardStore::load_or_create(path.clone()),
@@ -214,12 +199,12 @@ fn missing_file_is_created_with_defaults() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("sub").join("dashboard.json");
     let s = DashboardStore::load_or_create(path.clone()).unwrap();
-    assert_eq!(s.slides(), all([true; 4]));
+    assert_eq!(s.slides(), all([true; 3]));
     let v: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
     assert_eq!(v["version"], 1);
     assert!(v["place"].is_null());
-    assert_eq!(v["slides"].as_array().unwrap().len(), 4);
+    assert_eq!(v["slides"].as_array().unwrap().len(), 3);
 }
 
 #[test]
@@ -228,7 +213,7 @@ fn mutations_emit_events() {
     let mut rx = s.subscribe();
     s.set_place(Some(place())).unwrap();
     assert_eq!(rx.try_recv().unwrap(), DashboardEvent::Place);
-    s.set_slides(all([true, true, false, true])).unwrap();
+    s.set_slides(all([true, false, true])).unwrap();
     assert_eq!(rx.try_recv().unwrap(), DashboardEvent::Slides);
     let t = s.add_todo("a", "", None).unwrap();
     assert_eq!(rx.try_recv().unwrap(), DashboardEvent::Agenda);
@@ -266,4 +251,92 @@ fn unknown_id_is_not_found() {
         s.remove_todo("nope"),
         Err(DashboardError::NotFound)
     ));
+}
+
+const OLD_FOUR: &str = r#"{"version":1,"place":null,"slides":[{"id":"overview","enabled":true},{"id":"agenda","enabled":false},{"id":"details","enabled":true},{"id":"deck","enabled":true}],"todos":[]}"#;
+
+#[test]
+fn old_four_slide_file_migrates_to_three_and_persists() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("dashboard.json");
+    std::fs::write(&path, OLD_FOUR).unwrap();
+    let s = DashboardStore::load_or_create(path.clone()).unwrap();
+    assert_eq!(
+        s.slides(),
+        vec![
+            SlideSetting {
+                id: SlideId::Agenda,
+                enabled: false
+            },
+            SlideSetting {
+                id: SlideId::Details,
+                enabled: true
+            },
+            SlideSetting {
+                id: SlideId::Deck,
+                enabled: true
+            },
+        ]
+    );
+    let v: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    assert_eq!(v["slides"].as_array().unwrap().len(), 3);
+    assert!(!std::fs::read_to_string(&path).unwrap().contains("overview"));
+}
+
+#[test]
+fn old_file_with_only_overview_enabled_enables_details() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("dashboard.json");
+    let old = r#"{"version":1,"place":null,"slides":[{"id":"overview","enabled":true},{"id":"details","enabled":false},{"id":"deck","enabled":false},{"id":"agenda","enabled":false}],"todos":[]}"#;
+    std::fs::write(&path, old).unwrap();
+    let s = DashboardStore::load_or_create(path).unwrap();
+    assert_eq!(s.enabled_order(), vec![SlideId::Details]);
+    assert_eq!(s.slides().len(), 3);
+}
+
+#[test]
+fn migration_appends_missing_id_enabled() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("dashboard.json");
+    let old = r#"{"version":1,"place":null,"slides":[{"id":"overview","enabled":true},{"id":"details","enabled":false},{"id":"deck","enabled":true}],"todos":[]}"#;
+    std::fs::write(&path, old).unwrap();
+    let s = DashboardStore::load_or_create(path).unwrap();
+    assert_eq!(
+        s.slides(),
+        vec![
+            SlideSetting {
+                id: SlideId::Details,
+                enabled: false
+            },
+            SlideSetting {
+                id: SlideId::Deck,
+                enabled: true
+            },
+            SlideSetting {
+                id: SlideId::Agenda,
+                enabled: true
+            },
+        ]
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn migration_survives_unwritable_dir() {
+    use std::os::unix::fs::PermissionsExt;
+    struct Restore(std::path::PathBuf);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            let _ = std::fs::set_permissions(&self.0, std::fs::Permissions::from_mode(0o755));
+        }
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("dashboard.json");
+    std::fs::write(&path, OLD_FOUR).unwrap();
+    let _guard = Restore(dir.path().to_path_buf());
+    std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o555)).unwrap();
+    let s = DashboardStore::load_or_create(path.clone()).unwrap();
+    assert_eq!(s.slides().len(), 3);
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), OLD_FOUR);
 }

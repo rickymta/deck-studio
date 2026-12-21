@@ -12,7 +12,7 @@ import {
 } from './dashboard'
 
 const slides = (...flags: boolean[]): SlideSetting[] => {
-  const ids = ['overview', 'details', 'deck', 'agenda'] as const
+  const ids = ['details', 'deck', 'agenda'] as const
   return flags.map((enabled, i) => ({ id: ids[i], enabled }))
 }
 
@@ -39,36 +39,36 @@ describe('sortTodos', () => {
 
 describe('moveSlide', () => {
   it('moves down and up', () => {
-    const s = slides(true, true, true, true)
-    expect(moveSlide(s, 0, 1).map((x) => x.id)).toEqual(['details', 'overview', 'deck', 'agenda'])
-    expect(moveSlide(s, 3, -1).map((x) => x.id)).toEqual(['overview', 'details', 'agenda', 'deck'])
+    const s = slides(true, true, true)
+    expect(moveSlide(s, 0, 1).map((x) => x.id)).toEqual(['deck', 'details', 'agenda'])
+    expect(moveSlide(s, 2, -1).map((x) => x.id)).toEqual(['details', 'agenda', 'deck'])
   })
 
   it('is a no-op at the edges', () => {
-    const s = slides(true, true, true, true)
+    const s = slides(true, true, true)
     expect(moveSlide(s, 0, -1)).toEqual(s)
-    expect(moveSlide(s, 3, 1)).toEqual(s)
+    expect(moveSlide(s, 2, 1)).toEqual(s)
     expect(moveSlide(s, 9, 1)).toEqual(s)
   })
 
   it('does not mutate the input', () => {
-    const s = slides(true, true, true, true)
+    const s = slides(true, true, true)
     moveSlide(s, 0, 1)
-    expect(s[0].id).toBe('overview')
+    expect(s[0].id).toBe('details')
   })
 })
 
 describe('canToggle', () => {
   it('refuses to turn off the last enabled slide', () => {
-    expect(canToggle(slides(false, false, true, false), 2)).toBe(false)
+    expect(canToggle(slides(false, false, true), 2)).toBe(false)
   })
 
   it('allows turning off when another is enabled', () => {
-    expect(canToggle(slides(true, false, true, false), 2)).toBe(true)
+    expect(canToggle(slides(true, false, true), 2)).toBe(true)
   })
 
   it('always allows turning a disabled slide on', () => {
-    expect(canToggle(slides(false, false, true, false), 0)).toBe(true)
+    expect(canToggle(slides(false, false, true), 0)).toBe(true)
   })
 
   it('rejects an out-of-range index', () => {
@@ -155,8 +155,7 @@ describe('weatherLabel', () => {
 
 describe('slideName', () => {
   it('uses the exact display names', () => {
-    expect(slideName('overview')).toBe('Overview')
-    expect(slideName('details')).toBe('Details')
+    expect(slideName('details')).toBe('Computer stats')
     expect(slideName('deck')).toBe('Buttons')
     expect(slideName('agenda')).toBe('Calendar & to-dos')
   })

@@ -5,10 +5,10 @@ import org.junit.Assert.assertNull
 import org.junit.Test
 
 class SlideChoiceTest {
-    private val real = listOf("overview", "details", "deck", "agenda")
+    private val real = listOf("details", "deck", "agenda")
 
     @Test fun firstRealListLeavesThePlaceholderDeck() {
-        assertEquals("overview", SlideChoice.pick(null, "deck", real, beforeIsPlaceholder = true))
+        assertEquals("details", SlideChoice.pick(null, "deck", real, beforeIsPlaceholder = true))
     }
 
     @Test fun restoredSlideStillWinsOverThePlaceholder() {
@@ -20,7 +20,12 @@ class SlideChoiceTest {
     }
 
     @Test fun vanishedSlidesFallBackToTheFirst() {
-        assertEquals("overview", SlideChoice.pick("gone", "gone", real, beforeIsPlaceholder = false))
+        assertEquals("details", SlideChoice.pick("gone", "gone", real, beforeIsPlaceholder = false))
         assertNull(SlideChoice.pick(null, null, emptyList(), beforeIsPlaceholder = false))
+    }
+
+    @Test fun savedRetiredOverviewFallsBackToTheFirstSlide() {
+        assertEquals("details", SlideChoice.pick("overview", "overview", real, beforeIsPlaceholder = false))
+        assertEquals("details", SlideChoice.pick("overview", "deck", real, beforeIsPlaceholder = true))
     }
 }

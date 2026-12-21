@@ -37,7 +37,6 @@ import io.github.rickymta.deckstudio.protocol.Weather
 import io.github.rickymta.deckstudio.protocol.Welcome
 import io.github.rickymta.deckstudio.slides.AgendaSlide
 import io.github.rickymta.deckstudio.slides.DetailsSlide
-import io.github.rickymta.deckstudio.slides.OverviewSlide
 import io.github.rickymta.deckstudio.slides.SlidePager
 import io.github.rickymta.deckstudio.slides.StatsBuffer
 import io.github.rickymta.deckstudio.ui.DeckGridView
@@ -56,7 +55,6 @@ class DeckActivity : Activity() {
     private lateinit var store: AgentStore
     private lateinit var grid: DeckGridView
     private lateinit var pager: SlidePager
-    private lateinit var overview: OverviewSlide
     private lateinit var details: DetailsSlide
     private lateinit var agenda: AgendaSlide
     private val statsBuffer = StatsBuffer()
@@ -245,7 +243,6 @@ class DeckActivity : Activity() {
         grid.onButtonPress = { conn?.press(it) }
         grid.onButtonRelease = { conn?.release(it) }
         grid.onButtonCancel = { conn?.cancel(it) }
-        overview = OverviewSlide(this)
         details = DetailsSlide(this)
         agenda = AgendaSlide(this).apply {
             canToggle = { welcomed && conn != null }
@@ -316,23 +313,22 @@ class DeckActivity : Activity() {
     }
 
     private fun viewFor(id: String): View = when (id) {
-        SLIDE_OVERVIEW -> overview
         SLIDE_DETAILS -> details
         SLIDE_AGENDA -> agenda
         else -> grid
     }
 
-    /** `slides` from the agent; none known (or none sent) → the deck. */
+    /** `slides` from the agent; unknown ids (e.g. a retired "overview" from an older agent) are dropped; none known (or none sent) → the deck. */
     private fun applySlides(order: List<String>) {
-        val known = order.filter { it == SLIDE_OVERVIEW || it == SLIDE_DETAILS || it == SLIDE_DECK || it == SLIDE_AGENDA }.distinct()
+        val known = order.filter { it == SLIDE_DETAILS || it == SLIDE_DECK || it == SLIDE_AGENDA }.distinct()
         pager.setSlides(known.ifEmpty { listOf(SLIDE_DECK) }, viewFor = ::viewFor)
         syncSubscription()
         refreshSlide()
     }
 
-    private fun wantsStats() = !paused && pager.current().let { it == SLIDE_OVERVIEW || it == SLIDE_DETAILS }
+    private fun wantsStats() = !paused && pager.current() == SLIDE_DETAILS
 
-    /** subscribe(true) only on a stats slide while resumed; false on leaving it or on pause. */
+    /** subscribe(true) only on the `details` slide while resumed; false on leaving it or on pause. */
     private fun syncSubscription() {
         val c = conn ?: return
         if (!welcomed) return
@@ -346,9 +342,8 @@ class DeckActivity : Activity() {
     /** Pushes the newest data into the slide on screen (the hidden one is updated when shown). */
     private fun refreshSlide() {
         val s = lastStats
-        when (pager.current()) {
-            SLIDE_OVERVIEW -> if (s != null) overview.update(s, statsBuffer) else overview.setBuffer(statsBuffer)
-            SLIDE_DETAILS -> if (s != null) details.update(s, statsBuffer) else details.setBuffer(statsBuffer)
+        if (pager.current() == SLIDE_DETAILS) {
+            if (s != null) details.update(s, statsBuffer) else details.setBuffer(statsBuffer)
         }
     }
 
@@ -365,7 +360,6 @@ class DeckActivity : Activity() {
         pairSaved = false
         lastStats = null // the previous session's numbers must not flash
         statsBuffer.clear()
-        overview.clear()
         details.clear()
         agenda.setWeather(null)
         agenda.setAgenda(Agenda(emptyList()))
@@ -514,7 +508,6 @@ class DeckActivity : Activity() {
         private const val UI_PREFS = "deckstudio_ui"
         private const val KEY_SLIDE = "slide"
         private const val STATE_SLIDE = "slide"
-        private const val SLIDE_OVERVIEW = "overview"
         private const val SLIDE_DETAILS = "details"
         private const val SLIDE_DECK = "deck"
         private const val SLIDE_AGENDA = "agenda"

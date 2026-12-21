@@ -1,0 +1,207 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<title>DeckStudio — bản mẫu slide</title>
+<style>
+  :root { --bg:#0b0d12; --card:#151922; --card2:#1b2030; --line:#262c3b; --muted:#8a93a6; --txt:#e8ecf4;
+          --cpu:#5b8cff; --gpu:#2fd28a; --ram:#2fd28a; --disk:#c86bff; --net:#22d3ee; --warn:#f5b942; }
+  * { box-sizing:border-box; }
+  body { margin:0; padding:28px 32px 60px; background:#05060a; color:var(--txt);
+         font:14px/1.4 -apple-system, "Segoe UI", Roboto, sans-serif; }
+  h1 { font-size:22px; margin:0 0 4px; }
+  .sub { color:var(--muted); margin:0 0 22px; }
+  h2 { font-size:16px; margin:34px 0 4px; }
+  .pick { display:flex; gap:28px; flex-wrap:wrap; }
+  .choice { cursor:pointer; border:2px solid transparent; border-radius:22px; padding:10px; transition:border-color .15s; }
+  .choice:hover { border-color:#30384d; }
+  .choice.selected { border-color:#5b8cff; }
+  .cap { margin:10px 4px 0; font-weight:600; }
+  .cap span { display:block; font-weight:400; color:var(--muted); font-size:13px; max-width:780px; }
+  /* phone frame, landscape */
+  .phone { width:800px; height:450px; border-radius:26px; background:#000; padding:14px; box-shadow:0 0 0 2px #222, 0 20px 50px #0008; position:relative; }
+  .screen { width:100%; height:100%; border-radius:14px; overflow:hidden; background:var(--bg); position:relative; }
+  .dots { position:absolute; bottom:6px; left:0; right:0; display:flex; justify-content:center; gap:6px; }
+  .dots i { width:6px; height:6px; border-radius:50%; background:#3a4152; }
+  .dots i.on { background:#cfd6e6; width:16px; border-radius:4px; }
+  .lbl { font-size:10px; letter-spacing:.08em; text-transform:uppercase; color:var(--muted); }
+  .mm { font-size:10px; color:var(--muted); }
+  /* ---------- A: dense dashboard ---------- */
+  .A { display:grid; grid-template-columns:1fr 1fr; grid-template-rows:1fr 112px; gap:10px; padding:12px 12px 20px; height:100%; }
+  .dev { background:var(--card); border:1px solid var(--line); border-radius:14px; padding:10px 12px; display:grid; grid-template-columns:132px 1fr; gap:10px; }
+  .dev h3 { grid-column:1/3; margin:0; font-size:13px; display:flex; gap:8px; align-items:center; }
+  .tag { font-size:10px; padding:2px 6px; border-radius:5px; background:#1d2a4d; color:var(--cpu); }
+  .tag.g { background:#12352a; color:var(--gpu); }
+  .gauge { position:relative; width:132px; height:132px; }
+  .gauge .v { position:absolute; inset:0; display:flex; flex-direction:column; align-items:center; justify-content:center; }
+  .gauge .v b { font-size:34px; font-weight:600; }
+  .tiles { display:grid; grid-template-columns:1fr 1fr; gap:6px; }
+  .tile { background:var(--card2); border-radius:9px; padding:6px 8px; }
+  .tile b { font-size:15px; display:block; }
+  .bottom { grid-column:1/3; display:grid; grid-template-columns:1fr 1fr 1.4fr; gap:10px; }
+  .mini { background:var(--card); border:1px solid var(--line); border-radius:14px; padding:10px 12px; }
+  .mini b { font-size:20px; }
+  .bar { height:6px; background:#262c3b; border-radius:3px; margin-top:10px; overflow:hidden; }
+  .bar i { display:block; height:100%; border-radius:3px; }
+  /* ---------- B: big tiles ---------- */
+  .B { padding:14px 14px 22px; height:100%; display:grid; grid-template-columns:repeat(4,1fr); grid-template-rows:1fr 1fr; gap:12px;
+       background:radial-gradient(120% 120% at 50% 0%, #4f5fd8 0%, #3a3fb0 45%, #22246b 100%); }
+  .glass { background:rgba(255,255,255,.10); border:1px solid rgba(255,255,255,.18); border-radius:18px; padding:12px 14px; position:relative; overflow:hidden; backdrop-filter:blur(8px); }
+  .glass .t { font-weight:700; font-size:15px; }
+  .big { font-size:40px; font-weight:300; line-height:1.05; }
+  .big small { font-size:18px; }
+  .wide { grid-column:span 2; }
+  .rings { display:flex; justify-content:space-around; align-items:center; height:100%; }
+  .ring { text-align:center; font-weight:600; font-size:13px; }
+  /* ---------- C: calendar / todo / weather ---------- */
+  .C { padding:12px 12px 20px; height:100%; display:grid; grid-template-columns:1.05fr 1fr; grid-template-rows:118px 1fr; gap:10px;
+       background:linear-gradient(135deg,#0a1a3a 0%,#0b2d6b 55%,#0a1630 100%); }
+  .pane { background:rgba(20,45,85,.72); border:1px solid rgba(140,180,255,.18); border-radius:12px; padding:10px 12px; }
+  .clock { display:flex; align-items:center; gap:14px; }
+  .clock .hm { font-size:64px; font-weight:200; letter-spacing:2px; line-height:1; }
+  .wx { display:flex; gap:12px; align-items:center; }
+  .wx .now { font-size:34px; font-weight:300; }
+  .fc { display:flex; justify-content:space-between; margin-top:6px; font-size:12px; text-align:center; }
+  .cal { grid-row:2; }
+  .cal table { width:100%; border-collapse:collapse; text-align:center; font-size:12.5px; }
+  .cal th { color:#9fb3d9; font-weight:500; padding:3px 0; }
+  .cal td { padding:3.5px 0; }
+  .cal td.o { color:#4d6488; }
+  .cal td.we { color:#f3a6c8; }
+  .cal td.today span { outline:2px solid #6fa0ff; border-radius:5px; padding:1px 6px; background:#1d3a70; }
+  .cal td.ev span { border-bottom:2px solid var(--warn); }
+  .todo { grid-row:2; display:flex; flex-direction:column; }
+  .todo li { list-style:none; display:flex; gap:10px; align-items:flex-start; padding:7px 2px; border-bottom:1px solid rgba(140,180,255,.12); font-size:13.5px; }
+  .todo ul { margin:4px 0 0; padding:0; }
+  .box { width:18px; height:18px; border-radius:5px; border:2px solid #7fa6ee; flex:none; margin-top:1px; }
+  .done .box { background:#2fd28a; border-color:#2fd28a; }
+  .done span { color:#7d8db0; text-decoration:line-through; }
+  .note { font-size:11px; color:#9fb3d9; }
+  .legend { color:var(--muted); font-size:12.5px; margin-top:14px; max-width:820px; }
+</style>
+</head>
+<body>
+<h1>Bản mẫu slide trên điện thoại (màn ngang)</h1>
+<p class="sub">Số liệu là giả. Bấm chọn kiểu bạn thích cho slide thông số, rồi trả lời trong khung chat. Có thể chọn cả hai nếu muốn trộn.</p>
+
+<h2>Slide 1 — Thông số máy tính: chọn một kiểu</h2>
+<div class="pick">
+
+  <!-- ===== Option A ===== -->
+  <div class="choice" data-choice="stats-a" onclick="toggleSelect(this)">
+    <div class="phone"><div class="screen">
+      <div class="A">
+        <div class="dev">
+          <h3><span class="tag">CPU</span>AMD Ryzen 7 5700X3D</h3>
+          <div class="gauge">
+            <svg viewBox="0 0 132 132" width="132" height="132">
+              <circle cx="66" cy="66" r="54" fill="none" stroke="#262c3b" stroke-width="11" stroke-dasharray="254 340" transform="rotate(135 66 66)" stroke-linecap="round"/>
+              <circle cx="66" cy="66" r="54" fill="none" stroke="#2fd28a" stroke-width="11" stroke-dasharray="117 340" transform="rotate(135 66 66)" stroke-linecap="round"/>
+            </svg>
+            <div class="v"><b style="color:#2fd28a">46°</b><span class="lbl">nhiệt độ</span><span class="mm">↓36° ↑75°</span></div>
+          </div>
+          <div class="tiles">
+            <div class="tile"><span class="lbl">Tải</span><b>6.1 %</b><svg width="100%" height="18" viewBox="0 0 100 18" preserveAspectRatio="none"><polyline fill="none" stroke="#5b8cff" stroke-width="1.5" points="0,14 10,13 20,15 30,12 40,14 50,13 60,15 70,11 80,14 90,13 100,12"/></svg></div>
+            <div class="tile"><span class="lbl">Công suất</span><b>36.0 W</b><svg width="100%" height="18" viewBox="0 0 100 18" preserveAspectRatio="none"><polyline fill="none" stroke="#5b8cff" stroke-width="1.5" points="0,12 10,7 20,13 30,6 40,12 50,10 60,13 70,8 80,12 90,9 100,12"/></svg></div>
+            <div class="tile"><span class="lbl">Xung nhịp</span><b>3.65 GHz</b><svg width="100%" height="18" viewBox="0 0 100 18" preserveAspectRatio="none"><polyline fill="none" stroke="#5b8cff" stroke-width="1.5" points="0,10 10,6 20,12 30,5 40,9 50,7 60,11 70,6 80,9 90,7 100,8"/></svg></div>
+            <div class="tile"><span class="lbl">Điện áp</span><b>1.244 V</b><svg width="100%" height="18" viewBox="0 0 100 18" preserveAspectRatio="none"><polyline fill="none" stroke="#5b8cff" stroke-width="1.5" points="0,9 100,9"/></svg></div>
+          </div>
+        </div>
+        <div class="dev">
+          <h3><span class="tag g">GPU</span>NVIDIA GeForce RTX 3080 Ti</h3>
+          <div class="gauge">
+            <svg viewBox="0 0 132 132" width="132" height="132">
+              <circle cx="66" cy="66" r="54" fill="none" stroke="#262c3b" stroke-width="11" stroke-dasharray="254 340" transform="rotate(135 66 66)" stroke-linecap="round"/>
+              <circle cx="66" cy="66" r="54" fill="none" stroke="#2fd28a" stroke-width="11" stroke-dasharray="125 340" transform="rotate(135 66 66)" stroke-linecap="round"/>
+            </svg>
+            <div class="v"><b style="color:#2fd28a">49°</b><span class="lbl">nhiệt độ</span><span class="mm">↓37° ↑55°</span></div>
+          </div>
+          <div class="tiles">
+            <div class="tile"><span class="lbl">Tải</span><b>0.0 %</b><svg width="100%" height="18" viewBox="0 0 100 18" preserveAspectRatio="none"><polyline fill="none" stroke="#2fd28a" stroke-width="1.5" points="0,16 20,16 25,8 30,16 70,16 75,6 80,16 100,16"/></svg></div>
+            <div class="tile"><span class="lbl">Công suất</span><b>60.5 W</b><svg width="100%" height="18" viewBox="0 0 100 18" preserveAspectRatio="none"><polyline fill="none" stroke="#2fd28a" stroke-width="1.5" points="0,14 20,14 25,5 30,14 70,14 75,4 80,14 100,14"/></svg></div>
+            <div class="tile"><span class="lbl">Hot spot</span><b style="color:#2fd28a">55.8 °C</b><svg width="100%" height="18" viewBox="0 0 100 18" preserveAspectRatio="none"><polyline fill="none" stroke="#2fd28a" stroke-width="1.5" points="0,13 20,13 25,5 30,13 70,13 75,6 80,13 100,13"/></svg></div>
+            <div class="tile"><span class="lbl">VRAM</span><b>1.5 / 12 GB</b><div class="bar" style="margin-top:6px"><i style="width:12.5%;background:#2fd28a"></i></div></div>
+          </div>
+        </div>
+        <div class="bottom">
+          <div class="mini"><span class="lbl">RAM</span><br><b>61 %</b> <span class="mm">19.5 / 32 GB</span><div class="bar"><i style="width:61%;background:var(--ram)"></i></div></div>
+          <div class="mini"><span class="lbl">Ổ đĩa C:</span><br><b>18 %</b> <span class="mm">720 GB / 4 TB</span><div class="bar"><i style="width:18%;background:var(--disk)"></i></div></div>
+          <div class="mini"><span class="lbl">Mạng</span> <span class="mm">↓ 3.7 MB/s · ↑ 1.3 MB/s</span>
+            <svg width="100%" height="46" viewBox="0 0 200 46" preserveAspectRatio="none"><path d="M0,30 C20,10 30,12 45,26 S70,32 85,28 S105,8 120,12 S140,34 160,30 S185,14 200,22 L200,46 L0,46 Z" fill="#22d3ee33"/><path d="M0,30 C20,10 30,12 45,26 S70,32 85,28 S105,8 120,12 S140,34 160,30 S185,14 200,22" fill="none" stroke="#22d3ee" stroke-width="2"/></svg></div>
+        </div>
+      </div>
+      <div class="dots"><i class="on"></i><i></i><i></i></div>
+    </div></div>
+    <div class="cap">A — Bảng chi tiết (kiểu ảnh 1)<span>Mỗi CPU/GPU một thẻ: đồng hồ vòng nhiệt độ + 4 ô số có biểu đồ nhỏ; hàng dưới RAM, ổ đĩa, mạng. Nhiều số, hợp người hay theo dõi máy khi chơi game / render. Chữ nhỏ hơn trên điện thoại 5".</span></div>
+  </div>
+
+  <!-- ===== Option B ===== -->
+  <div class="choice" data-choice="stats-b" onclick="toggleSelect(this)">
+    <div class="phone"><div class="screen">
+      <div class="B">
+        <div class="glass"><div class="t" style="color:#5fa8ff">CPU</div><div class="big">20<small>%</small></div>
+          <div class="mm" style="color:#d7defa">46°C · 3.65 GHz</div>
+          <svg style="position:absolute;left:0;right:0;bottom:8px" width="100%" height="34" viewBox="0 0 100 34" preserveAspectRatio="none"><path d="M0,22 C10,14 18,16 26,20 S40,24 50,18 S64,12 72,20 S88,22 100,16 L100,34 L0,34Z" fill="#5fa8ff33"/><path d="M0,22 C10,14 18,16 26,20 S40,24 50,18 S64,12 72,20 S88,22 100,16" fill="none" stroke="#5fa8ff" stroke-width="2"/></svg></div>
+        <div class="glass"><div class="t" style="color:#3ee08f">GPU</div><div class="big">29<small>%</small></div>
+          <div class="mm" style="color:#d7defa">49°C · 60 W</div>
+          <svg style="position:absolute;left:0;right:0;bottom:8px" width="100%" height="34" viewBox="0 0 100 34" preserveAspectRatio="none"><path d="M0,24 C12,22 20,10 30,18 S48,26 58,20 S74,10 84,18 S94,20 100,14 L100,34 L0,34Z" fill="#3ee08f33"/><path d="M0,24 C12,22 20,10 30,18 S48,26 58,20 S74,10 84,18 S94,20 100,14" fill="none" stroke="#3ee08f" stroke-width="2"/></svg></div>
+        <div class="glass"><div class="t" style="color:#3ee08f">RAM</div><div class="big">28<small>%</small></div>
+          <div class="bar" style="margin-top:28px;background:#ffffff22"><i style="width:28%;background:#3ee08f"></i></div><div class="mm" style="color:#d7defa;margin-top:6px">36 of 128 GB</div></div>
+        <div class="glass"><div class="t" style="color:#e08bff">Ổ đĩa</div><div class="big">18<small>%</small></div>
+          <div class="bar" style="margin-top:28px;background:#ffffff22"><i style="width:18%;background:#e08bff"></i></div><div class="mm" style="color:#d7defa;margin-top:6px">720 GB of 4.0 TB</div></div>
+        <div class="glass wide"><div class="t" style="color:#3fe0f0">Mạng <span class="mm" style="float:right;color:#c9d2f5">1 giờ qua</span></div>
+          <div style="font-size:26px;font-weight:300">↓ 3.7 <small style="font-size:13px">MB/s</small> &nbsp; <span style="opacity:.6">↑ 1.3 <small style="font-size:13px">MB/s</small></span></div>
+          <svg style="position:absolute;left:12px;right:12px;bottom:10px" width="calc(100% - 24px)" height="60" viewBox="0 0 200 60" preserveAspectRatio="none"><path d="M0,30 C10,10 25,8 40,28 S60,34 75,30 S95,8 110,10 S130,40 150,34 S175,14 200,24 L200,60 L0,60Z" fill="#3fe0f044"/><path d="M0,30 C10,10 25,8 40,28 S60,34 75,30 S95,8 110,10 S130,40 150,34 S175,14 200,24" fill="none" stroke="#3fe0f0" stroke-width="2"/></svg></div>
+        <div class="glass wide"><div class="rings">
+          <div class="ring"><svg width="74" height="74" viewBox="0 0 74 74"><circle cx="37" cy="37" r="30" fill="none" stroke="#ffffff22" stroke-width="8"/><circle cx="37" cy="37" r="30" fill="none" stroke="#5fa8ff" stroke-width="8" stroke-dasharray="38 189" transform="rotate(-90 37 37)" stroke-linecap="round"/><text x="37" y="42" text-anchor="middle" fill="#fff" font-size="13">46°</text></svg><br>CPU</div>
+          <div class="ring"><svg width="74" height="74" viewBox="0 0 74 74"><circle cx="37" cy="37" r="30" fill="none" stroke="#ffffff22" stroke-width="8"/><circle cx="37" cy="37" r="30" fill="none" stroke="#3ee08f" stroke-width="8" stroke-dasharray="53 189" transform="rotate(-90 37 37)" stroke-linecap="round"/><text x="37" y="42" text-anchor="middle" fill="#fff" font-size="13">49°</text></svg><br>GPU</div>
+          <div class="ring"><svg width="74" height="74" viewBox="0 0 74 74"><circle cx="37" cy="37" r="30" fill="none" stroke="#ffffff22" stroke-width="8"/><circle cx="37" cy="37" r="30" fill="none" stroke="#f5b942" stroke-width="8" stroke-dasharray="105 189" transform="rotate(-90 37 37)" stroke-linecap="round"/><text x="37" y="42" text-anchor="middle" fill="#fff" font-size="13">56°</text></svg><br>Hot spot</div>
+        </div></div>
+      </div>
+      <div class="dots"><i class="on"></i><i></i><i></i></div>
+    </div></div>
+    <div class="cap">B — Ô lớn, nền kính mờ (kiểu ảnh 2)<span>Ít số hơn nhưng chữ to, đọc được từ xa khi điện thoại dựng cạnh màn hình. Nhiệt độ CPU/GPU/hot spot gom vào ba vòng tròn. Chi tiết như công suất, điện áp bị lược bớt.</span></div>
+  </div>
+</div>
+
+<h2>Slide 3 — Lịch, đồng hồ, thời tiết và việc cần làm</h2>
+<div class="pick">
+  <div class="choice" data-choice="calendar-a" onclick="toggleSelect(this)">
+    <div class="phone"><div class="screen">
+      <div class="C">
+        <div class="pane clock"><div class="hm">11:44</div><div><div style="font-size:15px">Thứ Hai</div><div class="note">21 tháng 12, 2026</div></div></div>
+        <div class="pane">
+          <div class="wx"><svg width="40" height="30" viewBox="0 0 40 30"><path d="M10,26 a8,8 0 0 1 1,-16 a11,11 0 0 1 21,3 a7,7 0 0 1 -1,13 Z" fill="none" stroke="#dce6ff" stroke-width="2"/></svg>
+            <div class="now">27°</div><div style="font-size:12px">Hà Nội<br><span class="note">Nhiều mây · gió 14 km/h</span></div></div>
+          <div class="fc"><div>T3<br>☁<br>26°/19°</div><div>T4<br>🌧<br>24°/18°</div><div>T5<br>⛅<br>25°/17°</div><div>T6<br>☀<br>27°/18°</div><div>T7<br>☀<br>28°/19°</div></div>
+        </div>
+        <div class="pane cal">
+          <div style="display:flex;justify-content:space-between;margin-bottom:2px"><span>◀</span><b>Tháng 12 2026</b><span>▶</span></div>
+          <table>
+            <tr><th>T2</th><th>T3</th><th>T4</th><th>T5</th><th>T6</th><th>T7</th><th>CN</th></tr>
+            <tr><td class="o">30</td><td>1</td><td>2</td><td>3</td><td>4</td><td class="we">5</td><td class="we">6</td></tr>
+            <tr><td>7</td><td>8</td><td>9</td><td>10</td><td>11</td><td class="we">12</td><td class="we">13</td></tr>
+            <tr><td>14</td><td>15</td><td>16</td><td>17</td><td>18</td><td class="we">19</td><td class="we">20</td></tr>
+            <tr><td class="today"><span>21</span></td><td>22</td><td class="ev"><span>23</span></td><td class="ev"><span>24</span></td><td>25</td><td class="we">26</td><td class="we">27</td></tr>
+            <tr><td>28</td><td>29</td><td>30</td><td class="ev"><span>31</span></td><td class="o">1</td><td class="o">2</td><td class="o">3</td></tr>
+          </table>
+        </div>
+        <div class="pane todo">
+          <div style="display:flex;justify-content:space-between"><b>Việc cần làm</b><span class="note">thêm từ app desktop</span></div>
+          <ul>
+            <li class="done"><i class="box"></i><span>Merge giai đoạn 2 vào main</span></li>
+            <li><i class="box"></i><span>Thử Cmd+Q nhả phím trên Mac<br><span class="note">Hạn: 23/12</span></span></li>
+            <li><i class="box"></i><span>Cấp quyền Windows Firewall</span></li>
+            <li><i class="box"></i><span>Mua cáp USB cho ROG Phone<br><span class="note">Ghi chú: loại có truyền dữ liệu</span></span></li>
+          </ul>
+        </div>
+      </div>
+      <div class="dots"><i></i><i></i><i class="on"></i></div>
+    </div></div>
+    <div class="cap">Lịch + việc cần làm (kiểu ảnh 3)<span>Đồng hồ lớn và thời tiết hiện tại + 5 ngày (lấy từ Open-Meteo, miễn phí, không cần tài khoản; chọn thành phố trong app desktop). Lịch tháng: ngày có việc gạch chân vàng. Việc cần làm thêm/sửa/xoá trên desktop, chạm ô vuông trên điện thoại để đánh dấu xong.</span></div>
+  </div>
+</div>
+
+<p class="legend">Thứ tự mặc định: slide 1 thông số → slide 2 lưới nút → slide 3 lịch/việc cần làm, vuốt ngang để chuyển; chấm ở đáy cho biết đang ở slide nào. Nhiệt độ CPU/GPU chỉ hiện khi máy đọc được (Windows + NVIDIA đọc tốt; Mac chip Apple rất hạn chế) — thiếu thì hiện “—”.</p>
+</body>
+</html>
