@@ -227,7 +227,8 @@ fn forward_events(app: tauri::AppHandle, state: &AgentState) {
         loop {
             match events.recv().await {
                 Ok(event) => {
-                    if let Err(e) = app.emit("devices-changed", pairing_cmd::event_payload(&event))
+                    if let Some(payload) = pairing_cmd::event_payload(&event)
+                        && let Err(e) = app.emit("devices-changed", payload)
                     {
                         tracing::debug!("cannot emit devices-changed: {e}");
                     }

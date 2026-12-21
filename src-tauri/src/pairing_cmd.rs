@@ -85,14 +85,17 @@ pub fn qr_svg(data: &str) -> Result<String, String> {
 }
 
 /// The payload of the `devices-changed` UI event.
-pub fn event_payload(event: &AgentEvent) -> Value {
+///
+/// `None` for events the device list does not care about (battery reports).
+pub fn event_payload(event: &AgentEvent) -> Option<Value> {
     let (kind, id) = match event {
         AgentEvent::Paired(id) => ("paired", id),
         AgentEvent::Connected(id) => ("connected", id),
         AgentEvent::Disconnected(id) => ("disconnected", id),
         AgentEvent::Revoked(id) => ("revoked", id),
+        AgentEvent::Battery { .. } => return None,
     };
-    json!({ "kind": kind, "deviceId": id })
+    Some(json!({ "kind": kind, "deviceId": id }))
 }
 
 pub(crate) fn running(agent: &Agent) -> Result<&deckstudio_core::server::AgentState, String> {
@@ -222,6 +225,16 @@ mod tests {
     #[test]
     fn event_payload_is_camel_case_object() {
         let v = event_payload(&AgentEvent::Paired("d1".into()));
-        assert_eq!(v, json!({"kind": "paired", "deviceId": "d1"}));
+        assert_eq!(v, Some(json!({"kind": "paired", "deviceId": "d1"})));
+    }
+
+    #[test]
+    fn battery_event_has_no_devices_changed_payload() {
+        let e = AgentEvent::Battery {
+            device_id: "d1".into(),
+            pct: 18,
+            charging: false,
+        };
+        assert_eq!(event_payload(&e), None);
     }
 }

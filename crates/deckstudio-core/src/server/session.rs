@@ -7,7 +7,7 @@ use tokio_util::sync::CancellationToken;
 use std::collections::VecDeque;
 use std::sync::Arc;
 
-use super::{AgentState, Channel, Incoming, Outgoing, error, send_encrypted};
+use super::{AgentEvent, AgentState, Channel, Incoming, Outgoing, error, send_encrypted};
 use crate::crypto::b64e;
 use crate::dashboard::{DashboardError, DashboardEvent};
 use crate::deck::Face;
@@ -49,7 +49,7 @@ pub(super) async fn session_loop<I, O>(
     {
         return;
     }
-    // Order after the layout: slides, weather (if known), agenda. Nothing is pushed before
+    // Order after the layout: slides, weather (if known), agenda, alerts. Nothing is pushed before
     // `welcome`: this loop is the only sender and it starts here.
     mailbox.take_weather();
     if !send_encrypted(state, &mut channel.tx, outgoing, &slides_message(state)).await {
@@ -60,7 +60,9 @@ pub(super) async fn session_loop<I, O>(
     {
         return;
     }
-    if !send_encrypted(state, &mut channel.tx, outgoing, &agenda_message(state)).await {
+    if !send_encrypted(state, &mut channel.tx, outgoing, &agenda_message(state)).await
+        || !send_encrypted(state, &mut channel.tx, outgoing, &alerts_message(state)).await
+    {
         return;
     }
     // A silent peer (no FIN, e.g. Wi-Fi dropped) is treated as closed. Only phone messages
@@ -122,7 +124,7 @@ pub(super) async fn session_loop<I, O>(
                     }
                     Ok(msg) => {
                         let is_todo = matches!(msg, ClientMessage::TodoSet { .. });
-                        let reply = handle_message(state, mailbox, msg);
+                        let reply = handle_message(state, mailbox, device_id, msg);
                         // A rejected todoSet leaves the phone's optimistic tick behind:
                         // follow the error with the real agenda so it reverts.
                         let failed = is_todo && reply.is_some();
@@ -173,11 +175,13 @@ pub(super) async fn session_loop<I, O>(
             ev = dash.recv(), if dash_open => match ev {
                 Ok(DashboardEvent::Agenda) => out.push(agenda_message(state)),
                 Ok(DashboardEvent::Slides) => out.push(slides_message(state)),
-                Ok(DashboardEvent::Place | DashboardEvent::Alerts) => {}
+                Ok(DashboardEvent::Alerts) => out.push(alerts_message(state)),
+                Ok(DashboardEvent::Place) => {}
                 // Missed some events: the current state covers them all.
                 Err(broadcast::error::RecvError::Lagged(_)) => {
                     out.push(slides_message(state));
                     out.push(agenda_message(state));
+                    out.push(alerts_message(state));
                 }
                 Err(broadcast::error::RecvError::Closed) => dash_open = false,
             },
@@ -338,9 +342,14 @@ fn agenda_message(state: &AgentState) -> ServerMessage {
     }
 }
 
+fn alerts_message(state: &AgentState) -> ServerMessage {
+    ServerMessage::Alerts(state.dashboard.alerts())
+}
+
 fn handle_message(
     state: &AgentState,
     mailbox: &Mailbox,
+    device_id: &str,
     msg: ClientMessage,
 ) -> Option<ServerMessage> {
     match msg {
@@ -384,9 +393,16 @@ fn handle_message(
                 Some(error(ErrorCode::BadMessage, "cannot update the todo"))
             }
         },
-        // Reporting to the desktop is wired in the battery task; for now only validate.
-        ClientMessage::Battery { pct, .. } => {
-            (pct > 100).then(|| error(ErrorCode::BadMessage, "battery percent out of range"))
+        ClientMessage::Battery { pct, charging } => {
+            if pct > 100 {
+                return Some(error(ErrorCode::BadMessage, "battery percent out of range"));
+            }
+            state.emit(AgentEvent::Battery {
+                device_id: device_id.to_owned(),
+                pct,
+                charging,
+            });
+            None
         }
     }
 }

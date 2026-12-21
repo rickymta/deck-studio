@@ -64,6 +64,12 @@ pub enum AgentEvent {
     Connected(String),
     Disconnected(String),
     Revoked(String),
+    /// A phone reported its battery level.
+    Battery {
+        device_id: String,
+        pct: u8,
+        charging: bool,
+    },
 }
 
 /// One live session: the token that revokes it and its mailbox for server pushes.
