@@ -175,7 +175,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y build-essential libssl-dev libwebkit2gtk-4.1-dev \
-            libayatana-appindicator3-dev librsvg2-dev patchelf libxdo-dev libasound2-dev \
+            libayatana-appindicator3-dev librsvg2-dev patchelf libxdo-dev libasound2-dev libxkbcommon-dev libdbus-1-dev pkg-config \
             curl wget file
 
       - uses: pnpm/action-setup@v4
@@ -246,7 +246,13 @@ jobs:
           if [ -z "${APPLE_ID:-}" ] || [ -z "${APPLE_PASSWORD:-}" ] || [ -z "${APPLE_TEAM_ID:-}" ]; then
             unset APPLE_ID APPLE_PASSWORD APPLE_TEAM_ID
           fi
-          args=(--target "${{ matrix.target }}" --bundles "${{ matrix.bundles }}")
+          # WiX (msi) từ chối hậu tố pre-release không phải số (vd. -beta.1): bản pre-release trên Windows chỉ build NSIS.
+          bundles="${{ matrix.bundles }}"
+          if [ "${{ needs.prepare.outputs.prerelease }}" = true ] && [ "${{ matrix.label }}" = windows-x64 ]; then
+            bundles=nsis
+          fi
+          echo "BUNDLES=$bundles" >> "$GITHUB_ENV"
+          args=(--target "${{ matrix.target }}" --bundles "$bundles")
           if [ -n "${TAURI_SIGN_CONFIG:-}" ]; then args+=(--config "$TAURI_SIGN_CONFIG"); fi
           pnpm tauri build "${args[@]}"
 
@@ -265,10 +271,10 @@ jobs:
           }
           case "${{ matrix.label }}" in
             macos-*)   copy dmg '*.dmg' .dmg ;;
-            windows-*) copy msi '*.msi' .msi; copy nsis '*-setup.exe' -setup.exe ;;
+            windows-*) if [[ "$BUNDLES" == *msi* ]]; then copy msi '*.msi' .msi; fi; copy nsis '*-setup.exe' -setup.exe ;;
             linux-*)   copy deb '*.deb' .deb; copy rpm '*.rpm' .rpm; copy appimage '*.AppImage' .AppImage ;;
           esac
-          expected=$(echo "${{ matrix.bundles }}" | tr ',' '\n' | wc -l)
+          expected=$(echo "$BUNDLES" | tr ',' '\n' | wc -l)
           actual=$(ls "$out" | wc -l)
           if [ "$actual" -ne "$expected" ]; then
             echo "::error::Mong đợi $expected file cài đặt, thu được $actual:"

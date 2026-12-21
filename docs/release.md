@@ -2,11 +2,23 @@
 
 Bản phát hành được CI (`.github/workflows/release.yml`) tự build và đăng lên GitHub Releases khi có tag
 `vX.Y.Z` (hoặc `vX.Y.Z-beta.1`) nằm trên nhánh `main` được push. CI (`ci.yml`) chạy khi push lên `main`
-và với pull request; push lên `develop` không chạy gì.
+và với pull request. Làm việc trên các nhánh feature rồi merge vào `main`.
+
+## Lần phát hành đầu tiên (v0.0.1)
+
+Các file đã ở version 0.0.1 sẵn nên **không chạy `pnpm release`**. Sau khi nhánh đã merge và nằm trên
+`origin/main`, tag đúng commit đang ở `origin/main` (không tag commit trên nhánh feature):
+
+```bash
+git checkout main && git pull
+node scripts/release.mjs --check 0.0.1
+git tag -a v0.0.1 -m "DeckStudio v0.0.1"
+git push origin v0.0.1
+```
 
 ## Quy trình
 
-1. Đưa `develop` lên `main` rồi, trên `main` (đã cập nhật, working tree sạch), chạy:
+1. Merge nhánh feature vào `main` rồi, trên `main` (đã cập nhật, working tree sạch), chạy:
 
    ```bash
    pnpm release patch            # hoặc minor | major | 1.2.3 | 1.3.0-beta.1
@@ -43,6 +55,8 @@ và với pull request; push lên `develop` không chạy gì.
      (`.msi`, `-setup.exe`), Linux x64 (`.deb`, `.rpm`, `.AppImage`, build trên Ubuntu 22.04 để glibc tương
      thích rộng) và APK Android. Hai bản macOS được tách thay vì universal vì universal biên dịch mọi crate
      hai lần trong một job.
+   - Tag pre-release (có `-`): WiX không nhận hậu tố không phải số, nên trên Windows chỉ build bản NSIS
+     (`-setup.exe`), không có `.msi`.
    - `publish`: chỉ chạy khi **mọi** build thành công; tạo `SHA256SUMS.txt` cho mọi file rồi chuyển release
      từ draft sang published. Một build lỗi thì release vẫn là draft, không ai thấy bản thiếu file.
 
@@ -113,6 +127,8 @@ không ký.
 
 ## Phát hành lại một tag
 
+- Chạy lại bằng **Run workflow** trên tag đã publish sẽ đưa release về draft cho đến khi publish xong; release
+  notes không được làm mới (vẫn là bản cũ).
 - Build lỗi do hạ tầng (mạng, runner): vào Actions > Release > chạy lại các job lỗi, hoặc **Run workflow**
   và nhập tag đã có (vd. `v0.0.1`). Release được đưa về draft, asset ghi đè (`--clobber`), rồi publish lại.
   Workflow chạy trên chính commit mà tag trỏ tới.
