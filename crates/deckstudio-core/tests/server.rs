@@ -49,6 +49,7 @@ fn hello() -> ClientMessage {
             width: 1080,
             height: 1920,
         },
+        nonce_c: "sLGys7S1tre4ubq7vL2-vw".into(),
     }
 }
 
@@ -227,6 +228,7 @@ async fn wrong_protocol_is_rejected() {
             device_id,
             app_version,
             screen,
+            nonce_c: "sLGys7S1tre4ubq7vL2-vw".into(),
         },
     )
     .await;

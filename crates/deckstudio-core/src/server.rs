@@ -235,6 +235,7 @@ where
         .send(ServerMessage::Welcome {
             agent_name: state.agent_name.clone(),
             agent_version: state.agent_version.clone(),
+            agent_id: String::new(), // placeholder; Task 5 fills it from DeviceStore
         })
         .await
         .is_ok()
@@ -283,7 +284,7 @@ fn handle_message(
     msg: ClientMessage,
 ) -> Option<ServerMessage> {
     let result = match msg {
-        ClientMessage::Hello { .. } => {
+        ClientMessage::Hello { .. } | ClientMessage::Pair { .. } | ClientMessage::Auth { .. } => {
             return Some(error(ErrorCode::BadMessage, "already greeted"));
         }
         ClientMessage::Ping { t } => return Some(ServerMessage::Pong { t }),

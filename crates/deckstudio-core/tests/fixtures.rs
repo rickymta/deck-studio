@@ -26,5 +26,19 @@ fn every_fixture_round_trips() {
         assert_eq!(again, original, "{name}");
         seen += 1;
     }
-    assert_eq!(seen, 8);
+    assert_eq!(seen, 12);
+}
+
+#[test]
+fn error_codes_serialize_camel_case() {
+    use deckstudio_core::protocol::ErrorCode;
+    for (code, s) in [
+        (ErrorCode::PairingFailed, "pairingFailed"),
+        (ErrorCode::UnknownDevice, "unknownDevice"),
+        (ErrorCode::AuthFailed, "authFailed"),
+        (ErrorCode::UnsupportedProtocol, "unsupportedProtocol"),
+        (ErrorCode::HelloRequired, "helloRequired"),
+    ] {
+        assert_eq!(serde_json::to_value(code).unwrap(), s);
+    }
 }
