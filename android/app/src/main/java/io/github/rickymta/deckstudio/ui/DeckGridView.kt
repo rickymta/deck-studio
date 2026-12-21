@@ -158,7 +158,8 @@ class DeckGridView(context: Context) : View(context) {
             val avail = rect.width() - 2 * gap
             val w = text.measureText(plan.glyph)
             if (w > avail && w > 0f) text.textSize = text.textSize * avail / w
-            val baseline = rect.centerY() - (text.ascent() + text.descent()) / 2
+            val cy = rect.top + (rect.height() - labelH) / 2 // above the label, like the image
+            val baseline = cy - (text.ascent() + text.descent()) / 2
             canvas.drawText(plan.glyph, rect.centerX(), baseline, text)
         }
 

@@ -16,6 +16,7 @@ class IconCacheTest {
     private val requested = mutableListOf<String>()
     private val loaded = mutableListOf<String>()
     private var now = 0L
+    private var io: (Runnable) -> Unit = { it.run() }
 
     private fun h(n: Int) = "%016x".format(n)
 
@@ -34,6 +35,7 @@ class IconCacheTest {
         sizeOf = { it.size },
         clock = { now },
         request = { requested += it },
+        io = { io(it) },
     ).also {
         it.onLoaded = { hash -> loaded += hash }
         if (active) it.activate()
@@ -87,7 +89,10 @@ class IconCacheTest {
     @Test fun diskSurvivesANewInstance() {
         val c = cache()
         c.put(h(7), png(7))
+        loaded.clear()
         val c2 = cache()
+        assertNull(c2.get(h(7))) // memory only; the disk load runs on the io executor
+        assertEquals(listOf(h(7)), loaded)
         assertNotNull(c2.get(h(7)))
         assertTrue(requested.isEmpty())
     }
@@ -115,7 +120,9 @@ class IconCacheTest {
         assertFalse(c.inMemory(h(2)))
         assertTrue(c.inMemory(h(3)))
         assertTrue(c.memoryBytes() <= 25)
-        assertNotNull(c.get(h(2))) // still on disk
+        assertNull(c.get(h(2))) // still on disk: comes back via onLoaded
+        assertEquals(h(2), loaded.last())
+        assertNotNull(c.get(h(2)))
     }
 
     @Test fun badHashNeverTouchesDiskOrNetwork() {
@@ -171,5 +178,59 @@ class IconCacheTest {
         assertEquals(2, IconCache.sampleSize(512, 512, 256))
         assertEquals(4, IconCache.sampleSize(1100, 600, 256))
         assertEquals(1, IconCache.sampleSize(0, 0, 256))
+    }
+
+    @Test fun diskOnlyHashReturnsNullThenLoadsInBackground() {
+        cache().put(h(5), png(5))
+        loaded.clear()
+        val queue = ArrayDeque<Runnable>()
+        io = { queue.add(it) }
+        val c = cache()
+        assertNull(c.get(h(5)))
+        assertTrue(loaded.isEmpty())
+        assertTrue(requested.isEmpty()) // no network ask while the disk check is pending
+        assertEquals(1, queue.size)
+        assertNull(c.get(h(5))) // not scheduled twice
+        assertEquals(1, queue.size)
+        queue.removeFirst().run()
+        assertEquals(listOf(h(5)), loaded)
+        assertNotNull(c.get(h(5)))
+        assertTrue(requested.isEmpty())
+    }
+
+    @Test fun diskMissGoesToNetworkAfterBackgroundCheck() {
+        val queue = ArrayDeque<Runnable>()
+        io = { queue.add(it) }
+        val c = cache()
+        assertNull(c.get(h(6)))
+        assertTrue(requested.isEmpty())
+        queue.removeFirst().run()
+        assertEquals(listOf(h(6)), requested)
+    }
+
+    @Test fun failedHashSkipsDiskAndNetwork() {
+        val queue = ArrayDeque<Runnable>()
+        io = { queue.add(it) }
+        val c = cache()
+        c.put(h(1), ByteArray(0)) // garbage: marked failed
+        assertNull(c.get(h(1)))
+        assertTrue(queue.isEmpty())
+        assertTrue(requested.isEmpty())
+    }
+
+    @Test fun evictionKeepsTotalUnderLimit() {
+        val c = cache(diskMax = 45)
+        for (i in 1..9) {
+            c.put(h(i), png(i))
+            File(tmp.root, "icons/${h(i)}.png").setLastModified(i * 1000L)
+        }
+        val total = File(tmp.root, "icons").listFiles()!!.sumOf { it.length() }
+        assertTrue("total=$total", total <= 45)
+    }
+
+    @Test fun putUnderLimitDoesNotRescanDirectory() {
+        val c = cache(diskMax = 1000)
+        for (i in 1..5) c.put(h(i), png(i))
+        assertEquals(1, c.dirScans) // the initial scan only; no eviction listing
     }
 }

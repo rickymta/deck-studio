@@ -25,27 +25,45 @@ class IconCache<B : Any>(
     private val sizeOf: (B) -> Int,
     private val clock: () -> Long,
     private val request: (String) -> Unit,
+    /** Runs disk loads off the UI thread; tests pass a direct or queued one. */
+    private val io: (Runnable) -> Unit = defaultIo,
 ) {
     /** Called (on whichever thread delivered the icon) once an icon became available. */
     @Volatile var onLoaded: ((String) -> Unit)? = null
 
+    // `lock` guards only the in-memory maps and is never held across I/O or decoding.
     private val lock = Any()
     private val mem = LinkedHashMap<String, B>(16, 0.75f, true)
     private var memUsed = 0
     private val inFlight = LinkedHashMap<String, Long>() // hash -> time asked
     private val pending = LinkedHashSet<String>()
     private val failed = HashSet<String>()
+    private val diskLoading = HashSet<String>()
+    private val diskMissed = HashSet<String>()
     private var active = false
 
+    // `diskLock` serialises file work (background threads only; get() never takes it).
+    private val diskLock = Any()
+    private var diskTotal = -1L
+    @Volatile internal var dirScans = 0
+
+    /** Memory only. A miss starts a background disk load; only a disk miss goes to the network. */
     fun get(hash: String): B? {
         if (!valid(hash)) return null
+        var startLoad = false
         val toAsk: List<String>
         synchronized(lock) {
             mem[hash]?.let { return it }
-            loadFromDisk(hash)?.let { return it }
-            if (hash !in inFlight && hash !in failed) pending += hash
+            if (hash in failed || hash in inFlight || hash in diskLoading) return null
+            if (hash in diskMissed) {
+                pending += hash
+            } else {
+                diskLoading += hash
+                startLoad = true
+            }
             toAsk = drain()
         }
+        if (startLoad) io(Runnable { loadFromDisk(hash) })
         toAsk.forEach(request)
         return null
     }
@@ -53,24 +71,24 @@ class IconCache<B : Any>(
     /** Stores a decoded-and-validated PNG; bad or oversized payloads are dropped (hash marked failed). */
     fun put(hash: String, png: ByteArray) {
         if (!valid(hash)) return
+        val bmp = if (png.size in 1..MAX_PNG_BYTES) safeDecode(png) else null
+        if (bmp != null) writeDisk(hash, png)
         val toAsk: List<String>
-        var ok = false
         synchronized(lock) {
             inFlight.remove(hash)
             pending.remove(hash)
-            val bmp = if (png.size in 1..MAX_PNG_BYTES) decode(png) else null
+            diskLoading.remove(hash)
             if (bmp == null) {
                 failed += hash
             } else {
                 failed.remove(hash)
-                writeDisk(hash, png)
+                diskMissed.remove(hash)
                 remember(hash, bmp)
-                ok = true
             }
             toAsk = drain()
         }
         toAsk.forEach(request)
-        if (ok) onLoaded?.invoke(hash)
+        if (bmp != null) onLoaded?.invoke(hash)
     }
 
     /** [put] for the wire form (base64url, no padding). */
@@ -114,6 +132,15 @@ class IconCache<B : Any>(
 
     internal fun memoryBytes() = synchronized(lock) { memUsed }
 
+    private fun safeDecode(png: ByteArray): B? =
+        try {
+            decode(png)
+        } catch (_: OutOfMemoryError) {
+            null
+        } catch (_: Exception) {
+            null
+        }
+
     // Under lock. Returns what must be requested; the caller sends it outside the lock.
     private fun drain(): List<String> {
         val now = clock()
@@ -153,49 +180,87 @@ class IconCache<B : Any>(
 
     private fun file(hash: String) = File(diskDir, "$hash.png")
 
-    private fun loadFromDisk(hash: String): B? {
-        val f = file(hash)
-        return try {
-            if (!f.isFile || f.length() > MAX_PNG_BYTES) return null
-            val bmp = decode(f.readBytes())
-            if (bmp == null) {
-                f.delete()
-                return null
+    // Background thread.
+    private fun loadFromDisk(hash: String) {
+        var bmp: B? = null
+        try {
+            synchronized(diskLock) {
+                val f = file(hash)
+                if (f.isFile && f.length() <= MAX_PNG_BYTES) {
+                    bmp = safeDecode(f.readBytes())
+                    if (bmp == null) f.delete() else f.setLastModified(System.currentTimeMillis())
+                }
             }
-            f.setLastModified(System.currentTimeMillis())
-            remember(hash, bmp)
-            bmp
         } catch (_: Exception) {
-            null
+            bmp = null
         }
+        val loaded = bmp
+        val toAsk: List<String>
+        synchronized(lock) {
+            if (!diskLoading.remove(hash)) return // a put() raced us and already settled this hash
+            if (loaded != null) {
+                remember(hash, loaded)
+            } else {
+                diskMissed += hash
+                if (hash !in inFlight && hash !in failed) pending += hash
+            }
+            toAsk = drain()
+        }
+        toAsk.forEach(request)
+        if (loaded != null) onLoaded?.invoke(hash)
     }
 
     private fun writeDisk(hash: String, png: ByteArray) {
         try {
-            if (!diskDir.isDirectory && !diskDir.mkdirs()) return
-            val tmp = File(diskDir, "$hash.tmp")
-            tmp.writeBytes(png)
-            if (!tmp.renameTo(file(hash))) tmp.delete()
-            evictDisk()
+            synchronized(diskLock) {
+                if (!diskDir.isDirectory && !diskDir.mkdirs()) return
+                if (diskTotal < 0) {
+                    dirScans++
+                    diskTotal = diskDir.listFiles { f -> f.isFile }?.sumOf { it.length() } ?: 0L
+                }
+                val dest = file(hash)
+                val old = if (dest.isFile) dest.length() else 0L
+                val tmp = File(diskDir, "$hash.tmp")
+                tmp.writeBytes(png)
+                if (!tmp.renameTo(dest)) {
+                    tmp.delete()
+                    return
+                }
+                diskTotal += png.size - old
+                if (diskTotal > diskMaxBytes) evictDisk()
+            }
         } catch (_: Exception) {
-            // Disk is only a cache; the in-memory copy still serves.
+            diskTotal = -1L // unknown now; rescan on the next write
         }
     }
 
+    // Under diskLock; runs only when the running total says we are over the limit.
     private fun evictDisk() {
-        val files = diskDir.listFiles { f -> f.isFile } ?: return
-        var total = files.sumOf { it.length() }
-        for (f in files.sortedBy { it.lastModified() }) {
+        dirScans++
+        val files = (diskDir.listFiles { f -> f.isFile } ?: return)
+            .map { Triple(it, it.lastModified(), it.length()) } // stat each file once
+            .sortedBy { it.second }
+        var total = files.sumOf { it.third }
+        for ((f, _, len) in files) {
             if (total <= diskMaxBytes) break
-            total -= f.length()
-            f.delete()
+            if (f.delete()) total -= len
         }
+        diskTotal = total
     }
 
     companion object {
         const val REQUEST_TIMEOUT_MS = 10_000L
         const val MAX_PNG_BYTES = 256 * 1024
         private val HASH = Regex("^[0-9a-f]{16}$")
+
+        private val defaultIo: (Runnable) -> Unit by lazy {
+            val ex = java.util.concurrent.Executors.newSingleThreadExecutor { r ->
+                Thread(r, "icon-disk").apply { isDaemon = true }
+            }
+            ({ r: Runnable -> ex.execute(r) })
+        }
+
+        const val MAX_DIM = 1024
 
         fun valid(hash: String) = HASH.matches(hash)
 
@@ -211,6 +276,7 @@ class IconCache<B : Any>(
             val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
             BitmapFactory.decodeByteArray(png, 0, png.size, bounds)
             if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+            if (bounds.outWidth > MAX_DIM || bounds.outHeight > MAX_DIM) return null
             val opts = BitmapFactory.Options().apply {
                 inSampleSize = sampleSize(bounds.outWidth, bounds.outHeight, cap)
             }

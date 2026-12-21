@@ -69,4 +69,13 @@ class FixturesTest {
         assertNull(Protocol.decodeServer("""{"type":"future","x":1}"""))
         assertNull(Protocol.decodeServer("not json"))
     }
+
+    @Test fun unknownOrMissingFaceKindDecodesAsNone() {
+        fun face(f: String) = (Protocol.decodeServer(
+            """{"type":"layout","pageId":"p","rows":1,"cols":1,"buttons":[{"id":"a","slot":0,"label":"A",$f"bg":"#000","fg":"#fff"}]}""",
+        ) as Layout).buttons[0].face
+        assertEquals(FaceView.None, face(""""face":{"kind":"hologram","x":1},"""))
+        assertEquals(FaceView.None, face(""""face":{"text":"x"},"""))
+        assertEquals(FaceView.None, face(""))
+    }
 }
