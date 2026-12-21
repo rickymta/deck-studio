@@ -67,17 +67,26 @@ fn corrupt_file_is_reported_not_overwritten() {
 #[test]
 fn save_failure_keeps_memory_unchanged() {
     use std::os::unix::fs::PermissionsExt;
+
+    struct Restore(std::path::PathBuf);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            let _ = std::fs::set_permissions(&self.0, std::fs::Permissions::from_mode(0o700));
+        }
+    }
+
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("devices.json");
     let store = DeviceStore::load_or_create(path).unwrap();
+    let _restore = Restore(dir.path().to_path_buf());
     std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o500)).unwrap();
-    let res = store.upsert(dev("a", 1, 100));
-    std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+    // Probe while the directory is still read-only; root ignores permissions, so skip then.
     if std::fs::File::create(dir.path().join("probe")).is_ok() {
-        // Running as a user that ignores directory permissions (e.g. root).
+        eprintln!("skipped: directory permissions are not enforced (root?)");
         return;
     }
-    assert!(matches!(res, Err(StoreError::Io { .. })));
+    let res = store.upsert(dev("a", 1, 100));
+    assert!(matches!(res, Err(StoreError::Io { .. })), "got {res:?}");
     assert!(store.get("a").is_none());
 }
 
