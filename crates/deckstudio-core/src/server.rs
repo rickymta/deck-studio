@@ -1,62 +1,110 @@
-//! WebSocket server for protocol v1.
+//! WebSocket server for protocol v2.
 //!
 //! The session logic ([`run_session`]) is transport-independent: it works on a
-//! stream of [`Incoming`] frames and a sink of [`ServerMessage`]s, so other
+//! stream of [`Incoming`] frames and a sink of [`Outgoing`] frames, so other
 //! transports (e.g. Bluetooth) can reuse it. The axum handler only adapts frames.
+//!
+//! Wire phases (see `protocol/PROTOCOL.md`): the handshake (`pair`/`hello`/`challenge`/`auth`)
+//! uses plain JSON text frames; from `welcome` on every message is an AES-256-GCM binary
+//! frame. In the encrypted phase anything unexpected closes the session silently.
 
+use std::collections::HashMap;
 use std::net::SocketAddr;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::time::Duration;
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use axum::Router;
-use axum::extract::State;
+use axum::extract::rejection::ExtensionRejection;
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
-use axum::response::Response;
+use axum::extract::{ConnectInfo, Request, State};
+use axum::http::StatusCode;
+use axum::middleware::{self, Next};
+use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use futures_util::{Sink, SinkExt, Stream, StreamExt};
 use thiserror::Error;
 use tokio::net::TcpListener;
+use tokio::sync::broadcast;
+use tokio_util::sync::CancellationToken;
 
+use crate::crypto::{
+    FrameCipher, Key32, SessionKeys, b64d, b64d_array, b64e, random_bytes, session_keys,
+    verify_auth_mac,
+};
+use crate::devices::{DeviceStore, PairedDevice, StoreError};
 use crate::dispatcher::{DeviceSession, DispatchError, Dispatcher};
 use crate::input::InputBackend;
 use crate::layout::Page;
+use crate::netfilter::is_lan_peer;
+use crate::pairing::PairingManager;
 use crate::protocol::{ClientMessage, ErrorCode, PROTOCOL_VERSION, ServerMessage};
 
 const DEFAULT_HELLO_TIMEOUT: Duration = Duration::from_secs(5);
 /// Clients ping every 2 s, so 6 s means three missed pings.
 const DEFAULT_IDLE_TIMEOUT: Duration = Duration::from_secs(6);
+/// Largest WebSocket message accepted from a peer; real messages are far smaller.
+const MAX_INCOMING_BYTES: usize = 16 * 1024;
+const MAX_DEVICE_ID_LEN: usize = 128;
+const EVENT_CAPACITY: usize = 64;
+
+/// Things the desktop UI wants to know about.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum AgentEvent {
+    Paired(String),
+    Connected(String),
+    Disconnected(String),
+    Revoked(String),
+}
+
+/// Live sessions per device, each with a token that revokes it.
+#[derive(Default)]
+struct Registry {
+    next_id: u64,
+    by_device: HashMap<String, HashMap<u64, CancellationToken>>,
+}
 
 /// Shared agent state: one clone per connection.
 #[derive(Clone)]
 pub struct AgentState {
     page: Arc<Page>,
     dispatcher: Arc<Dispatcher>,
+    devices: Arc<DeviceStore>,
+    pairing: Arc<PairingManager>,
     agent_name: String,
     agent_version: String,
     hello_timeout: Duration,
     idle_timeout: Duration,
     connected: Arc<AtomicUsize>,
+    sessions: Arc<Mutex<Registry>>,
+    events: broadcast::Sender<AgentEvent>,
 }
 
 impl AgentState {
     pub fn new(
         page: Arc<Page>,
         backend: Arc<dyn InputBackend>,
+        devices: Arc<DeviceStore>,
+        pairing: Arc<PairingManager>,
         agent_name: String,
         agent_version: String,
     ) -> Self {
         Self {
             dispatcher: Arc::new(Dispatcher::new(page.clone(), backend)),
             page,
+            devices,
+            pairing,
             agent_name,
             agent_version,
             hello_timeout: DEFAULT_HELLO_TIMEOUT,
             idle_timeout: DEFAULT_IDLE_TIMEOUT,
             connected: Arc::new(AtomicUsize::new(0)),
+            sessions: Arc::new(Mutex::new(Registry::default())),
+            events: broadcast::channel(EVENT_CAPACITY).0,
         }
     }
 
+    /// How long each handshake step may wait for the phone's message. Default 5 s.
     #[must_use]
     pub fn with_hello_timeout(mut self, d: Duration) -> Self {
         self.hello_timeout = d;
@@ -65,7 +113,7 @@ impl AgentState {
 
     /// How long an established session may stay silent before it is closed
     /// (and its held keys released). Default 6 s. Only application-level messages
-    /// (e.g. `{"type":"ping"}`) reset it; WebSocket control ping/pong frames do not.
+    /// (e.g. an encrypted `ping`) reset it; WebSocket control ping/pong frames do not.
     #[must_use]
     pub fn with_idle_timeout(mut self, d: Duration) -> Self {
         self.idle_timeout = d;
@@ -75,6 +123,66 @@ impl AgentState {
     /// Number of sessions that completed the handshake and are still open.
     pub fn connected(&self) -> usize {
         self.connected.load(Ordering::SeqCst)
+    }
+
+    pub fn devices(&self) -> &Arc<DeviceStore> {
+        &self.devices
+    }
+
+    pub fn pairing(&self) -> &Arc<PairingManager> {
+        &self.pairing
+    }
+
+    /// Ids of devices that currently have at least one live session (sorted).
+    pub fn connected_devices(&self) -> Vec<String> {
+        let mut ids: Vec<String> = self
+            .registry()
+            .by_device
+            .iter()
+            .filter(|(_, sessions)| !sessions.is_empty())
+            .map(|(id, _)| id.clone())
+            .collect();
+        ids.sort();
+        ids
+    }
+
+    pub fn subscribe(&self) -> broadcast::Receiver<AgentEvent> {
+        self.events.subscribe()
+    }
+
+    /// Removes the device from the store and closes every live session of it (their held
+    /// keys are released as the sessions unwind). Returns whether the device existed.
+    /// If the store cannot be written nothing is closed and the device stays paired.
+    pub fn revoke_device(&self, device_id: &str) -> Result<bool, StoreError> {
+        let removed = self.devices.remove(device_id)?;
+        self.cancel_sessions(device_id);
+        if removed {
+            self.emit(AgentEvent::Revoked(device_id.to_owned()));
+        }
+        Ok(removed)
+    }
+
+    fn emit(&self, event: AgentEvent) {
+        // No receivers is fine: the UI may not be listening.
+        let _ = self.events.send(event);
+    }
+
+    fn registry(&self) -> MutexGuard<'_, Registry> {
+        self.sessions
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    fn cancel_sessions(&self, device_id: &str) {
+        let tokens: Vec<CancellationToken> = self
+            .registry()
+            .by_device
+            .get(device_id)
+            .map(|m| m.values().cloned().collect())
+            .unwrap_or_default();
+        for token in tokens {
+            token.cancel();
+        }
     }
 }
 
@@ -99,15 +207,44 @@ pub async fn bind(addr: SocketAddr) -> Result<TcpListener, BindError> {
 pub fn router(state: AgentState) -> Router {
     Router::new()
         .route("/ws", get(ws_handler))
+        .layer(middleware::from_fn(lan_only))
         .with_state(state)
 }
 
+/// Serves on `listener`. Peers outside the LAN are refused (use this, not a bare
+/// `axum::serve(router(..))`, so the peer address is known).
 pub async fn serve(listener: TcpListener, state: AgentState) -> std::io::Result<()> {
-    axum::serve(listener, router(state)).await
+    axum::serve(
+        listener,
+        router(state).into_make_service_with_connect_info::<SocketAddr>(),
+    )
+    .await
+}
+
+/// Answers 403 before any WebSocket upgrade unless the peer is on the LAN (or loopback).
+/// Fails closed when the peer address is unknown.
+async fn lan_only(
+    peer: Result<ConnectInfo<SocketAddr>, ExtensionRejection>,
+    request: Request,
+    next: Next,
+) -> Response {
+    match peer {
+        Ok(ConnectInfo(addr)) if is_lan_peer(addr.ip()) => next.run(request).await,
+        Ok(ConnectInfo(addr)) => {
+            tracing::warn!("refused connection from non-LAN peer {addr}");
+            StatusCode::FORBIDDEN.into_response()
+        }
+        Err(_) => {
+            tracing::warn!("refused connection: peer address unknown");
+            StatusCode::FORBIDDEN.into_response()
+        }
+    }
 }
 
 async fn ws_handler(ws: WebSocketUpgrade, State(state): State<AgentState>) -> Response {
-    ws.on_upgrade(move |socket| handle_socket(socket, state))
+    ws.max_message_size(MAX_INCOMING_BYTES)
+        .max_frame_size(MAX_INCOMING_BYTES)
+        .on_upgrade(move |socket| handle_socket(socket, state))
 }
 
 async fn handle_socket(socket: WebSocket, state: AgentState) {
@@ -115,21 +252,17 @@ async fn handle_socket(socket: WebSocket, state: AgentState) {
     let incoming = stream.filter_map(|frame| {
         std::future::ready(match frame {
             Ok(Message::Text(t)) => Some(Incoming::Text(t.as_str().to_owned())),
-            Ok(Message::Binary(_)) => Some(Incoming::Binary),
+            Ok(Message::Binary(b)) => Some(Incoming::Binary(b.to_vec())),
             Ok(Message::Close(_)) | Err(_) => Some(Incoming::Closed),
             // Transport-level ping/pong is handled by the library.
             Ok(Message::Ping(_) | Message::Pong(_)) => None,
         })
     });
-    let outgoing = sink.with(|m: ServerMessage| {
-        std::future::ready(match serde_json::to_string(&m) {
-            Ok(text) => Ok(Message::text(text)),
-            Err(e) => {
-                // Cannot happen for our own types; returning Err from `sink.with` ends the session.
-                tracing::error!("failed to serialize server message: {e}");
-                Err(axum::Error::new(e))
-            }
-        })
+    let outgoing = sink.with(|m: Outgoing| {
+        std::future::ready(Ok::<_, axum::Error>(match m {
+            Outgoing::Text(t) => Message::text(t),
+            Outgoing::Binary(b) => Message::binary(b),
+        }))
     });
     futures_util::pin_mut!(incoming, outgoing);
     run_session(&state, incoming, outgoing).await;
@@ -139,50 +272,29 @@ async fn handle_socket(socket: WebSocket, state: AgentState) {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Incoming {
     Text(String),
-    Binary,
+    Binary(Vec<u8>),
     Closed,
 }
 
+/// A transport-neutral outbound frame.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Outgoing {
+    Text(String),
+    Binary(Vec<u8>),
+}
+
 /// Runs one device session to completion. Returns when the peer closes, the
-/// handshake fails or times out, or the outgoing side breaks. Always releases
-/// held keys on the way out.
+/// handshake fails or times out, the device is revoked, or the outgoing side breaks.
+/// Always releases held keys on the way out.
 pub async fn run_session<I, O>(state: &AgentState, mut incoming: I, mut outgoing: O)
 where
     I: Stream<Item = Incoming> + Unpin,
-    O: Sink<ServerMessage> + Unpin,
+    O: Sink<Outgoing> + Unpin,
 {
-    if handshake(state, &mut incoming, &mut outgoing).await {
-        // Count before welcome goes out so a client that saw the layout sees itself counted.
-        let mut active = ActiveSession::new(state);
-        if greet(state, &mut outgoing).await {
-            message_loop(state, &mut active.session, &mut incoming, &mut outgoing).await;
-        }
+    if let Some(auth) = handshake(state, &mut incoming, &mut outgoing).await {
+        encrypted_phase(state, auth, &mut incoming, &mut outgoing).await;
     }
     let _ = outgoing.close().await;
-}
-
-/// Counts the session as connected and, on drop (normal exit, panic or the
-/// future being dropped), releases every held key and uncounts it.
-struct ActiveSession<'a> {
-    state: &'a AgentState,
-    session: DeviceSession,
-}
-
-impl<'a> ActiveSession<'a> {
-    fn new(state: &'a AgentState) -> Self {
-        state.connected.fetch_add(1, Ordering::SeqCst);
-        Self {
-            state,
-            session: DeviceSession::default(),
-        }
-    }
-}
-
-impl Drop for ActiveSession<'_> {
-    fn drop(&mut self) {
-        self.state.dispatcher.release_all(&mut self.session);
-        self.state.connected.fetch_sub(1, Ordering::SeqCst);
-    }
 }
 
 fn error(code: ErrorCode, message: &str) -> ServerMessage {
@@ -192,88 +304,441 @@ fn error(code: ErrorCode, message: &str) -> ServerMessage {
     }
 }
 
-/// Returns true when the peer's first message is a valid hello.
-async fn handshake<I, O>(state: &AgentState, incoming: &mut I, outgoing: &mut O) -> bool
+fn now_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .ok()
+        .and_then(|d| u64::try_from(d.as_millis()).ok())
+        .unwrap_or(0)
+}
+
+/// Sends one frame, giving up after `limit` (a peer that stops reading must not pin us).
+async fn send_out<O>(outgoing: &mut O, frame: Outgoing, limit: Duration) -> bool
 where
-    I: Stream<Item = Incoming> + Unpin,
-    O: Sink<ServerMessage> + Unpin,
+    O: Sink<Outgoing> + Unpin,
 {
-    let first = tokio::time::timeout(state.hello_timeout, incoming.next()).await;
-    let Ok(Some(Incoming::Text(text))) = first else {
-        if let Ok(Some(Incoming::Binary)) = first {
-            let _ = outgoing
-                .send(error(ErrorCode::HelloRequired, "expected a hello message"))
-                .await;
-        }
-        return false;
-    };
-    match serde_json::from_str::<ClientMessage>(&text) {
-        Ok(ClientMessage::Hello { protocol, .. }) if protocol == PROTOCOL_VERSION => true,
-        Ok(ClientMessage::Hello { protocol, .. }) => {
-            let _ = outgoing
-                .send(error(
-                    ErrorCode::UnsupportedProtocol,
-                    &format!("unsupported protocol {protocol}, expected {PROTOCOL_VERSION}"),
-                ))
-                .await;
-            false
-        }
-        _ => {
-            let _ = outgoing
-                .send(error(ErrorCode::HelloRequired, "expected a hello message"))
-                .await;
+    matches!(
+        tokio::time::timeout(limit, outgoing.send(frame)).await,
+        Ok(Ok(()))
+    )
+}
+
+/// Handshake-phase send: plain JSON text.
+async fn send_plain<O>(state: &AgentState, outgoing: &mut O, msg: &ServerMessage) -> bool
+where
+    O: Sink<Outgoing> + Unpin,
+{
+    match serde_json::to_string(msg) {
+        Ok(text) => send_out(outgoing, Outgoing::Text(text), state.hello_timeout).await,
+        Err(e) => {
+            tracing::error!("failed to serialize server message: {e}");
             false
         }
     }
 }
 
-async fn greet<O>(state: &AgentState, outgoing: &mut O) -> bool
+async fn reject<O>(state: &AgentState, outgoing: &mut O, code: ErrorCode, message: &str)
 where
-    O: Sink<ServerMessage> + Unpin,
+    O: Sink<Outgoing> + Unpin,
 {
-    outgoing
-        .send(ServerMessage::Welcome {
-            agent_name: state.agent_name.clone(),
-            agent_version: state.agent_version.clone(),
-            agent_id: String::new(), // placeholder; Task 5 fills it from DeviceStore
-        })
-        .await
-        .is_ok()
-        && outgoing
-            .send(ServerMessage::Layout(state.page.to_message()))
-            .await
-            .is_ok()
+    let _ = send_plain(state, outgoing, &error(code, message)).await;
 }
 
-async fn message_loop<I, O>(
+/// Encrypted-phase send. Failing to seal our own message is an internal error: it is logged
+/// and the session ends; the peer is never told it was at fault.
+async fn send_encrypted<O>(
     state: &AgentState,
-    session: &mut DeviceSession,
+    cipher: &mut FrameCipher,
+    outgoing: &mut O,
+    msg: &ServerMessage,
+) -> bool
+where
+    O: Sink<Outgoing> + Unpin,
+{
+    let plain = match serde_json::to_vec(msg) {
+        Ok(p) => p,
+        Err(e) => {
+            tracing::error!("failed to serialize server message: {e}");
+            return false;
+        }
+    };
+    let frame = match cipher.seal(&plain) {
+        Ok(f) => f,
+        Err(e) => {
+            tracing::error!("failed to encrypt outgoing frame, closing session: {e}");
+            return false;
+        }
+    };
+    send_out(outgoing, Outgoing::Binary(frame), state.idle_timeout).await
+}
+
+/// What the phone sent at a handshake step.
+enum Step {
+    Msg(ClientMessage),
+    /// Malformed JSON or a binary frame.
+    Invalid,
+    /// Closed, stream ended or the step timed out: just hang up.
+    End,
+}
+
+async fn next_step<I>(state: &AgentState, incoming: &mut I) -> Step
+where
+    I: Stream<Item = Incoming> + Unpin,
+{
+    match tokio::time::timeout(state.hello_timeout, incoming.next()).await {
+        Ok(Some(Incoming::Text(text))) => {
+            serde_json::from_str(&text).map_or(Step::Invalid, Step::Msg)
+        }
+        Ok(Some(Incoming::Binary(_))) => Step::Invalid,
+        Ok(Some(Incoming::Closed) | None) | Err(_) => Step::End,
+    }
+}
+
+struct Authenticated {
+    device_id: String,
+    token: Key32,
+    keys: SessionKeys,
+}
+
+struct Hello {
+    protocol: u32,
+    device_id: String,
+    nonce_c: String,
+}
+
+/// `pair`/`hello` → `challenge` → `auth`. `Some` only when the phone proved it holds the token.
+async fn handshake<I, O>(
+    state: &AgentState,
+    incoming: &mut I,
+    outgoing: &mut O,
+) -> Option<Authenticated>
+where
+    I: Stream<Item = Incoming> + Unpin,
+    O: Sink<Outgoing> + Unpin,
+{
+    // Step 1: `pair` (then `hello`) or `hello`.
+    let first = match next_step(state, incoming).await {
+        Step::End => return None,
+        Step::Msg(ClientMessage::Pair {
+            device_id,
+            device_name,
+            nonce,
+            proof,
+        }) => {
+            if !pair(state, outgoing, &device_id, &device_name, &nonce, &proof).await {
+                return None;
+            }
+            next_step(state, incoming).await
+        }
+        other => other,
+    };
+    let hello = match first {
+        Step::End => return None,
+        Step::Msg(ClientMessage::Hello {
+            protocol,
+            device_id,
+            nonce_c,
+            ..
+        }) => Hello {
+            protocol,
+            device_id,
+            nonce_c,
+        },
+        _ => {
+            reject(
+                state,
+                outgoing,
+                ErrorCode::HelloRequired,
+                "expected a hello message",
+            )
+            .await;
+            return None;
+        }
+    };
+
+    // Step 2: validate the hello.
+    if hello.protocol != PROTOCOL_VERSION {
+        reject(
+            state,
+            outgoing,
+            ErrorCode::UnsupportedProtocol,
+            &format!(
+                "unsupported protocol {}, expected {PROTOCOL_VERSION}",
+                hello.protocol
+            ),
+        )
+        .await;
+        return None;
+    }
+    let Some(device) = state.devices.get(&hello.device_id) else {
+        reject(
+            state,
+            outgoing,
+            ErrorCode::UnknownDevice,
+            "this device is not paired",
+        )
+        .await;
+        return None;
+    };
+    let Some(nonce_c) = b64d_array::<16>(&hello.nonce_c) else {
+        reject(
+            state,
+            outgoing,
+            ErrorCode::BadMessage,
+            "nonceC must be 16 bytes of base64url",
+        )
+        .await;
+        return None;
+    };
+    let nonce_s = random_bytes::<16>();
+    if !send_plain(
+        state,
+        outgoing,
+        &ServerMessage::Challenge {
+            nonce_s: b64e(&nonce_s),
+        },
+    )
+    .await
+    {
+        return None;
+    }
+
+    // Step 3: `auth`. Anything but a correct `auth` is an authentication failure.
+    let mac = match next_step(state, incoming).await {
+        Step::End => return None,
+        Step::Msg(ClientMessage::Auth { mac }) => b64d(&mac),
+        _ => None,
+    };
+    let valid = mac.is_some_and(|mac| verify_auth_mac(&device.token, &nonce_c, &nonce_s, &mac));
+    if !valid {
+        reject(
+            state,
+            outgoing,
+            ErrorCode::AuthFailed,
+            "authentication failed",
+        )
+        .await;
+        return None;
+    }
+    Some(Authenticated {
+        device_id: device.device_id,
+        keys: session_keys(&device.token, &nonce_c, &nonce_s),
+        token: device.token,
+    })
+}
+
+/// Handles a `pair` message; on success the device is stored and `paired` has been sent.
+async fn pair<O>(
+    state: &AgentState,
+    outgoing: &mut O,
+    device_id: &str,
+    device_name: &str,
+    nonce: &str,
+    proof: &str,
+) -> bool
+where
+    O: Sink<Outgoing> + Unpin,
+{
+    let (Some(nonce), Some(proof)) = (b64d_array::<16>(nonce), b64d(proof)) else {
+        tracing::info!("pairing refused: malformed nonce or proof");
+        reject(state, outgoing, ErrorCode::PairingFailed, "pairing failed").await;
+        return false;
+    };
+    if device_id.is_empty() || device_id.len() > MAX_DEVICE_ID_LEN {
+        tracing::info!("pairing refused: invalid device id");
+        reject(state, outgoing, ErrorCode::PairingFailed, "pairing failed").await;
+        return false;
+    }
+    let token = match state
+        .pairing
+        .complete(device_id, &nonce, &proof, Instant::now())
+    {
+        Ok(token) => token,
+        Err(e) => {
+            tracing::info!("pairing refused: {e}");
+            reject(state, outgoing, ErrorCode::PairingFailed, "pairing failed").await;
+            return false;
+        }
+    };
+    let device = PairedDevice {
+        device_id: device_id.to_owned(),
+        name: device_name.to_owned(),
+        token,
+        paired_at: now_ms(),
+        last_seen: None,
+    };
+    if let Err(e) = state.devices.upsert(device) {
+        tracing::error!("cannot store paired device: {e}");
+        reject(state, outgoing, ErrorCode::PairingFailed, "pairing failed").await;
+        return false;
+    }
+    // The old token is gone: sessions that were using it must not outlive the re-pairing.
+    state.cancel_sessions(device_id);
+    state.emit(AgentEvent::Paired(device_id.to_owned()));
+    send_plain(
+        state,
+        outgoing,
+        &ServerMessage::Paired {
+            agent_id: state.devices.agent_id(),
+        },
+    )
+    .await
+}
+
+/// A registered, counted session. On drop (normal exit, revoke, panic or the future being
+/// dropped) it releases every held key, unregisters itself and announces the disconnect.
+struct ActiveSession<'a> {
+    state: &'a AgentState,
+    device_id: String,
+    id: u64,
+    cancel: CancellationToken,
+    session: DeviceSession,
+}
+
+impl<'a> ActiveSession<'a> {
+    /// Registers the session so it can be revoked, then re-checks that the device is still
+    /// paired with the same token (a revoke or re-pair may have happened mid-handshake).
+    fn register(state: &'a AgentState, device_id: &str, token: &Key32) -> Option<Self> {
+        let cancel = CancellationToken::new();
+        let id = {
+            let mut reg = state.registry();
+            reg.next_id += 1;
+            let id = reg.next_id;
+            reg.by_device
+                .entry(device_id.to_owned())
+                .or_default()
+                .insert(id, cancel.clone());
+            id
+        };
+        if !state
+            .devices
+            .get(device_id)
+            .is_some_and(|d| d.token == *token)
+        {
+            unregister(state, device_id, id);
+            return None;
+        }
+        // Count before welcome goes out so a client that saw the layout sees itself counted.
+        state.connected.fetch_add(1, Ordering::SeqCst);
+        state.emit(AgentEvent::Connected(device_id.to_owned()));
+        Some(Self {
+            state,
+            device_id: device_id.to_owned(),
+            id,
+            cancel,
+            session: DeviceSession::default(),
+        })
+    }
+}
+
+fn unregister(state: &AgentState, device_id: &str, id: u64) {
+    let mut reg = state.registry();
+    if let Some(sessions) = reg.by_device.get_mut(device_id) {
+        sessions.remove(&id);
+        if sessions.is_empty() {
+            reg.by_device.remove(device_id);
+        }
+    }
+}
+
+impl Drop for ActiveSession<'_> {
+    fn drop(&mut self) {
+        self.state.dispatcher.release_all(&mut self.session);
+        unregister(self.state, &self.device_id, self.id);
+        self.state.connected.fetch_sub(1, Ordering::SeqCst);
+        self.state
+            .emit(AgentEvent::Disconnected(self.device_id.clone()));
+    }
+}
+
+async fn encrypted_phase<I, O>(
+    state: &AgentState,
+    auth: Authenticated,
     incoming: &mut I,
     outgoing: &mut O,
 ) where
     I: Stream<Item = Incoming> + Unpin,
-    O: Sink<ServerMessage> + Unpin,
+    O: Sink<Outgoing> + Unpin,
 {
+    let Some(mut active) = ActiveSession::register(state, &auth.device_id, &auth.token) else {
+        tracing::info!("device {} was revoked during the handshake", auth.device_id);
+        return;
+    };
+    if let Err(e) = state.devices.touch(&auth.device_id, now_ms()) {
+        tracing::warn!("cannot record last-seen time: {e}");
+    }
+    let cancel = active.cancel.clone();
+    let mut channel = Channel {
+        rx: FrameCipher::new(auth.keys.c2s),
+        tx: FrameCipher::new(auth.keys.s2c),
+    };
+    tokio::select! {
+        () = cancel.cancelled() => {
+            tracing::info!("device {} revoked; closing its session", auth.device_id);
+        }
+        () = session_loop(state, &auth.device_id, &mut active.session, &mut channel, incoming, outgoing) => {}
+    }
+    // `active` drops here: keys released, session unregistered.
+}
+
+struct Channel {
+    /// Phone → agent.
+    rx: FrameCipher,
+    /// Agent → phone.
+    tx: FrameCipher,
+}
+
+async fn session_loop<I, O>(
+    state: &AgentState,
+    device_id: &str,
+    session: &mut DeviceSession,
+    channel: &mut Channel,
+    incoming: &mut I,
+    outgoing: &mut O,
+) where
+    I: Stream<Item = Incoming> + Unpin,
+    O: Sink<Outgoing> + Unpin,
+{
+    let welcome = ServerMessage::Welcome {
+        agent_name: state.agent_name.clone(),
+        agent_version: state.agent_version.clone(),
+        agent_id: state.devices.agent_id(),
+    };
+    let layout = ServerMessage::Layout(state.page.to_message());
+    if !send_encrypted(state, &mut channel.tx, outgoing, &welcome).await
+        || !send_encrypted(state, &mut channel.tx, outgoing, &layout).await
+    {
+        return;
+    }
     // A silent peer (no FIN, e.g. Wi-Fi dropped) is treated as closed.
     while let Ok(Some(frame)) = tokio::time::timeout(state.idle_timeout, incoming.next()).await {
-        let reply = match frame {
-            Incoming::Closed => break,
-            Incoming::Binary => Some(error(
+        let bytes = match frame {
+            Incoming::Closed => return,
+            Incoming::Text(_) => {
+                tracing::warn!("device {device_id}: text frame in encrypted phase; closing");
+                return;
+            }
+            Incoming::Binary(bytes) => bytes,
+        };
+        // Replayed, reordered, truncated or tampered frames all fail here and end the session.
+        let plain = match channel.rx.open(&bytes) {
+            Ok(plain) => plain,
+            Err(e) => {
+                tracing::warn!("device {device_id}: bad encrypted frame ({e}); closing");
+                return;
+            }
+        };
+        let reply = match serde_json::from_slice::<ClientMessage>(&plain) {
+            Err(e) => Some(error(
                 ErrorCode::BadMessage,
-                "binary frames are not supported",
+                &format!("invalid message: {e}"),
             )),
-            Incoming::Text(text) => match serde_json::from_str::<ClientMessage>(&text) {
-                Err(e) => Some(error(
-                    ErrorCode::BadMessage,
-                    &format!("invalid message: {e}"),
-                )),
-                Ok(msg) => handle_message(state, session, msg),
-            },
+            Ok(msg) => handle_message(state, session, msg),
         };
         if let Some(reply) = reply
-            && outgoing.send(reply).await.is_err()
+            && !send_encrypted(state, &mut channel.tx, outgoing, &reply).await
         {
-            break;
+            return;
         }
     }
 }

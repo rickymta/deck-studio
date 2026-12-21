@@ -16,6 +16,7 @@ aes-gcm = "0.11"
 axum = { version = "0.8", features = ["ws"] }
 enigo = "0.6"
 base64 = "0.23"
+dirs = "6"
 futures-util = { version = "0.3", default-features = false, features = ["std", "sink"] }
 gethostname = "1"
 hkdf = "0.13"
@@ -29,6 +30,8 @@ thiserror = "2"
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "sync", "time"] }
 tempfile = "3"
 tokio-tungstenite = "0.29"
+tokio-util = "0.7"
+tower = { version = "0.5", features = ["util"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "env-filter", "ansi"] }
 

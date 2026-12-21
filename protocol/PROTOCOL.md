@@ -126,13 +126,17 @@ phone                                   agent
 
 | Code | When | Closes connection |
 |---|---|---|
-| `pairingFailed` | `pair` with wrong/expired/used secret or bad proof | yes |
+| `pairingFailed` | `pair` with wrong/expired/used secret, bad proof, malformed `nonce`/`proof`, or the agent could not store the device | yes |
 | `unknownDevice` | `hello` from a device that is not paired (or was revoked) | yes |
-| `authFailed` | `auth` with wrong `mac` | yes |
+| `authFailed` | handshake step where `auth` is expected: wrong `mac`, **or any other input** (any other message, a second `hello`, malformed JSON, a binary frame) | yes |
 | `unsupportedProtocol` | `hello` with a `protocol` other than 2 | yes |
-| `helloRequired` | first message is neither `pair` nor `hello` (including binary) | yes |
-| `badMessage` | malformed JSON, unknown `type` or unexpected message at an allowed point | no |
+| `helloRequired` | handshake step where `pair`/`hello` (first message) or `hello` (after `paired`) is expected and anything else arrives: another message type, malformed JSON, or a binary frame | yes |
+| `badMessage` | `hello` whose `nonceC` is not 16 bytes (closes); in the encrypted phase: malformed JSON or an unexpected message type inside a validly decrypted frame (keeps the session) | see text |
 | `unknownButton` | `press`/`release` for a button not in the layout | no |
+
+Handshake errors are always sent as plain text frames and followed by a close. A phone that sends
+nothing within a handshake step's 5 s deadline, or closes the socket, is dropped without an
+`error`. Handshake input is never ignored: it either advances the state machine or ends it.
 
 In the encrypted phase `badMessage` and `unknownButton` are sent as encrypted frames.
 
@@ -147,6 +151,8 @@ In the encrypted phase `badMessage` and `unknownButton` are sent as encrypted fr
 - WebSocket control ping/pong frames do **not** count as activity; only application messages do.
 
 ## Network access
+
+Incoming WebSocket messages larger than 16 KiB are refused (the connection is dropped).
 
 The agent binds `0.0.0.0` but answers HTTP 403 to peers whose source IP is outside:
 IPv4 loopback, `10/8`, `172.16/12`, `192.168/16`, link-local `169.254/16`, CGNAT `100.64/10`;

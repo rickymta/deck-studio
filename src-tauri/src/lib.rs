@@ -3,7 +3,9 @@
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::sync::Arc;
 
+use deckstudio_core::devices::DeviceStore;
 use deckstudio_core::layout::default_page;
+use deckstudio_core::pairing::PairingManager;
 use deckstudio_core::server::{AgentState, bind, serve};
 use deckstudio_input::EnigoBackend;
 use serde::Serialize;
@@ -51,6 +53,11 @@ fn lan_addresses() -> Vec<String> {
 
 /// Starts the server. Failures are returned as the message shown in the UI.
 fn start_server(port: u16) -> Result<AgentState, String> {
+    let devices_path = dirs::config_dir()
+        .ok_or_else(|| "Cannot find the user configuration folder".to_owned())?
+        .join("DeckStudio")
+        .join("devices.json");
+    let devices = DeviceStore::load_or_create(devices_path).map_err(|e| e.to_string())?;
     let backend =
         EnigoBackend::new().map_err(|e| format!("Cannot simulate keyboard input: {e}"))?;
     let addr = SocketAddr::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED), port);
@@ -59,6 +66,8 @@ fn start_server(port: u16) -> Result<AgentState, String> {
     let state = AgentState::new(
         Arc::new(default_page()),
         Arc::new(backend),
+        Arc::new(devices),
+        Arc::new(PairingManager::new()),
         name,
         env!("CARGO_PKG_VERSION").to_string(),
     );

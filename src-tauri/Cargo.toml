@@ -16,6 +16,7 @@ tauri-build = { version = "2", features = [] }
 [dependencies]
 deckstudio-core.workspace = true
 deckstudio-input.workspace = true
+dirs.workspace = true
 gethostname.workspace = true
 local-ip-address.workspace = true
 serde.workspace = true
