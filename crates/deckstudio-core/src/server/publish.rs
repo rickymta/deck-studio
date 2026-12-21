@@ -45,7 +45,8 @@ impl AgentState {
         }
     }
 
-    pub(super) fn latest_weather(&self) -> Option<WeatherMessage> {
+    /// The most recently published weather, if any.
+    pub fn latest_weather(&self) -> Option<WeatherMessage> {
         self.weather
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)

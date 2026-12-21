@@ -203,6 +203,11 @@ impl AgentState {
         }
     }
 
+    /// Whether [`shutdown`](Self::shutdown) has been called; background tasks stop on it.
+    pub fn is_shutting_down(&self) -> bool {
+        self.shutting_down.load(Ordering::SeqCst)
+    }
+
     fn emit(&self, event: AgentEvent) {
         // No receivers is fine: the UI may not be listening.
         let _ = self.events.send(event);

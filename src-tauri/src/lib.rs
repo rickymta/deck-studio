@@ -17,8 +17,11 @@ use serde::Serialize;
 use tauri::{Emitter, Manager, State};
 use tokio::sync::broadcast::error::RecvError;
 
+mod dashboard_cmd;
 mod pairing_cmd;
+mod sampler;
 mod tray;
+mod weather_task;
 
 const DEFAULT_PORT: u16 = 8787;
 
@@ -37,6 +40,8 @@ struct Agent {
     state: Option<AgentState>,
     port: u16,
     error: Option<String>,
+    /// One HTTP client for every Open-Meteo request (`None` if TLS setup failed).
+    http: Option<reqwest::Client>,
     /// Keeps the mDNS advertisement alive; dropped on quit so the goodbye packet goes out.
     advertiser: Mutex<Option<Advertiser>>,
     /// Set once the orderly shutdown has started.
@@ -194,6 +199,29 @@ fn forward_events(app: tauri::AppHandle, state: &AgentState) {
     });
 }
 
+/// Forwards dashboard store changes to the UI as `dashboard-changed`.
+fn forward_dashboard_events(app: tauri::AppHandle, state: &AgentState) {
+    let mut events = state.dashboard().subscribe();
+    tauri::async_runtime::spawn(async move {
+        loop {
+            let payload = match events.recv().await {
+                Ok(event) => dashboard_cmd::event_payload(&event),
+                // Missed some events: tell the UI to refresh everything it shows.
+                Err(RecvError::Lagged(_)) => {
+                    for kind in ["agenda", "slides", "place"] {
+                        let _ = app.emit("dashboard-changed", serde_json::json!({ "kind": kind }));
+                    }
+                    continue;
+                }
+                Err(RecvError::Closed) => break,
+            };
+            if let Err(e) = app.emit("dashboard-changed", payload) {
+                tracing::debug!("cannot emit dashboard-changed: {e}");
+            }
+        }
+    });
+}
+
 #[tauri::command]
 fn server_info(agent: State<'_, Agent>) -> ServerInfo {
     ServerInfo {
@@ -221,9 +249,23 @@ pub fn run() {
     tauri::Builder::default()
         .setup(|app| {
             let port = port_from_env();
+            let mut http = None;
             let (state, advertiser, error) = match start_server(port, app.handle()) {
                 Ok((state, advertiser)) => {
                     forward_events(app.handle().clone(), &state);
+                    forward_dashboard_events(app.handle().clone(), &state);
+                    sampler::spawn(state.clone());
+                    match deckstudio_weather::build_client() {
+                        Ok(client) => {
+                            weather_task::spawn(
+                                app.handle().clone(),
+                                state.clone(),
+                                client.clone(),
+                            );
+                            http = Some(client);
+                        }
+                        Err(e) => tracing::error!("weather disabled, no HTTP client: {e}"),
+                    }
                     (Some(state), advertiser, None)
                 }
                 Err(message) => {
@@ -237,6 +279,7 @@ pub fn run() {
                 state,
                 port,
                 error,
+                http,
                 advertiser: Mutex::new(advertiser),
                 exiting: AtomicBool::new(false),
                 exit_ready: AtomicBool::new(false),
@@ -261,7 +304,19 @@ pub fn run() {
             pairing_cmd::start_pairing,
             pairing_cmd::cancel_pairing,
             pairing_cmd::list_devices,
-            pairing_cmd::revoke_device
+            pairing_cmd::revoke_device,
+            dashboard_cmd::search_places,
+            dashboard_cmd::set_place,
+            dashboard_cmd::get_place,
+            dashboard_cmd::weather_now,
+            dashboard_cmd::list_todos,
+            dashboard_cmd::add_todo,
+            dashboard_cmd::update_todo,
+            dashboard_cmd::set_todo_done,
+            dashboard_cmd::remove_todo,
+            dashboard_cmd::reorder_todos,
+            dashboard_cmd::get_slides,
+            dashboard_cmd::set_slides
         ])
         .build(tauri::generate_context!())
         .expect("error while building DeckStudio")

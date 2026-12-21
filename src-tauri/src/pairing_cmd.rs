@@ -95,7 +95,7 @@ pub fn event_payload(event: &AgentEvent) -> Value {
     json!({ "kind": kind, "deviceId": id })
 }
 
-fn running(agent: &Agent) -> Result<&deckstudio_core::server::AgentState, String> {
+pub(crate) fn running(agent: &Agent) -> Result<&deckstudio_core::server::AgentState, String> {
     agent.state.as_ref().ok_or_else(|| {
         agent
             .error

@@ -803,10 +803,13 @@ version = "0.1.0"
 dependencies = [
  "deckstudio-core",
  "deckstudio-input",
+ "deckstudio-sensors",
+ "deckstudio-weather",
  "dirs 6.0.0",
  "gethostname",
  "local-ip-address",
  "qrcode",
+ "reqwest",
  "serde",
  "serde_json",
  "tauri",
