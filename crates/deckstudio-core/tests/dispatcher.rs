@@ -253,3 +253,36 @@ fn release_all_releases_most_recent_chord_first() {
         ]
     );
 }
+
+#[test]
+fn cancel_after_tap_press_runs_nothing() {
+    let (d, b) = setup();
+    let mut s = DeviceSession::default();
+    d.press(&mut s, "copy").unwrap();
+    d.cancel(&mut s, "copy");
+    assert!(b.events().is_empty());
+    d.release(&mut s, "copy").unwrap();
+    assert!(b.events().is_empty());
+}
+
+#[test]
+fn cancel_after_hold_press_releases_key() {
+    let (d, b) = setup();
+    let mut s = DeviceSession::default();
+    d.press(&mut s, "ptt").unwrap();
+    d.cancel(&mut s, "ptt");
+    assert_eq!(b.events(), vec![Down(Key::F(13)), Up(Key::F(13))]);
+    // A late release after the cancel must not release again.
+    d.release(&mut s, "ptt").unwrap();
+    assert_eq!(b.events(), vec![Down(Key::F(13)), Up(Key::F(13))]);
+}
+
+#[test]
+fn cancel_unknown_or_idle_is_ignored() {
+    let (d, b) = setup();
+    let mut s = DeviceSession::default();
+    d.cancel(&mut s, "nope");
+    d.cancel(&mut s, "copy");
+    d.cancel(&mut s, "ptt");
+    assert!(b.events().is_empty());
+}

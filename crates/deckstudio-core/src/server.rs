@@ -785,10 +785,12 @@ fn handle_message(
         ClientMessage::Ping { t } => return Some(ServerMessage::Pong { t }),
         ClientMessage::Press { button_id } => state.dispatcher.press(session, &button_id),
         ClientMessage::Release { button_id } => state.dispatcher.release(session, &button_id),
+        ClientMessage::Cancel { button_id } => {
+            state.dispatcher.cancel(session, &button_id);
+            return None;
+        }
         // Wired in later tasks; until then they are not understood.
-        ClientMessage::Cancel { .. }
-        | ClientMessage::Subscribe { .. }
-        | ClientMessage::TodoSet { .. } => {
+        ClientMessage::Subscribe { .. } | ClientMessage::TodoSet { .. } => {
             return Some(error(ErrorCode::BadMessage, "unsupported message"));
         }
     };

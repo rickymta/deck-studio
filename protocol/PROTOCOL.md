@@ -50,7 +50,7 @@ Sizes:
 | agent → phone | `pong` | `t` | Reply to `ping` |
 | agent → phone | `error` | `code`, `message` | Request rejected (see error table) |
 
-Each entry of `layout.buttons` has `id`, `slot`, `label`, `bg`, `fg` (colors as `#RRGGBB`).
+Each entry of `layout.buttons` has `id`, `slot`, `label`, `bg`, `fg` (colors as `#RRGGBB`) and `mode` (`"tap"` | `"hold"`). `cancel` is ignored for a button that isn't pressed.
 
 ## Pairing QR
 

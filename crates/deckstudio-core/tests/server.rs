@@ -211,6 +211,22 @@ async fn press_release_types_chord() {
 }
 
 #[tokio::test]
+async fn cancel_message_over_session_runs_nothing() {
+    let h = start().await;
+    let (_, mut session) = h.login("dev1").await;
+    session.send(&press("copy")).await;
+    session
+        .send(&ClientMessage::Cancel {
+            button_id: "copy".into(),
+        })
+        .await;
+    session.send(&release("copy")).await;
+    session.send(&ClientMessage::Ping { t: 5 }).await; // barrier: next reply must be the pong, no error
+    assert_eq!(session.recv().await, ServerMessage::Pong { t: 5 });
+    assert!(h.backend.events().is_empty());
+}
+
+#[tokio::test]
 async fn ping_echoes_t() {
     let h = start().await;
     let (_, mut session) = h.login("dev1").await;
