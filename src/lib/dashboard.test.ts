@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
+  canMove,
   canToggle,
   moveSlide,
   placeLabel,
@@ -158,5 +159,28 @@ describe('slideName', () => {
     expect(slideName('details')).toBe('Details')
     expect(slideName('deck')).toBe('Buttons')
     expect(slideName('agenda')).toBe('Calendar & to-dos')
+  })
+})
+
+describe('canMove', () => {
+  const t = [
+    { done: false, order: 0 },
+    { done: false, order: 1 },
+    { done: true, order: 2 },
+    { done: true, order: 3 },
+  ]
+  it('allows moves within a group', () => {
+    expect(canMove(t, 0, 1)).toBe(true)
+    expect(canMove(t, 1, -1)).toBe(true)
+    expect(canMove(t, 3, -1)).toBe(true)
+  })
+  it('refuses moves across the open/done boundary', () => {
+    expect(canMove(t, 1, 1)).toBe(false)
+    expect(canMove(t, 2, -1)).toBe(false)
+  })
+  it('refuses moves past the ends or from invalid indexes', () => {
+    expect(canMove(t, 0, -1)).toBe(false)
+    expect(canMove(t, 3, 1)).toBe(false)
+    expect(canMove(t, 9, -1)).toBe(false)
   })
 })

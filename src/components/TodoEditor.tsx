@@ -1,6 +1,6 @@
 import { invoke } from '@tauri-apps/api/core'
 import { useCallback, useState } from 'react'
-import { sortTodos, validateTodo, type Todo } from '../lib/dashboard'
+import { canMove, sortTodos, validateTodo, type Todo } from '../lib/dashboard'
 import { useDashboardChanged } from '../lib/useDashboardChanged'
 import Alert from './Alert'
 
@@ -20,6 +20,7 @@ export default function TodoEditor() {
   const [failure, setFailure] = useState<string | null>(null)
   const [draft, setDraft] = useState<Draft>({ title: '', note: '', due: '' })
   const [editing, setEditing] = useState<{ id: string; draft: Draft } | null>(null)
+  const [busy, setBusy] = useState(false)
   const [pendingDelete, setPendingDelete] = useState<string | null>(null)
 
   const load = useCallback(() => {
@@ -30,7 +31,7 @@ export default function TodoEditor() {
       })
       .catch((e: unknown) => setFailure(String(e)))
   }, [])
-  useDashboardChanged(KINDS, load)
+  useDashboardChanged(KINDS, load, setFailure)
 
   const run = (p: Promise<unknown>, after?: () => void) =>
     p
@@ -39,12 +40,21 @@ export default function TodoEditor() {
         after?.()
         load()
       })
-      .catch((e: unknown) => setFailure(String(e)))
+      .catch((e: unknown) => {
+        setFailure(String(e))
+        load()
+      })
+
+  const guarded = (p: Promise<unknown>, after?: () => void) => {
+    setBusy(true)
+    return run(p, after).finally(() => setBusy(false))
+  }
 
   const add = () => {
     const problem = validateTodo(draft.title, draft.note, draft.due)
+    if (busy) return
     if (problem) return setFailure(problem)
-    void run(
+    void guarded(
       invoke('add_todo', {
         title: draft.title.trim(),
         note: draft.note,
@@ -58,8 +68,9 @@ export default function TodoEditor() {
     if (!editing) return
     const d = editing.draft
     const problem = validateTodo(d.title, d.note, d.due)
+    if (busy) return
     if (problem) return setFailure(problem)
-    void run(
+    void guarded(
       invoke('update_todo', {
         id: editing.id,
         title: d.title.trim(),
@@ -74,7 +85,7 @@ export default function TodoEditor() {
 
   const move = (index: number, dir: -1 | 1) => {
     const target = index + dir
-    if (target < 0 || target >= sorted.length) return
+    if (!canMove(sorted, index, dir)) return
     const ids = sorted.map((t) => t.id)
     ;[ids[index], ids[target]] = [ids[target], ids[index]]
     void run(invoke('reorder_todos', { ids }))
@@ -123,7 +134,7 @@ export default function TodoEditor() {
             onChange={(e) => setDraft({ ...draft, due: e.target.value })}
             className="rounded border border-zinc-700 bg-zinc-800 px-3 py-2 text-zinc-100 [color-scheme:dark]"
           />
-          <button type="submit" className={btn}>
+          <button type="submit" disabled={busy} className={btn}>
             Add
           </button>
         </div>
@@ -169,7 +180,7 @@ export default function TodoEditor() {
                       }
                       className="rounded border border-zinc-700 bg-zinc-800 px-3 py-2 text-zinc-100 [color-scheme:dark]"
                     />
-                    <button type="button" onClick={saveEdit} className={btn}>
+                    <button type="button" disabled={busy} onClick={saveEdit} className={btn}>
                       Save
                     </button>
                     <button type="button" onClick={() => setEditing(null)} className={btn}>
@@ -200,7 +211,7 @@ export default function TodoEditor() {
                   <button
                     type="button"
                     aria-label={`Move ${todo.title} up`}
-                    disabled={i === 0}
+                    disabled={!canMove(sorted, i, -1)}
                     onClick={() => move(i, -1)}
                     className={btn}
                   >
@@ -209,7 +220,7 @@ export default function TodoEditor() {
                   <button
                     type="button"
                     aria-label={`Move ${todo.title} down`}
-                    disabled={i === sorted.length - 1}
+                    disabled={!canMove(sorted, i, 1)}
                     onClick={() => move(i, 1)}
                     className={btn}
                   >

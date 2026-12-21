@@ -50,6 +50,17 @@ export function sortTodos<T extends { done: boolean; order: number }>(t: T[]): T
   return [...t].sort((a, b) => Number(a.done) - Number(b.done) || a.order - b.order)
 }
 
+/** True when swapping `index` with its neighbour stays inside the same open/done group. */
+export function canMove<T extends { done: boolean }>(
+  sorted: T[],
+  index: number,
+  dir: -1 | 1,
+): boolean {
+  const a = sorted[index]
+  const b = sorted[index + dir]
+  return a !== undefined && b !== undefined && a.done === b.done
+}
+
 export function moveSlide(s: SlideSetting[], index: number, dir: -1 | 1): SlideSetting[] {
   const target = index + dir
   if (index < 0 || index >= s.length || target < 0 || target >= s.length) return s

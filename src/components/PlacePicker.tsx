@@ -34,7 +34,7 @@ export default function PlacePicker() {
       })
       .catch((e: unknown) => setFailure(String(e)))
   }, [])
-  useDashboardChanged(KINDS, load)
+  useDashboardChanged(KINDS, load, setFailure)
 
   useEffect(() => {
     const q = query.trim()
@@ -65,7 +65,10 @@ export default function PlacePicker() {
         setFailure(null)
         load()
       })
-      .catch((e: unknown) => setFailure(String(e)))
+      .catch((e: unknown) => {
+        setFailure(String(e))
+        load()
+      })
   }
 
   const clear = () => {
@@ -74,7 +77,10 @@ export default function PlacePicker() {
         setFailure(null)
         load()
       })
-      .catch((e: unknown) => setFailure(String(e)))
+      .catch((e: unknown) => {
+        setFailure(String(e))
+        load()
+      })
   }
 
   const shown = query.trim() === '' ? [] : results
@@ -112,7 +118,10 @@ export default function PlacePicker() {
         aria-label="Search city"
         placeholder="Search city…"
         value={query}
-        onChange={(e) => setQuery(e.target.value)}
+        onChange={(e) => {
+          setQuery(e.target.value)
+          setResults([])
+        }}
         className="mt-3 w-full rounded border border-zinc-700 bg-zinc-800 px-3 py-2 text-zinc-100 placeholder:text-zinc-500"
       />
       {shown.length > 0 && (

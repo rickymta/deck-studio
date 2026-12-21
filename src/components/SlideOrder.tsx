@@ -18,7 +18,7 @@ export default function SlideOrder() {
       })
       .catch((e: unknown) => setFailure(String(e)))
   }, [])
-  useDashboardChanged(KINDS, load)
+  useDashboardChanged(KINDS, load, setFailure)
 
   const save = (next: SlideSetting[]) => {
     invoke('set_slides', { slides: next })
@@ -26,7 +26,10 @@ export default function SlideOrder() {
         setSlides(next)
         setFailure(null)
       })
-      .catch((e: unknown) => setFailure(String(e)))
+      .catch((e: unknown) => {
+        setFailure(String(e))
+        load()
+      })
   }
 
   const toggle = (index: number) => {
