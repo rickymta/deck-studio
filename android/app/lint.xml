@@ -9,4 +9,6 @@
          networkSecurityConfig but allows cleartext by default anyway. -->
     <issue id="InsecureBaseConfiguration" severity="ignore" />
     <issue id="UnusedAttribute" severity="ignore" />
+    <!-- ScanActivity locks portrait so Camera.setDisplayOrientation(90) matches the preview. -->
+    <issue id="LockedOrientationActivity" severity="ignore" />
 </lint>

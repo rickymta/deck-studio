@@ -3,7 +3,6 @@ package io.github.rickymta.deckstudio
 import android.app.Activity
 import android.graphics.Color
 import android.graphics.Typeface
-import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -17,9 +16,10 @@ import android.widget.Button
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
-import io.github.rickymta.deckstudio.crypto.B64
-import io.github.rickymta.deckstudio.net.Credentials
 import io.github.rickymta.deckstudio.net.DeckConnection
+import io.github.rickymta.deckstudio.pairing.AgentSession
+import io.github.rickymta.deckstudio.pairing.PairingUri
+import io.github.rickymta.deckstudio.pairing.PrefsAgentStore
 import io.github.rickymta.deckstudio.protocol.Layout
 import io.github.rickymta.deckstudio.protocol.Screen
 import io.github.rickymta.deckstudio.protocol.Welcome
@@ -36,6 +36,10 @@ class DeckActivity : Activity(), DeckConnection.Listener {
     private lateinit var overlayText: TextView
     private var conn: DeckConnection? = null
     private var destroyed = false
+    private lateinit var session: AgentSession
+
+    /** Set when the agent identity check fails; shown instead of the generic "Disconnected". */
+    @Volatile private var fatal: String? = null
 
     private val pinger = object : Runnable {
         override fun run() {
@@ -47,6 +51,9 @@ class DeckActivity : Activity(), DeckConnection.Listener {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        val store = PrefsAgentStore(getSharedPreferences(PrefsAgentStore.FILE, MODE_PRIVATE))
+        val pending = intent.getStringExtra(EXTRA_PAIRING)?.let { PairingUri.parse(it) }
+        session = AgentSession(store, pending)
         buildUi()
         connect()
     }
@@ -113,13 +120,16 @@ class DeckActivity : Activity(), DeckConnection.Listener {
     @Suppress("DEPRECATION") // getRealMetrics: Display API for API 21 compatibility
     private fun connect() {
         handler.removeCallbacks(pinger)
+        fatal = null
         conn?.close()
         overlay.visibility = View.GONE
         latency.text = ""
-        val host = intent.getStringExtra(EXTRA_HOST).orEmpty()
-        val port = intent.getIntExtra(EXTRA_PORT, 8787)
+        val (host, port) = session.address() ?: run {
+            showDisconnected(getString(R.string.pairing_required))
+            return
+        }
         val dm = DisplayMetrics().also { windowManager.defaultDisplay.getRealMetrics(it) }
-        val credentials = temporaryCredentials()
+        val credentials = session.credentials(Build.MODEL)
         if (credentials == null) {
             showDisconnected(getString(R.string.pairing_required))
             return
@@ -142,30 +152,32 @@ class DeckActivity : Activity(), DeckConnection.Listener {
         }
     }
 
-    // TODO(Task 11): replace with QR scanning + AgentStore. For now an optional intent extra
-    // carries either a deckstudio://pair URI (pairing) or a base64url token (already paired).
-    private fun temporaryCredentials(): Credentials? {
-        val raw = intent.getStringExtra(EXTRA_CREDENTIAL)?.trim().orEmpty()
-        if (raw.isEmpty()) return null
-        val uriSecret = Uri.parse(raw).takeIf { it.scheme == "deckstudio" }?.getQueryParameter("secret")
-        if (uriSecret != null) {
-            val secret = B64.decode(uriSecret) ?: return null
-            return Credentials.Pairing(secret, Build.MODEL)
+    // Listener callbacks arrive on OkHttp threads; a superseded connection was closed first and
+    // its late onClosed is guarded by `destroyed`.
+    override fun onPaired(agentId: String, token: ByteArray) {
+        if (session.onPaired(agentId, token) == AgentSession.PairResult.WrongAgent) {
+            fatal = getString(R.string.wrong_computer)
+            conn?.close()
+            runOnUiThread { if (!destroyed) showDisconnected(fatal.orEmpty()) }
         }
-        return B64.decode(raw)?.let { Credentials.Paired(it) }
     }
-
-    // Listener callbacks arrive on OkHttp threads; `conn` identity is not checked because a
-    // superseded connection was closed first and its late onClosed is guarded below.
-    // TODO(Task 11): persist the token in AgentStore.
-    override fun onPaired(agentId: String, token: ByteArray) = Unit
 
     override fun onAuthRejected(code: String) = runOnUiThread {
         if (!destroyed) showDisconnected(getString(R.string.auth_rejected, code))
     }
 
-    override fun onWelcome(m: Welcome) = runOnUiThread {
-        if (destroyed) return@runOnUiThread
+    override fun onWelcome(m: Welcome) {
+        if (session.onWelcome(m.agentId, m.agentName) == AgentSession.WelcomeResult.WrongAgent) {
+            fatal = getString(R.string.agent_changed)
+            conn?.close()
+            runOnUiThread { if (!destroyed) showDisconnected(fatal.orEmpty()) }
+            return
+        }
+        runOnUiThread { onWelcomeUi() }
+    }
+
+    private fun onWelcomeUi() {
+        if (destroyed) return
         handler.removeCallbacks(pinger)
         handler.post(pinger)
     }
@@ -182,7 +194,7 @@ class DeckActivity : Activity(), DeckConnection.Listener {
 
     override fun onClosed(reason: String) = runOnUiThread {
         if (destroyed) return@runOnUiThread
-        showDisconnected(getString(R.string.disconnected))
+        showDisconnected(fatal ?: getString(R.string.disconnected))
     }
 
     private fun showDisconnected(text: String) {
@@ -233,9 +245,7 @@ class DeckActivity : Activity(), DeckConnection.Listener {
     )
 
     companion object {
-        const val EXTRA_HOST = "host"
-        const val EXTRA_PORT = "port"
-        const val EXTRA_CREDENTIAL = "credential" // TODO(Task 11): temporary
+        const val EXTRA_PAIRING = "pairing"
         private const val PING_MS = 2000L
     }
 }

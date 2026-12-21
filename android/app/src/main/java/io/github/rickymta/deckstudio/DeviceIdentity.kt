@@ -17,6 +17,4 @@ object DeviceIdentity {
 
 object Prefs {
     const val NAME = "deckstudio"
-    const val HOST = "host"
-    const val PORT = "port"
 }
