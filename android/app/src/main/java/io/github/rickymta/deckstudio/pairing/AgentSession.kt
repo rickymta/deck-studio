@@ -8,6 +8,9 @@ import io.github.rickymta.deckstudio.net.Credentials
  * returns [Credentials.Paired]. Listener callbacks come from OkHttp threads, hence `@Synchronized`.
  */
 class AgentSession(private val store: AgentStore, private var pending: PairingUri?) {
+    /** The QR whose secret was handed out; only it may complete a `paired`. */
+    private var attempt: PairingUri? = null
+
     sealed interface PairResult {
         data object Saved : PairResult
         data object WrongAgent : PairResult
@@ -23,19 +26,28 @@ class AgentSession(private val store: AgentStore, private var pending: PairingUr
     fun address(): Pair<String, Int>? =
         pending?.let { it.host to it.port } ?: store.load()?.let { it.host to it.port }
 
+    /**
+     * The pairing secret is handed out at most once: whatever happens to that attempt (success,
+     * pairingFailed, wrong agent, network drop) it is consumed, and later calls fall back to the
+     * saved token. The user must scan a fresh QR to try again.
+     */
     @Synchronized
     fun credentials(deviceName: String): Credentials? {
-        pending?.let { return Credentials.Pairing(it.secret, deviceName) }
+        pending?.let {
+            pending = null
+            attempt = it
+            return Credentials.Pairing(it.secret, deviceName)
+        }
         return store.load()?.let { Credentials.Paired(it.token) }
     }
 
     /** Persists the new agent only when the `paired` agentId equals the QR's `fp`. */
     @Synchronized
     fun onPaired(agentId: String, token: ByteArray): PairResult {
-        val p = pending ?: return PairResult.WrongAgent
-        if (agentId != p.agentId) return PairResult.WrongAgent
-        store.save(SavedAgent(agentId, p.host, p.port, token, null))
-        pending = null
+        val a = attempt ?: return PairResult.WrongAgent
+        attempt = null
+        if (agentId != a.agentId) return PairResult.WrongAgent
+        store.save(SavedAgent(agentId, a.host, a.port, token, null))
         return PairResult.Saved
     }
 

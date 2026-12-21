@@ -74,9 +74,10 @@ class AgentStoreTest {
         val store = MemoryAgentStore()
         store.save(agent("OLD"))
         val s = AgentSession(store, uri)
+        assertTrue(s.credentials("Pixel") is Credentials.Pairing)
         assertEquals(AgentSession.PairResult.WrongAgent, s.onPaired("OTHER", ByteArray(32)))
         assertEquals("OLD", store.load()!!.agentId)
-        assertTrue(s.credentials("Pixel") is Credentials.Pairing)
+        assertTrue(s.credentials("Pixel") is Credentials.Paired) // consumed secret never reused
     }
 
     @Test fun welcomeFromDifferentAgentIsRejected() {
@@ -91,5 +92,36 @@ class AgentStoreTest {
     @Test fun noCredentialsWhenNothingSaved() {
         assertNull(AgentSession(MemoryAgentStore(), null).credentials("x"))
         assertNull(AgentSession(MemoryAgentStore(), null).address())
+    }
+
+    @Test fun recreatedAfterSaveUsesPairedToken() {
+        val store = MemoryAgentStore()
+        val first = AgentSession(store, uri)
+        first.credentials("Pixel")
+        first.onPaired("AGENT", ByteArray(32) { 5 })
+        // Recreated activity: the extra is ignored (null pending) and the store has the token.
+        val c = AgentSession(store, null).credentials("Pixel") as Credentials.Paired
+        assertArrayEquals(ByteArray(32) { 5 }, c.token)
+    }
+
+    @Test fun secretIsHandedOutOnlyOnce() {
+        val store = MemoryAgentStore()
+        val s = AgentSession(store, uri)
+        assertEquals("10.0.0.5", s.address()!!.first)
+        assertTrue(s.credentials("Pixel") is Credentials.Pairing)
+        // pairingFailed (or any drop) -> no further Pairing credentials, ever
+        assertNull(s.credentials("Pixel"))
+        store.save(agent("OLD"))
+        assertTrue(s.credentials("Pixel") is Credentials.Paired)
+    }
+
+    @Test fun pairedIsAcceptedOnlyOncePerAttempt() {
+        val store = MemoryAgentStore()
+        val s = AgentSession(store, uri)
+        assertEquals(AgentSession.PairResult.WrongAgent, s.onPaired("AGENT", ByteArray(32))) // no attempt
+        s.credentials("Pixel")
+        assertEquals(AgentSession.PairResult.WrongAgent, s.onPaired("OTHER", ByteArray(32)))
+        assertEquals(AgentSession.PairResult.WrongAgent, s.onPaired("AGENT", ByteArray(32)))
+        assertNull(store.load())
     }
 }

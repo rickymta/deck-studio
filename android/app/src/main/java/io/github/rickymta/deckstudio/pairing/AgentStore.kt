@@ -58,7 +58,7 @@ class PrefsAgentStore(private val prefs: SharedPreferences) : AgentStore {
             .putInt(PORT, a.port)
             .putString(TOKEN, B64.encode(a.token))
             .putString(NAME, a.agentName)
-            .apply()
+            .commit() // synchronous: the token must survive process death right after onPaired
     }
 
     override fun updateAddress(host: String, port: Int) {

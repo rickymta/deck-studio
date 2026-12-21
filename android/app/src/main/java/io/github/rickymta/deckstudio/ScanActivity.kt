@@ -149,12 +149,15 @@ class ScanActivity : Activity(), SurfaceHolder.Callback, Camera.PreviewCallback 
     }
 
     private fun decode(data: ByteArray, w: Int, h: Int) {
+        if (w <= 0 || h <= 0 || data.size < w * h * 3 / 2) return // frame/size mismatch: drop it
         val text = try {
             // The sensor image is landscape; zxing's QR detector is rotation-invariant, so no rotation.
             val src = PlanarYUVLuminanceSource(data, w, h, 0, 0, w, h, false)
             reader.decode(BinaryBitmap(HybridBinarizer(src)), mapOf(DecodeHintType.TRY_HARDER to true)).text
         } catch (_: ReaderException) {
             return
+        } catch (_: RuntimeException) {
+            return // e.g. IllegalArgumentException from a bad crop: never kill the process, drop the frame
         } finally {
             reader.reset()
         }

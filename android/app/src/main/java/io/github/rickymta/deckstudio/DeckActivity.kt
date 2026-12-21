@@ -17,6 +17,7 @@ import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
 import io.github.rickymta.deckstudio.net.DeckConnection
+import io.github.rickymta.deckstudio.net.Credentials
 import io.github.rickymta.deckstudio.pairing.AgentSession
 import io.github.rickymta.deckstudio.pairing.PairingUri
 import io.github.rickymta.deckstudio.pairing.PrefsAgentStore
@@ -40,6 +41,10 @@ class DeckActivity : Activity(), DeckConnection.Listener {
 
     /** Set when the agent identity check fails; shown instead of the generic "Disconnected". */
     @Volatile private var fatal: String? = null
+    private lateinit var reconnectBtn: Button
+
+    /** True while a pairing attempt is in flight / was rejected: Reconnect must not be offered. */
+    @Volatile private var pairingAttempt = false
 
     private val pinger = object : Runnable {
         override fun run() {
@@ -52,7 +57,14 @@ class DeckActivity : Activity(), DeckConnection.Listener {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         val store = PrefsAgentStore(getSharedPreferences(PrefsAgentStore.FILE, MODE_PRIVATE))
-        val pending = intent.getStringExtra(EXTRA_PAIRING)?.let { PairingUri.parse(it) }
+        // The pairing secret is single-use: only the first creation may use the intent extra.
+        // A recreated instance (config change, process death) always has savedInstanceState and
+        // must not re-send a secret that was already consumed.
+        val pending = if (savedInstanceState == null) {
+            intent.getStringExtra(EXTRA_PAIRING)?.let { PairingUri.parse(it) }
+        } else {
+            null
+        }
         session = AgentSession(store, pending)
         buildUi()
         connect()
@@ -97,13 +109,11 @@ class DeckActivity : Activity(), DeckConnection.Listener {
         }
         box.addView(overlayText, wrap())
         val buttons = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        buttons.addView(
-            Button(this).apply {
-                setText(R.string.reconnect)
-                setOnClickListener { connect() }
-            },
-            wrap(),
-        )
+        reconnectBtn = Button(this).apply {
+            setText(R.string.reconnect)
+            setOnClickListener { connect() }
+        }
+        buttons.addView(reconnectBtn, wrap())
         buttons.addView(
             Button(this).apply {
                 setText(R.string.change_address)
@@ -130,6 +140,8 @@ class DeckActivity : Activity(), DeckConnection.Listener {
         }
         val dm = DisplayMetrics().also { windowManager.defaultDisplay.getRealMetrics(it) }
         val credentials = session.credentials(Build.MODEL)
+        pairingAttempt = credentials is Credentials.Pairing
+        reconnectBtn.visibility = View.VISIBLE
         if (credentials == null) {
             showDisconnected(getString(R.string.pairing_required))
             return
@@ -158,12 +170,18 @@ class DeckActivity : Activity(), DeckConnection.Listener {
         if (session.onPaired(agentId, token) == AgentSession.PairResult.WrongAgent) {
             fatal = getString(R.string.wrong_computer)
             conn?.close()
-            runOnUiThread { if (!destroyed) showDisconnected(fatal.orEmpty()) }
+            runOnUiThread {
+                if (destroyed) return@runOnUiThread
+                showDisconnected(fatal.orEmpty())
+                if (pairingAttempt) reconnectBtn.visibility = View.GONE
+            }
         }
     }
 
     override fun onAuthRejected(code: String) = runOnUiThread {
-        if (!destroyed) showDisconnected(getString(R.string.auth_rejected, code))
+        if (destroyed) return@runOnUiThread
+        showDisconnected(getString(R.string.auth_rejected, code))
+        if (pairingAttempt) reconnectBtn.visibility = View.GONE // back to pairing, not a retry
     }
 
     override fun onWelcome(m: Welcome) {
