@@ -1,5 +1,7 @@
 use deckstudio_core::dashboard::SavedPlace;
-use deckstudio_weather::{Backoff, forecast_url, geocode_url, parse_forecast, parse_geocode};
+use deckstudio_weather::{
+    Backoff, build_client, forecast_url, geocode_url, parse_forecast, parse_geocode,
+};
 use std::time::Duration;
 
 const FORECAST: &str = include_str!("fixtures/forecast.json");
@@ -68,6 +70,16 @@ fn bad_json_is_error_not_panic() {
     let mismatched = r#"{"current":{"temperature_2m":1.0,"weather_code":0,"wind_speed_10m":2.0,"is_day":1},
       "daily":{"time":["a","b"],"weather_code":[1],"temperature_2m_max":[3.0],"temperature_2m_min":[0.0]}}"#;
     assert!(parse_forecast(mismatched, &place(), 0).is_err());
+    let null_in_arrays = r#"{"current":{"temperature_2m":1.0,"weather_code":0,"wind_speed_10m":2.0,"is_day":1},
+      "daily":{"time":["a",null],"weather_code":[1,null],"temperature_2m_max":[3.0,null],"temperature_2m_min":[0.0,null]}}"#;
+    assert!(parse_forecast(null_in_arrays, &place(), 0).is_err());
+    let null_time = r#"{"current":{"temperature_2m":1.0,"weather_code":0,"wind_speed_10m":2.0,"is_day":1},
+      "daily":{"time":[null],"weather_code":[1],"temperature_2m_max":[3.0],"temperature_2m_min":[0.0]}}"#;
+    assert!(parse_forecast(null_time, &place(), 0).is_err());
+    let null_current = r#"{"current":{"temperature_2m":null,"weather_code":0,"wind_speed_10m":2.0,"is_day":1},
+      "daily":{"time":["a"],"weather_code":[1],"temperature_2m_max":[3.0],"temperature_2m_min":[0.0]}}"#;
+    assert!(parse_forecast(null_current, &place(), 0).is_err());
+    assert!(parse_geocode(r#"{"results":[null]}"#).is_err());
     assert!(parse_geocode("not json").is_err());
     assert!(parse_geocode(r#"{"results":[{"name":"x"}]}"#).is_err());
 }
@@ -101,10 +113,16 @@ fn urls_encode_query_and_timezone() {
 #[tokio::test]
 #[ignore = "calls the live Open-Meteo API"]
 async fn live_search_hanoi() {
-    let client = reqwest::Client::new();
+    let client = build_client().unwrap();
     let r = deckstudio_weather::search_places(&client, "Hanoi")
         .await
         .unwrap();
     assert!(!r.is_empty());
     println!("{r:?}");
+}
+
+#[tokio::test]
+async fn client_builds_with_ring_provider() {
+    assert!(build_client().is_ok());
+    assert!(build_client().is_ok());
 }

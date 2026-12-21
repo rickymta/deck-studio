@@ -25,6 +25,18 @@ pub struct PlaceCandidate {
     pub timezone: String,
 }
 
+/// Builds the HTTP client used for every Open-Meteo request. TLS runs on rustls with the
+/// pure-Rust `ring` provider (no C toolchain/CMake/NASM needed on Windows), installed here
+/// once for the process; an already-installed provider is kept.
+pub fn build_client() -> Result<reqwest::Client, WeatherError> {
+    // Err means another provider was installed first; that one stays in charge.
+    let _ = rustls::crypto::ring::default_provider().install_default();
+    reqwest::Client::builder()
+        .user_agent(concat!("DeckStudio/", env!("CARGO_PKG_VERSION")))
+        .build()
+        .map_err(|e| WeatherError::Http(e.without_url().to_string()))
+}
+
 /// Percent-encodes everything outside the RFC 3986 unreserved set.
 fn percent_encode(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
