@@ -4,7 +4,7 @@ Turn an old Android phone into a Stream Deck–style macro pad for your Windows 
 computer. The phone is only a touch surface; a Rust/Tauri agent on the computer holds the layout and
 runs the actions.
 
-Status: phase 0–2 implemented (Android app → agent pipeline with tap/hold, QR pairing, encrypted
+Status: phase 0–2 and the swipeable dashboard slides implemented (Android app → agent pipeline with tap/hold, QR pairing, encrypted
 session, auto-reconnect, tray agent); on-device hardware checks are still pending. See [docs/roadmap.md](docs/roadmap.md) and the
 [design](docs/superpowers/specs/2026-12-20-deckstudio-design.md).
 
@@ -55,3 +55,23 @@ Notes on the agent:
 - Protocol v2 is not compatible with phase 1: after upgrading, the phone app must be **paired again**
   (a real v1 hello, which has no `nonceC`, gets `unsupportedProtocol`; covered by
   `literal_phase1_hello_gets_unsupported_protocol_and_close`).
+
+## Dashboard (slides)
+
+The phone shows up to four slides you swipe between (page dots at the bottom): **Overview** and **Details**
+(CPU, GPU, RAM, disks, network, temperatures, one hour of history), the button **deck**, and **Agenda** (clock,
+weather, month calendar, to-do list). A swipe has to travel at least 48 dp sideways; a button under the finger is
+cancelled, and while a `hold` button is held the slide never changes.
+
+- In the desktop window open the **Dashboard** tab to pick the city, manage the to-do list, and turn slides on/off or
+  reorder them (at least one slide always stays on). Changes reach every connected phone at once, and ticking an item on a
+  phone updates the desktop and the other phones.
+- Settings, the to-do list and the slide order live in `dashboard.json` next to `devices.json` (same config folder). It is
+  written atomically; if it is corrupt the UI reports the error and the file is never overwritten.
+- Live numbers are sent once a second, only to phones that are on the Overview or Details slide; the agent keeps a
+  60 min history (720 points × 5 s) that is sent when a phone opens one of those slides. Sensors that cannot be read
+  (no NVIDIA GPU, no CPU temperature, no disk) show "—".
+- Weather comes from [Open-Meteo](https://open-meteo.com) (no API key). The agent sends HTTPS requests to Open-Meteo containing the saved city's coordinates and timezone for the forecast, and the
+  name you type (plus the UI language) when you search for a city. It refreshes every 15 min and when the city changes, keeps the last data when a refresh fails, and retries after 1 min
+  (doubling up to 15 min). Units are °C and km/h; the forecast is the 5 days starting tomorrow.
+- Verification: [docs/verification/2026-12-21-slides.md](docs/verification/2026-12-21-slides.md).

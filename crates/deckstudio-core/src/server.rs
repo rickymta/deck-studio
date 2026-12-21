@@ -32,13 +32,19 @@ use crate::crypto::{
     FrameCipher, Key32, SessionKeys, b64d, b64d_array, b64e, random_bytes, session_keys,
     verify_auth_mac,
 };
+use crate::dashboard::DashboardStore;
 use crate::devices::{DeviceStore, PairedDevice, StoreError};
-use crate::dispatcher::{DeviceSession, DispatchError, Dispatcher};
+use crate::dispatcher::{DeviceSession, Dispatcher};
+use crate::history::History;
 use crate::input::InputBackend;
 use crate::layout::Page;
 use crate::netfilter::is_lan_peer;
 use crate::pairing::PairingManager;
-use crate::protocol::{ClientMessage, ErrorCode, PROTOCOL_VERSION, ServerMessage};
+use crate::protocol::{ClientMessage, ErrorCode, PROTOCOL_VERSION, ServerMessage, WeatherMessage};
+use crate::push::Mailbox;
+
+mod publish;
+mod session;
 
 const DEFAULT_HELLO_TIMEOUT: Duration = Duration::from_secs(5);
 /// Clients ping every 2 s, so 6 s means three missed pings.
@@ -57,11 +63,17 @@ pub enum AgentEvent {
     Revoked(String),
 }
 
-/// Live sessions per device, each with a token that revokes it.
+/// One live session: the token that revokes it and its mailbox for server pushes.
+struct SessionEntry {
+    cancel: CancellationToken,
+    mailbox: Arc<Mailbox>,
+}
+
+/// Live sessions per device.
 #[derive(Default)]
 struct Registry {
     next_id: u64,
-    by_device: HashMap<String, HashMap<u64, CancellationToken>>,
+    by_device: HashMap<String, HashMap<u64, SessionEntry>>,
 }
 
 /// Shared agent state: one clone per connection.
@@ -71,6 +83,9 @@ pub struct AgentState {
     dispatcher: Arc<Dispatcher>,
     devices: Arc<DeviceStore>,
     pairing: Arc<PairingManager>,
+    dashboard: Arc<DashboardStore>,
+    history: Arc<Mutex<History>>,
+    weather: Arc<Mutex<Option<WeatherMessage>>>,
     agent_name: String,
     agent_version: String,
     hello_timeout: Duration,
@@ -87,6 +102,7 @@ impl AgentState {
         backend: Arc<dyn InputBackend>,
         devices: Arc<DeviceStore>,
         pairing: Arc<PairingManager>,
+        dashboard: Arc<DashboardStore>,
         agent_name: String,
         agent_version: String,
     ) -> Self {
@@ -95,6 +111,9 @@ impl AgentState {
             page,
             devices,
             pairing,
+            dashboard,
+            history: Arc::new(Mutex::new(History::new())),
+            weather: Arc::new(Mutex::new(None)),
             agent_name,
             agent_version,
             hello_timeout: DEFAULT_HELLO_TIMEOUT,
@@ -135,6 +154,10 @@ impl AgentState {
         &self.pairing
     }
 
+    pub fn dashboard(&self) -> &Arc<DashboardStore> {
+        &self.dashboard
+    }
+
     /// Ids of devices that currently have at least one live session (sorted).
     pub fn connected_devices(&self) -> Vec<String> {
         let mut ids: Vec<String> = self
@@ -173,11 +196,16 @@ impl AgentState {
             .registry()
             .by_device
             .values()
-            .flat_map(|m| m.values().cloned())
+            .flat_map(|m| m.values().map(|e| e.cancel.clone()))
             .collect();
         for token in tokens {
             token.cancel();
         }
+    }
+
+    /// Whether [`shutdown`](Self::shutdown) has been called; background tasks stop on it.
+    pub fn is_shutting_down(&self) -> bool {
+        self.shutting_down.load(Ordering::SeqCst)
     }
 
     fn emit(&self, event: AgentEvent) {
@@ -196,7 +224,7 @@ impl AgentState {
             .registry()
             .by_device
             .get(device_id)
-            .map(|m| m.values().cloned().collect())
+            .map(|m| m.values().map(|e| e.cancel.clone()).collect())
             .unwrap_or_default();
         for token in tokens {
             token.cancel();
@@ -610,6 +638,7 @@ struct ActiveSession<'a> {
     device_id: String,
     id: u64,
     cancel: CancellationToken,
+    mailbox: Arc<Mailbox>,
     session: DeviceSession,
 }
 
@@ -618,6 +647,7 @@ impl<'a> ActiveSession<'a> {
     /// paired with the same token (a revoke or re-pair may have happened mid-handshake).
     fn register(state: &'a AgentState, device_id: &str, token: &Key32) -> Option<Self> {
         let cancel = CancellationToken::new();
+        let mailbox = Arc::new(Mailbox::default());
         let id = {
             let mut reg = state.registry();
             reg.next_id += 1;
@@ -625,7 +655,13 @@ impl<'a> ActiveSession<'a> {
             reg.by_device
                 .entry(device_id.to_owned())
                 .or_default()
-                .insert(id, cancel.clone());
+                .insert(
+                    id,
+                    SessionEntry {
+                        cancel: cancel.clone(),
+                        mailbox: mailbox.clone(),
+                    },
+                );
             id
         };
         // A shutdown that started before the insert above would have missed this token.
@@ -646,6 +682,7 @@ impl<'a> ActiveSession<'a> {
             device_id: device_id.to_owned(),
             id,
             cancel,
+            mailbox,
             session: DeviceSession::default(),
         })
     }
@@ -688,6 +725,7 @@ async fn encrypted_phase<I, O>(
         tracing::warn!("cannot record last-seen time: {e}");
     }
     let cancel = active.cancel.clone();
+    let mailbox = active.mailbox.clone();
     let mut channel = Channel {
         rx: FrameCipher::new(auth.keys.c2s),
         tx: FrameCipher::new(auth.keys.s2c),
@@ -698,7 +736,7 @@ async fn encrypted_phase<I, O>(
         () = cancel.cancelled() => {
             tracing::info!("device {} revoked; closing its session", auth.device_id);
         }
-        () = session_loop(state, &cancel, &auth.device_id, &mut active.session, &mut channel, incoming, outgoing) => {}
+        () = session::session_loop(state, &cancel, &mailbox, &auth.device_id, &mut active.session, &mut channel, incoming, outgoing) => {}
     }
     // `active` drops here: keys released, session unregistered.
 }
@@ -708,93 +746,4 @@ struct Channel {
     rx: FrameCipher,
     /// Agent → phone.
     tx: FrameCipher,
-}
-
-async fn session_loop<I, O>(
-    state: &AgentState,
-    cancel: &CancellationToken,
-    device_id: &str,
-    session: &mut DeviceSession,
-    channel: &mut Channel,
-    incoming: &mut I,
-    outgoing: &mut O,
-) where
-    I: Stream<Item = Incoming> + Unpin,
-    O: Sink<Outgoing> + Unpin,
-{
-    if cancel.is_cancelled() {
-        return;
-    }
-    let welcome = ServerMessage::Welcome {
-        agent_name: state.agent_name.clone(),
-        agent_version: state.agent_version.clone(),
-        agent_id: state.devices.agent_id(),
-    };
-    let layout = ServerMessage::Layout(state.page.to_message());
-    if !send_encrypted(state, &mut channel.tx, outgoing, &welcome).await
-        || !send_encrypted(state, &mut channel.tx, outgoing, &layout).await
-    {
-        return;
-    }
-    // A silent peer (no FIN, e.g. Wi-Fi dropped) is treated as closed.
-    while let Ok(Some(frame)) = tokio::time::timeout(state.idle_timeout, incoming.next()).await {
-        let bytes = match frame {
-            Incoming::Closed => return,
-            Incoming::Text(_) => {
-                tracing::warn!("device {device_id}: text frame in encrypted phase; closing");
-                return;
-            }
-            Incoming::Binary(bytes) => bytes,
-        };
-        // Replayed, reordered, truncated or tampered frames all fail here and end the session.
-        let plain = match channel.rx.open(&bytes) {
-            Ok(plain) => plain,
-            Err(e) => {
-                tracing::warn!("device {device_id}: bad encrypted frame ({e}); closing");
-                return;
-            }
-        };
-        // Revoked while frames were buffered: do not act on them.
-        if cancel.is_cancelled() {
-            return;
-        }
-        let reply = match serde_json::from_slice::<ClientMessage>(&plain) {
-            Err(e) => Some(error(
-                ErrorCode::BadMessage,
-                &format!("invalid message: {e}"),
-            )),
-            Ok(msg) => handle_message(state, session, msg),
-        };
-        if let Some(reply) = reply
-            && !send_encrypted(state, &mut channel.tx, outgoing, &reply).await
-        {
-            return;
-        }
-    }
-}
-
-fn handle_message(
-    state: &AgentState,
-    session: &mut DeviceSession,
-    msg: ClientMessage,
-) -> Option<ServerMessage> {
-    let result = match msg {
-        ClientMessage::Hello { .. } | ClientMessage::Pair { .. } | ClientMessage::Auth { .. } => {
-            return Some(error(ErrorCode::BadMessage, "already greeted"));
-        }
-        ClientMessage::Ping { t } => return Some(ServerMessage::Pong { t }),
-        ClientMessage::Press { button_id } => state.dispatcher.press(session, &button_id),
-        ClientMessage::Release { button_id } => state.dispatcher.release(session, &button_id),
-    };
-    match result {
-        Ok(()) => None,
-        Err(DispatchError::UnknownButton(id)) => Some(error(
-            ErrorCode::UnknownButton,
-            &format!("unknown button `{id}`"),
-        )),
-        Err(DispatchError::Input(e)) => {
-            tracing::warn!("input backend error: {e}");
-            None
-        }
-    }
 }

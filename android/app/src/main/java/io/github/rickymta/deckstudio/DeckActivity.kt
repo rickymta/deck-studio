@@ -7,6 +7,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.text.TextUtils
 import android.util.DisplayMetrics
 import android.view.Gravity
 import android.view.View
@@ -26,9 +27,19 @@ import io.github.rickymta.deckstudio.pairing.AgentStore
 import io.github.rickymta.deckstudio.pairing.AgentSession
 import io.github.rickymta.deckstudio.pairing.PairingUri
 import io.github.rickymta.deckstudio.pairing.PrefsAgentStore
+import io.github.rickymta.deckstudio.protocol.Agenda
 import io.github.rickymta.deckstudio.protocol.Layout
 import io.github.rickymta.deckstudio.protocol.Screen
+import io.github.rickymta.deckstudio.protocol.Slides
+import io.github.rickymta.deckstudio.protocol.Stats
+import io.github.rickymta.deckstudio.protocol.StatsHistory
+import io.github.rickymta.deckstudio.protocol.Weather
 import io.github.rickymta.deckstudio.protocol.Welcome
+import io.github.rickymta.deckstudio.slides.AgendaSlide
+import io.github.rickymta.deckstudio.slides.DetailsSlide
+import io.github.rickymta.deckstudio.slides.OverviewSlide
+import io.github.rickymta.deckstudio.slides.SlidePager
+import io.github.rickymta.deckstudio.slides.StatsBuffer
 import io.github.rickymta.deckstudio.ui.DeckGridView
 import java.util.concurrent.TimeUnit
 import okhttp3.OkHttpClient
@@ -44,6 +55,15 @@ class DeckActivity : Activity() {
     private lateinit var loop: ReconnectLoop
     private lateinit var store: AgentStore
     private lateinit var grid: DeckGridView
+    private lateinit var pager: SlidePager
+    private lateinit var overview: OverviewSlide
+    private lateinit var details: DetailsSlide
+    private lateinit var agenda: AgendaSlide
+    private val statsBuffer = StatsBuffer()
+    private var lastStats: Stats? = null
+
+    /** Whether the agent currently streams `stats` to us (our last subscribe). Main thread. */
+    private var subscribed = false
     private lateinit var latency: TextView
     private lateinit var overlay: View
     private lateinit var overlayText: TextView
@@ -129,6 +149,30 @@ class DeckActivity : Activity() {
             if (current()) latency.text = getString(R.string.server_error, code, message)
         }
 
+        override fun onSlides(m: Slides) = runOnUiThread { if (current()) applySlides(m.order) }
+
+        override fun onStatsHistory(m: StatsHistory) = runOnUiThread {
+            if (current()) {
+                if (m.intervalMs > 0) statsBuffer.intervalMs = m.intervalMs
+                statsBuffer.seed(m.points)
+                refreshSlide()
+            }
+        }
+
+        override fun onStats(m: Stats) = runOnUiThread {
+            if (current()) {
+                lastStats = m
+                statsBuffer.addSampled(StatsBuffer.pointOf(m))
+                refreshSlide()
+            }
+        }
+
+        override fun onWeather(m: Weather) = runOnUiThread { if (current()) agenda.setWeather(m) }
+
+        override fun onWeatherClear() = runOnUiThread { if (current()) agenda.setWeather(null) }
+
+        override fun onAgenda(m: Agenda) = runOnUiThread { if (current()) agenda.setAgenda(m) }
+
         override fun onClosed(reason: String) = runOnUiThread { if (current()) handleClosed() }
     }
 
@@ -157,17 +201,25 @@ class DeckActivity : Activity() {
             null
         }
         session = AgentSession(store, pending)
-        buildUi()
+        buildUi(savedInstanceState?.getString(STATE_SLIDE)
+            ?: getSharedPreferences(UI_PREFS, MODE_PRIVATE).getString(KEY_SLIDE, null))
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        pager.remembered()?.let { outState.putString(STATE_SLIDE, it) }
     }
 
     override fun onResume() {
         super.onResume()
         paused = false
+        agenda.setActive(true)
         if (terminal) return
         if (live) {
             if (welcomed) {
                 handler.removeCallbacks(pinger)
                 handler.post(pinger)
+                syncSubscription()
             }
         } else {
             connect()
@@ -176,6 +228,8 @@ class DeckActivity : Activity() {
 
     override fun onPause() {
         paused = true
+        agenda.setActive(false)
+        syncSubscription() // stats off while backgrounded
         loop.cancel()
         handler.removeCallbacks(pinger)
         // Cheap stuck-key guard: a finger can be lifted while we are backgrounded.
@@ -183,28 +237,54 @@ class DeckActivity : Activity() {
         super.onPause()
     }
 
-    private fun buildUi() {
+    private fun buildUi(restoreSlide: String?) {
         val root = FrameLayout(this)
         root.setBackgroundColor(Color.BLACK)
 
         grid = DeckGridView(this)
         grid.onButtonPress = { conn?.press(it) }
         grid.onButtonRelease = { conn?.release(it) }
-        root.addView(grid, match())
+        grid.onButtonCancel = { conn?.cancel(it) }
+        overview = OverviewSlide(this)
+        details = DetailsSlide(this)
+        agenda = AgendaSlide(this).apply {
+            canToggle = { welcomed && conn != null }
+            onToggle = { id, done -> conn?.todoSet(id, done) }
+        }
+        pager = SlidePager(this).apply {
+            onSwipeStart = { grid.cancelForSwipe() }
+            isHolding = { grid.holdingHold() }
+            prefer(restoreSlide)
+            onSlideChanged = { id ->
+                getSharedPreferences(UI_PREFS, MODE_PRIVATE).edit().putString(KEY_SLIDE, id).apply()
+                syncSubscription()
+                refreshSlide()
+            }
+            setSlides(listOf(SLIDE_DECK), placeholder = true, viewFor = ::viewFor)
+        }
+        root.addView(pager, match())
 
+        // Bottom-left, level with the page dots: inside the strip every slide reserves for them,
+        // so it never covers a card or the "updated N h ago" warning. Capped at the left half
+        // (minus the dots' half-width) so a long server error cannot run under the dots.
         latency = TextView(this).apply {
-            setTextColor(Color.LTGRAY)
-            setBackgroundColor(0x99000000.toInt())
-            textSize = 12f
-            setPadding(dp(8), dp(4), dp(8), dp(4))
+            setTextColor(0xFF8A93A6.toInt())
+            textSize = 11f
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+            includeFontPadding = false
+            maxWidth = resources.displayMetrics.widthPixels / 2 - dp(40)
         }
         root.addView(
             latency,
             FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT,
-                Gravity.TOP or Gravity.END,
-            ),
+                Gravity.BOTTOM or Gravity.START,
+            ).apply {
+                leftMargin = dp(14)
+                bottomMargin = dp(3)
+            },
         )
 
         val box = LinearLayout(this).apply {
@@ -235,6 +315,43 @@ class DeckActivity : Activity() {
         setContentView(root)
     }
 
+    private fun viewFor(id: String): View = when (id) {
+        SLIDE_OVERVIEW -> overview
+        SLIDE_DETAILS -> details
+        SLIDE_AGENDA -> agenda
+        else -> grid
+    }
+
+    /** `slides` from the agent; none known (or none sent) → the deck. */
+    private fun applySlides(order: List<String>) {
+        val known = order.filter { it == SLIDE_OVERVIEW || it == SLIDE_DETAILS || it == SLIDE_DECK || it == SLIDE_AGENDA }.distinct()
+        pager.setSlides(known.ifEmpty { listOf(SLIDE_DECK) }, viewFor = ::viewFor)
+        syncSubscription()
+        refreshSlide()
+    }
+
+    private fun wantsStats() = !paused && pager.current().let { it == SLIDE_OVERVIEW || it == SLIDE_DETAILS }
+
+    /** subscribe(true) only on a stats slide while resumed; false on leaving it or on pause. */
+    private fun syncSubscription() {
+        val c = conn ?: return
+        if (!welcomed) return
+        val want = wantsStats()
+        if (want != subscribed) {
+            subscribed = want
+            c.subscribe(want)
+        }
+    }
+
+    /** Pushes the newest data into the slide on screen (the hidden one is updated when shown). */
+    private fun refreshSlide() {
+        val s = lastStats
+        when (pager.current()) {
+            SLIDE_OVERVIEW -> if (s != null) overview.update(s, statsBuffer) else overview.setBuffer(statsBuffer)
+            SLIDE_DETAILS -> if (s != null) details.update(s, statsBuffer) else details.setBuffer(statsBuffer)
+        }
+    }
+
     @Suppress("DEPRECATION") // getRealMetrics: Display API for API 21 compatibility
     private fun connect() {
         loop.cancel()
@@ -244,7 +361,15 @@ class DeckActivity : Activity() {
         conn = null
         live = false
         welcomed = false
+        subscribed = false
         pairSaved = false
+        lastStats = null // the previous session's numbers must not flash
+        statsBuffer.clear()
+        overview.clear()
+        details.clear()
+        agenda.setWeather(null)
+        agenda.setAgenda(Agenda(emptyList()))
+        refreshSlide()
         latency.text = ""
         if (policy.failures() == 0) overlay.visibility = View.GONE
         val (host, port) = session.address() ?: run {
@@ -278,6 +403,8 @@ class DeckActivity : Activity() {
 
     private fun onWelcomeUi() {
         welcomed = true
+        subscribed = false // a fresh session starts unsubscribed
+        syncSubscription()
         policy.onConnected()
         overlay.visibility = View.GONE
         handler.removeCallbacks(pinger)
@@ -289,6 +416,7 @@ class DeckActivity : Activity() {
         live = false
         val wasWelcomed = welcomed
         welcomed = false
+        subscribed = false
         conn = null
         handler.removeCallbacks(pinger)
         grid.cancelAll()
@@ -383,5 +511,12 @@ class DeckActivity : Activity() {
     companion object {
         const val EXTRA_PAIRING = "pairing"
         private const val PING_MS = 2000L
+        private const val UI_PREFS = "deckstudio_ui"
+        private const val KEY_SLIDE = "slide"
+        private const val STATE_SLIDE = "slide"
+        private const val SLIDE_OVERVIEW = "overview"
+        private const val SLIDE_DETAILS = "details"
+        private const val SLIDE_DECK = "deck"
+        private const val SLIDE_AGENDA = "agenda"
     }
 }

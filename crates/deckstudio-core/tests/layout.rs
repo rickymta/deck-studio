@@ -21,11 +21,12 @@ fn to_message_keeps_slots_and_hides_actions() {
             slot: 5,
             label: "Talk".into(),
             bg: "#B91C1C".into(),
-            fg: "#FFFFFF".into()
+            fg: "#FFFFFF".into(),
+            mode: ButtonMode::Hold,
         }
     );
     let v = serde_json::to_value(&m).unwrap();
-    assert!(v["buttons"][0].get("action").is_none() && v["buttons"][0].get("mode").is_none());
+    assert!(v["buttons"][0].get("action").is_none() && v["buttons"][5]["mode"] == "hold");
 }
 
 #[test]

@@ -78,6 +78,23 @@ impl Dispatcher {
         Ok(())
     }
 
+    /// Drops a press that turned out to be a swipe: a tap button runs nothing, a hold button
+    /// releases its key. Unknown or idle buttons are ignored.
+    pub fn cancel(&self, s: &mut DeviceSession, button_id: &str) {
+        let Some(button) = self.page.button(button_id) else {
+            return;
+        };
+        if !s.pressed.remove(&button.id) {
+            return;
+        }
+        if let Some(i) = s.held.iter().position(|(id, _)| *id == button.id) {
+            let (_, chord) = s.held.remove(i);
+            if let Err(e) = self.release_chord(&chord) {
+                tracing::warn!("cancel: releasing held chord for `{button_id}` failed: {e}");
+            }
+        }
+    }
+
     /// Lets go of every held chord and forgets all pressed buttons (best effort).
     pub fn release_all(&self, s: &mut DeviceSession) {
         // Most recently pressed chord first. Modifiers shared by two held chords are not

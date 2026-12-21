@@ -1,0 +1,20 @@
+[package]
+name = "deckstudio-sensors"
+description = "DeckStudio hardware sensors (CPU, GPU, RAM, disk, network) and stats history"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+deckstudio-core.workspace = true
+nvml-wrapper.workspace = true
+sysinfo.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true

@@ -6,12 +6,17 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 use deckstudio_core::crypto::{Key32, Nonce16, b64e, random_bytes};
+use deckstudio_core::dashboard::DashboardStore;
+use deckstudio_core::dashboard::SlideSetting;
 use deckstudio_core::devices::DeviceStore;
 use deckstudio_core::input::{InputBackend, InputError, InputEvent, RecordingBackend};
 use deckstudio_core::keys::Key;
 use deckstudio_core::layout::default_page;
 use deckstudio_core::pairing::PairingManager;
-use deckstudio_core::protocol::{ClientMessage, ErrorCode, ServerMessage};
+use deckstudio_core::protocol::{
+    ClientMessage, CpuStats, ErrorCode, NetStats, RamStats, ServerMessage, SlideId, StatsPoint,
+    StatsSnapshot, WeatherDay, WeatherMessage, WeatherNow, WeatherPlace,
+};
 use deckstudio_core::server::{AgentEvent, AgentState, BindError, bind, router, serve};
 use futures_util::SinkExt;
 use tokio_tungstenite::tungstenite::Message;
@@ -57,6 +62,7 @@ async fn start_with_backend(
         input,
         devices,
         Arc::new(PairingManager::new()),
+        Arc::new(DashboardStore::in_memory()),
         "TEST-PC".into(),
         "0.0.0-test".into(),
     )
@@ -208,6 +214,22 @@ async fn press_release_types_chord() {
             InputEvent::Up(Key::Ctrl),
         ]
     );
+}
+
+#[tokio::test]
+async fn cancel_message_over_session_runs_nothing() {
+    let h = start().await;
+    let (_, mut session) = h.login("dev1").await;
+    session.send(&press("copy")).await;
+    session
+        .send(&ClientMessage::Cancel {
+            button_id: "copy".into(),
+        })
+        .await;
+    session.send(&release("copy")).await;
+    session.send(&ClientMessage::Ping { t: 5 }).await; // barrier: next reply must be the pong, no error
+    assert_eq!(session.recv().await, ServerMessage::Pong { t: 5 });
+    assert!(h.backend.events().is_empty());
 }
 
 #[tokio::test]
@@ -964,4 +986,269 @@ async fn non_lan_peer_gets_403_before_upgrade() {
         .await
         .unwrap();
     assert_ne!(response.status(), StatusCode::FORBIDDEN);
+}
+
+// ---- Task 6: pushes -------------------------------------------------------------------
+
+const QUIET: Duration = Duration::from_millis(150);
+
+fn snap(t: u64) -> StatsSnapshot {
+    StatsSnapshot {
+        t,
+        cpu: CpuStats {
+            name: "cpu".into(),
+            load_pct: Some(10.0),
+            clock_mhz: None,
+            temp_c: None,
+            power_w: None,
+            voltage_v: None,
+            core_load_pct: vec![],
+        },
+        gpu: None,
+        ram: RamStats {
+            used_mb: 1,
+            total_mb: 2,
+        },
+        disks: vec![],
+        net: NetStats {
+            down_bps: 0,
+            up_bps: 0,
+        },
+    }
+}
+
+fn point(t: u64) -> StatsPoint {
+    StatsPoint::from_snapshot(&snap(t))
+}
+
+fn weather(temp: f32) -> WeatherMessage {
+    WeatherMessage {
+        place: WeatherPlace {
+            name: "Hanoi".into(),
+            country: "VN".into(),
+        },
+        current: WeatherNow {
+            temp_c: temp,
+            code: 1,
+            wind_kmh: 3.0,
+            is_day: true,
+        },
+        daily: vec![WeatherDay {
+            date: "2026-12-22".into(),
+            code: 2,
+            max_c: 20.0,
+            min_c: 15.0,
+        }],
+        updated_at: 1,
+    }
+}
+
+async fn subscribe(s: &mut Session, on: bool) {
+    s.send(&ClientMessage::Subscribe { stats: on }).await;
+}
+
+#[tokio::test]
+async fn after_layout_session_gets_slides_weather_agenda() {
+    let h = start().await;
+    let todo = h.state.dashboard().add_todo("Buy milk", "", None).unwrap();
+    h.state.publish_weather(weather(21.0));
+    let phone = h.pair_phone("dev1").await;
+    let mut s = phone.authenticate(connect(&h.url).await).await;
+    let (welcome, layout) = s.read_welcome_and_layout().await;
+    assert!(matches!(welcome, ServerMessage::Welcome { .. }));
+    assert!(matches!(layout, ServerMessage::Layout(_)));
+    assert_eq!(
+        s.recv().await,
+        ServerMessage::Slides {
+            order: vec![
+                SlideId::Overview,
+                SlideId::Details,
+                SlideId::Deck,
+                SlideId::Agenda
+            ]
+        }
+    );
+    assert_eq!(s.recv().await, ServerMessage::Weather(weather(21.0)));
+    assert_eq!(s.recv().await, ServerMessage::Agenda { todos: vec![todo] });
+    s.expect_silence(QUIET).await;
+}
+
+#[tokio::test]
+async fn no_weather_until_published_then_pushed() {
+    let h = start().await;
+    let (_p, mut s) = h.login("dev1").await;
+    s.expect_silence(QUIET).await;
+    h.state.publish_weather(weather(5.0));
+    assert_eq!(s.recv().await, ServerMessage::Weather(weather(5.0)));
+}
+
+#[tokio::test]
+async fn clear_weather_reaches_live_sessions_and_new_ones_get_none() {
+    let h = start().await;
+    let (_p, mut s) = h.login("dev1").await;
+    h.state.publish_weather(weather(5.0));
+    assert_eq!(s.recv().await, ServerMessage::Weather(weather(5.0)));
+    h.state.clear_weather();
+    assert_eq!(s.recv().await, ServerMessage::WeatherClear {});
+    assert!(h.state.latest_weather().is_none());
+    // A phone that connects afterwards sees no weather at all.
+    let (_q, mut t) = h.login("dev2").await;
+    t.expect_silence(QUIET).await;
+}
+
+#[tokio::test]
+async fn stats_only_to_subscribed_sessions() {
+    let h = start().await;
+    let (_a, mut a) = h.login("dev1").await;
+    let (_b, mut b) = h.login("dev2").await;
+    assert_eq!(h.state.stats_subscribers(), 0);
+    subscribe(&mut a, true).await;
+    assert!(matches!(a.recv().await, ServerMessage::StatsHistory { .. }));
+    assert_eq!(h.state.stats_subscribers(), 1);
+    h.state.publish_stats(snap(7));
+    assert_eq!(a.recv().await, ServerMessage::Stats(snap(7)));
+    b.expect_silence(QUIET).await;
+    // Unsubscribing stops them; dropping the session unregisters it.
+    subscribe(&mut a, false).await;
+    eventually(|| h.state.stats_subscribers() == 0).await;
+    h.state.publish_stats(snap(8));
+    a.expect_silence(QUIET).await;
+    subscribe(&mut b, true).await;
+    assert!(matches!(b.recv().await, ServerMessage::StatsHistory { .. }));
+    assert_eq!(h.state.stats_subscribers(), 1);
+    drop(b);
+    eventually(|| h.state.stats_subscribers() == 0).await;
+}
+
+#[tokio::test]
+async fn subscribe_sends_history_once() {
+    let h = start().await;
+    h.state.push_history(point(1));
+    h.state.push_history(point(2));
+    let (_p, mut s) = h.login("dev1").await;
+    subscribe(&mut s, true).await;
+    match s.recv().await {
+        ServerMessage::StatsHistory {
+            interval_ms,
+            points,
+        } => {
+            assert_eq!(interval_ms, 5000);
+            assert_eq!(points, vec![point(1), point(2)]);
+        }
+        other => panic!("expected statsHistory, got {other:?}"),
+    }
+    // Repeating the subscribe sends no second history.
+    subscribe(&mut s, true).await;
+    s.expect_silence(QUIET).await;
+    // Off then on again is a new transition.
+    subscribe(&mut s, false).await;
+    subscribe(&mut s, true).await;
+    assert!(matches!(s.recv().await, ServerMessage::StatsHistory { .. }));
+}
+
+#[tokio::test]
+async fn todo_set_broadcasts_agenda_to_all_sessions() {
+    let h = start().await;
+    let todo = h.state.dashboard().add_todo("Task", "", None).unwrap();
+    let (_a, mut a) = h.login("dev1").await;
+    let (_b, mut b) = h.login("dev2").await;
+    a.send(&ClientMessage::TodoSet {
+        id: todo.id.clone(),
+        done: true,
+    })
+    .await;
+    for s in [&mut a, &mut b] {
+        match s.recv().await {
+            ServerMessage::Agenda { todos } => {
+                assert_eq!(todos.len(), 1);
+                assert!(todos[0].done);
+            }
+            other => panic!("expected agenda, got {other:?}"),
+        }
+    }
+    a.expect_silence(QUIET).await; // exactly one agenda for the sender
+    assert!(h.state.dashboard().todos()[0].done);
+}
+
+#[tokio::test]
+async fn todo_set_unknown_id_is_bad_message_and_keeps_session() {
+    let h = start().await;
+    let (_p, mut s) = h.login("dev1").await;
+    s.send(&ClientMessage::TodoSet {
+        id: "nope".into(),
+        done: true,
+    })
+    .await;
+    match s.recv().await {
+        ServerMessage::Error { code, .. } => assert_eq!(code, ErrorCode::BadMessage),
+        other => panic!("expected error, got {other:?}"),
+    }
+    // The phone ticked optimistically: the current agenda follows so it can revert.
+    assert_eq!(s.recv().await, ServerMessage::Agenda { todos: vec![] });
+    s.send(&ClientMessage::Ping { t: 9 }).await;
+    assert_eq!(s.recv().await, ServerMessage::Pong { t: 9 });
+    assert_eq!(h.state.connected(), 1);
+}
+
+#[tokio::test]
+async fn slides_change_is_pushed() {
+    let h = start().await;
+    let (_p, mut s) = h.login("dev1").await;
+    let mut slides = h.state.dashboard().slides();
+    slides[1].enabled = false;
+    let slides: Vec<SlideSetting> = slides;
+    h.state.dashboard().set_slides(slides).unwrap();
+    assert_eq!(
+        s.recv().await,
+        ServerMessage::Slides {
+            order: vec![SlideId::Overview, SlideId::Deck, SlideId::Agenda]
+        }
+    );
+}
+
+#[tokio::test]
+async fn slow_reader_does_not_block_stats() {
+    let h = start_with(|s| s.with_idle_timeout(Duration::from_secs(30))).await;
+    let (_slow_p, slow) = h.login("slow").await; // never reads again
+    let (_p, mut fast) = h.login("fast").await;
+    let mut slow = slow;
+    subscribe(&mut slow, true).await;
+    subscribe(&mut fast, true).await;
+    assert!(matches!(
+        fast.recv().await,
+        ServerMessage::StatsHistory { .. }
+    ));
+    let started = Instant::now();
+    for t in 0..5000 {
+        h.state.publish_stats(snap(t));
+        if t % 50 == 0 {
+            // let the fast reader keep up
+            tokio::task::yield_now().await;
+        }
+    }
+    assert!(
+        started.elapsed() < Duration::from_secs(2),
+        "publish_stats blocked"
+    );
+    // The fast phone still gets the newest snapshot.
+    let mut last = 0;
+    while let Some(m) = fast.try_recv(QUIET).await {
+        if let ServerMessage::Stats(s) = m {
+            last = s.t;
+        }
+    }
+    assert_eq!(last, 4999);
+    drop(slow);
+}
+
+#[tokio::test]
+async fn revoked_session_gets_no_pushes() {
+    let h = start().await;
+    let (_p, mut s) = h.login("dev1").await;
+    subscribe(&mut s, true).await;
+    assert!(matches!(s.recv().await, ServerMessage::StatsHistory { .. }));
+    h.state.revoke_device("dev1").unwrap();
+    h.state.publish_stats(snap(1));
+    h.state.publish_weather(weather(1.0));
+    s.expect_closed().await;
 }

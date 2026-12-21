@@ -34,15 +34,24 @@ Sizes:
 | phone → agent | `auth` | `mac` | Answer to `challenge` |
 | phone → agent | `press` | `buttonId` | Finger down on a button |
 | phone → agent | `release` | `buttonId` | Finger up on the same button that was pressed |
+| phone → agent | `cancel` | `buttonId` | The finger on that button turned out to be a swipe: drop that press (encrypted phase only) |
+| phone → agent | `subscribe` | `stats` (bool) | Start/stop `stats` pushes for this session (encrypted phase only) |
+| phone → agent | `todoSet` | `id`, `done` | Mark a to-do done/undone (encrypted phase only) |
 | phone → agent | `ping` | `t` | Latency probe |
 | agent → phone | `paired` | `agentId` | `pair` accepted; the phone now derives the token |
 | agent → phone | `challenge` | `nonceS` | Reply to `hello` |
 | agent → phone | `welcome` | `agentName`, `agentVersion`, `agentId` | `auth` accepted; first encrypted frame |
-| agent → phone | `layout` | `pageId`, `rows`, `cols`, `buttons[]` | Grid to render |
+| agent → phone | `layout` | `pageId`, `rows`, `cols`, `buttons[]` (`id`, `slot`, `label`, `bg`, `fg`, `mode` = `"tap"` \| `"hold"`) | Grid to render |
+| agent → phone | `slides` | `order[]` of `overview`, `details`, `deck`, `agenda` (enabled slides only, in order) | After `layout`; whenever the user changes it |
+| agent → phone | `stats` | a `StatsSnapshot` (fields flattened next to `type`) | Every 1 s, only to sessions with `subscribe stats=true` |
+| agent → phone | `statsHistory` | `intervalMs`, `points[]` (≤ 720 `StatsPoint`) | Once, when a session switches to `subscribe stats=true` |
+| agent → phone | `weather` | `place {name,country}`, `current {tempC,code,windKmh,isDay}`, `daily[5] {date,code,maxC,minC}`, `updatedAt` (ms) | After `layout` if data exists; on every successful refresh |
+| agent → phone | `weatherClear` | — | The weather place was cleared or changed; forget the cached weather (a new `weather` follows if there is one). Older phones ignore the unknown type |
+| agent → phone | `agenda` | `todos[]` | After `layout`; whenever the list changes |
 | agent → phone | `pong` | `t` | Reply to `ping` |
 | agent → phone | `error` | `code`, `message` | Request rejected (see error table) |
 
-Each entry of `layout.buttons` has `id`, `slot`, `label`, `bg`, `fg` (colors as `#RRGGBB`).
+Each entry of `layout.buttons` has `id`, `slot`, `label`, `bg`, `fg` (colors as `#RRGGBB`) and `mode` (`"tap"` | `"hold"`). `cancel` is ignored for a button that isn't pressed.
 
 ## Pairing QR
 
@@ -120,6 +129,25 @@ phone                                   agent
   release every held key. The phone treats the same conditions the same way: close and report.
 - Revoking a device closes its live session at once (keys released); its next connection gets
   `unknownDevice`.
+
+## Dashboard messages
+
+All of these exist only in the encrypted phase (after `welcome`); a phone ignores unknown `type`s there.
+
+- `StatsSnapshot`: `t` (ms), `cpu {name, loadPct, clockMHz, tempC, powerW, voltageV, coreLoadPct[]}`,
+  `gpu {name, loadPct, tempC, hotspotC, powerW, vramUsedMB, vramTotalMB, clockMHz}` or `null`,
+  `ram {usedMB, totalMB}`, `disks[] {name, usedGB, totalGB}` (at most 4 fixed disks), `net {downBps, upBps}`.
+  Numeric sensor fields may be `null` (not readable); the phone shows "—".
+- `StatsPoint`: `t`, `cpuLoadPct`, `gpuLoadPct`, `cpuTempC`, `gpuTempC`, `ramPct`, `downBps`, `upBps` (all but `t` nullable).
+- History: the agent always keeps a ring of 720 points at 5 s. The 1 s `stats` tick runs only while
+  at least one session has `subscribe stats=true`, and goes only to those sessions. `statsHistory` is sent once
+  when a session switches to `stats=true`.
+- `cancel`: sent instead of `release` when a press turns into a swipe. A `tap` button does not run its
+  action; a `hold` button releases the key it holds. `cancel` for a button that is not pressed is ignored (no error).
+- To-dos: `title` ≤ 200 chars and non-empty after trimming, `note` ≤ 1000 chars (may be empty),
+  `due` is `"YYYY-MM-DD"` or `null`, `id` is a random string made by the agent, `order` is the sort position.
+  `todoSet` with an unknown `id` → `error badMessage` (the connection stays open); on success the agent
+  broadcasts `agenda` to every session.
 
 ## Errors
 
