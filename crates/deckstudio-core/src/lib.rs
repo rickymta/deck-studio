@@ -14,6 +14,8 @@ pub mod keys;
 pub mod launcher;
 pub mod live;
 pub mod netfilter;
+pub mod obs;
+pub mod obs_settings;
 pub mod pairing;
 pub mod persist;
 pub mod presets;
