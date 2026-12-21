@@ -446,3 +446,16 @@ fn loads_file_without_alerts_with_defaults() {
     assert_eq!(s.alerts(), AlertSettings::default());
     assert_eq!(s.todos()[0].due_time, None);
 }
+
+#[test]
+fn invalid_alerts_in_file_fall_back_to_defaults() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("dashboard.json");
+    std::fs::write(
+        &path,
+        r#"{"version":1,"place":null,"slides":[{"id":"details","enabled":true},{"id":"deck","enabled":true},{"id":"agenda","enabled":true}],"todos":[],"alerts":{"todoReminders":true,"leadMinutes":10,"dayTime":"09:00","batteryAlerts":true,"batteryFirst":20,"batterySecond":10}}"#,
+    )
+    .unwrap();
+    let s = DashboardStore::load_or_create(path).unwrap();
+    assert_eq!(s.alerts(), AlertSettings::default());
+}

@@ -269,12 +269,18 @@ impl DashboardStore {
                 }
                 let (slides, migrated) = migrate_slides(raw.slides).map_err(corrupt)?;
                 validate_slides(&slides).map_err(corrupt)?;
+                let mut alerts = raw.alerts;
+                if let Err(e) = validate_alerts(&alerts) {
+                    // A hand-edited file must not feed bad settings to the agent or the phone.
+                    tracing::warn!("invalid alerts in dashboard.json, using defaults: {e}");
+                    alerts = AlertSettings::default();
+                }
                 let data = Data {
                     version: raw.version,
                     place: raw.place,
                     slides,
                     todos: raw.todos,
-                    alerts: raw.alerts,
+                    alerts,
                 };
                 if migrated {
                     // Persist the migrated form right away so the retired id is gone.
