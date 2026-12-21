@@ -18,7 +18,7 @@ const NO_LAN_ADDRESS: &str =
     "No LAN address found. Connect this computer to Wi-Fi or Ethernet and try again.";
 const NOT_RUNNING: &str = "The DeckStudio agent is not running.";
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PairingView {
     pub uri: String,
@@ -26,6 +26,19 @@ pub struct PairingView {
     pub host: String,
     pub port: u16,
     pub expires_in_ms: u64,
+}
+
+/// The `uri` and `qr_svg` carry the one-time pairing secret, so they stay out of `Debug`.
+impl std::fmt::Debug for PairingView {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PairingView")
+            .field("uri", &"<redacted>")
+            .field("qr_svg", &"<redacted>")
+            .field("host", &self.host)
+            .field("port", &self.port)
+            .field("expires_in_ms", &self.expires_in_ms)
+            .finish()
+    }
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -152,6 +165,20 @@ mod tests {
 
     fn ip(s: &str) -> Ipv4Addr {
         s.parse().unwrap()
+    }
+
+    #[test]
+    fn pairing_view_debug_hides_the_secret() {
+        let view = PairingView {
+            uri: "deckstudio://pair?secret=SECRETVALUE".into(),
+            qr_svg: "<svg>SECRETVALUE</svg>".into(),
+            host: "192.168.1.9".into(),
+            port: 8787,
+            expires_in_ms: 1,
+        };
+        let text = format!("{view:?}");
+        assert!(!text.contains("SECRETVALUE"), "{text}");
+        assert!(text.contains("redacted") && text.contains("192.168.1.9"));
     }
 
     #[test]

@@ -101,3 +101,19 @@ fn file_mode_is_0600() {
     let mode = std::fs::metadata(&path).unwrap().permissions().mode();
     assert_eq!(mode & 0o777, 0o600);
 }
+
+#[test]
+fn debug_output_never_contains_the_token() {
+    let device = deckstudio_core::devices::PairedDevice {
+        device_id: "dev-x".into(),
+        name: "Phone".into(),
+        token: [0xCD; 32],
+        paired_at: 1,
+        last_seen: None,
+    };
+    let text = format!("{device:?} {:#?}", vec![device.clone()]);
+    assert!(!text.contains("205"), "token bytes leaked: {text}");
+    assert!(!text.contains("cd"), "token hex leaked: {text}");
+    assert!(text.contains("redacted"));
+    assert!(text.contains("dev-x") && text.contains("Phone"));
+}

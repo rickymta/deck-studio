@@ -10,7 +10,7 @@ use crate::crypto::{Key32, b64d_array, b64e, random_bytes};
 
 const FILE_VERSION: u32 = 1;
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PairedDevice {
     pub device_id: String,
@@ -20,6 +20,19 @@ pub struct PairedDevice {
     /// Unix milliseconds.
     pub paired_at: u64,
     pub last_seen: Option<u64>,
+}
+
+/// The token is a long-lived secret: it never appears in logs or panic messages.
+impl std::fmt::Debug for PairedDevice {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PairedDevice")
+            .field("device_id", &self.device_id)
+            .field("name", &self.name)
+            .field("token", &"<redacted>")
+            .field("paired_at", &self.paired_at)
+            .field("last_seen", &self.last_seen)
+            .finish()
+    }
 }
 
 #[derive(thiserror::Error, Debug)]
