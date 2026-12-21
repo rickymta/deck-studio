@@ -27,9 +27,9 @@ lên máy cũ; app Tauri mở được cửa sổ trắng.
 
 ## Giai đoạn 1 — Đường ống tối thiểu (bấm được phím)
 
-> **Đã triển khai, chờ kiểm trên thiết bị thật.** Build/test xanh và đã kiểm đầu-cuối trên emulator API 36
-> với agent harness; còn thiếu điện thoại thật qua Wi-Fi, phím thật trên Windows và đo RTT < 50 ms
-> (danh sách ở [docs/verification/2026-12-20-phase-1.md](verification/2026-12-20-phase-1.md)).
+> **Đã triển khai, chờ kiểm trên Windows.** Build/test xanh, đã kiểm đầu-cuối trên emulator API 36 và
+> (2026-12-21) trên điện thoại thật qua Wi-Fi với agent macOS; còn thiếu phím thật trên Windows, số đo
+> RTT < 50 ms và API 21 (danh sách ở [docs/verification/2026-12-20-phase-1.md](verification/2026-12-20-phase-1.md)).
 
 - Agent: server WebSocket, bố cục cứng 3×5 nút trong code, hành động `hotkey` và `text` qua `enigo`.
 - Chế độ nút `tap` (chạy khi nhấc tay) và `hold` (giữ phím, cho push-to-talk); mất kết nối thì thả
