@@ -19,10 +19,10 @@ pub const ICON_PX: u32 = 128;
 pub const MAX_ICON_INPUT: usize = 10 * 1024 * 1024;
 pub const MAX_ICON_PNG: usize = 64 * 1024;
 
-/// Pixel-dimension and memory caps applied while decoding untrusted images.
 /// Temp files older than this are leftovers of a crashed write.
 const STALE_TMP_AGE: std::time::Duration = std::time::Duration::from_secs(3600);
 
+/// Pixel-dimension and memory caps applied while decoding untrusted images.
 const MAX_DECODE_DIM: u32 = 8192;
 const MAX_DECODE_ALLOC: u64 = 512 * 1024 * 1024;
 
