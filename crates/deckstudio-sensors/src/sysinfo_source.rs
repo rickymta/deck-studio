@@ -1,9 +1,10 @@
 //! `SystemSource`: CPU/RAM/disk/network/temperature via `sysinfo`, GPU via NVML.
 
-use std::time::Instant;
+use std::collections::HashMap;
+use std::time::{Duration, Instant};
 
 use deckstudio_core::protocol::{CpuStats, DiskStats, NetStats, RamStats, StatsSnapshot};
-use sysinfo::{Components, Disks, Networks, System};
+use sysinfo::{Components, DiskRefreshKind, Disks, MINIMUM_CPU_UPDATE_INTERVAL, Networks, System};
 
 use crate::SensorSource;
 use crate::nvml::NvmlGpu;
@@ -11,6 +12,8 @@ use crate::nvml::NvmlGpu;
 const GB: u64 = 1_000_000_000;
 const MB: u64 = 1_048_576;
 const MAX_DISKS: usize = 4;
+/// How often the mount list is re-read; in between only usage numbers refresh.
+const DISK_RELIST_INTERVAL: Duration = Duration::from_secs(60);
 
 /// Labels (lowercased substrings) of temperature sensors that belong to the CPU.
 const CPU_TEMP_LABELS: [&str; 4] = ["cpu", "package", "tctl", "core"];
@@ -51,12 +54,20 @@ const VIRTUAL_MOUNT_PREFIXES: [&str; 8] = [
     "/var/lib/docker",
 ];
 
+/// `mount` is `prefix` itself or lies below it (separator-aware, so `/development`
+/// does not match `/dev`).
+fn mount_under(mount: &str, prefix: &str) -> bool {
+    let prefix = prefix.trim_end_matches('/');
+    mount == prefix
+        || mount
+            .strip_prefix(prefix)
+            .is_some_and(|rest| rest.starts_with('/'))
+}
+
 fn is_virtual(fs: &str, mount: &str) -> bool {
     let fs = fs.to_ascii_lowercase();
     VIRTUAL_FS.contains(&fs.as_str())
-        || VIRTUAL_MOUNT_PREFIXES
-            .iter()
-            .any(|p| mount == p.trim_end_matches('/') || mount.starts_with(p))
+        || VIRTUAL_MOUNT_PREFIXES.iter().any(|p| mount_under(mount, p))
 }
 
 /// Bytes per second from two cumulative byte counters. A counter reset or
@@ -92,10 +103,26 @@ fn round_gb(bytes: u64) -> u64 {
     (bytes + GB / 2) / GB
 }
 
+/// Cumulative `(received, transmitted)` bytes per interface name.
+type NetCounters = HashMap<String, (u64, u64)>;
+
+/// Bytes `(down, up)` moved since `prev`, summed over interfaces present in both
+/// samples. An interface that just appeared (its since-boot counter would look like a
+/// huge one-sample burst) or whose counter went backwards contributes nothing.
+pub(crate) fn net_delta(prev: &NetCounters, now: &NetCounters) -> (u64, u64) {
+    now.iter()
+        .filter_map(|(name, &(d, u))| {
+            let &(pd, pu) = prev.get(name)?;
+            Some((d.saturating_sub(pd), u.saturating_sub(pu)))
+        })
+        .fold((0u64, 0u64), |(a, b), (d, u)| {
+            (a.saturating_add(d), b.saturating_add(u))
+        })
+}
+
 struct NetState {
     nets: Networks,
-    last_down: u64,
-    last_up: u64,
+    last: NetCounters,
     at: Instant,
 }
 
@@ -104,6 +131,9 @@ struct NetState {
 pub struct SystemSource {
     sys: Option<System>,
     disks: Option<Disks>,
+    disks_listed_at: Instant,
+    /// When the CPU counters were last refreshed (or the source was built).
+    cpu_refreshed_at: Instant,
     components: Option<Components>,
     net: Option<NetState>,
     gpu: Option<NvmlGpu>,
@@ -122,18 +152,17 @@ impl SystemSource {
             s.refresh_cpu_all();
             s.refresh_memory();
         }
-        let net = Some(Networks::new_with_refreshed_list()).map(|nets| {
-            let (down, up) = net_totals(&nets);
-            NetState {
-                nets,
-                last_down: down,
-                last_up: up,
-                at: Instant::now(),
-            }
+        let net = Some(Networks::new_with_refreshed_list()).map(|nets| NetState {
+            last: net_counters(&nets),
+            nets,
+            at: Instant::now(),
         });
+        let now = Instant::now();
         Self {
             sys,
-            disks: Some(Disks::new_with_refreshed_list()),
+            disks: Some(Disks::new_with_refreshed_list_specifics(storage_only())),
+            disks_listed_at: now,
+            cpu_refreshed_at: now,
             components: Some(Components::new_with_refreshed_list()),
             net,
             gpu: NvmlGpu::new(),
@@ -163,7 +192,13 @@ impl SystemSource {
                 core_load_pct: vec![],
             };
         };
-        sys.refresh_cpu_all();
+        // sysinfo needs MINIMUM_CPU_UPDATE_INTERVAL between refreshes to compute a load;
+        // before that, report "unknown" instead of a bogus 0 %.
+        let load_ready = self.cpu_refreshed_at.elapsed() >= MINIMUM_CPU_UPDATE_INTERVAL;
+        if load_ready {
+            sys.refresh_cpu_all();
+            self.cpu_refreshed_at = Instant::now();
+        }
         let cpus = sys.cpus();
         let avg_freq = if cpus.is_empty() {
             0
@@ -175,12 +210,16 @@ impl SystemSource {
                 .first()
                 .map(|c| c.brand().trim().to_string())
                 .unwrap_or_default(),
-            load_pct: (!cpus.is_empty()).then(|| sys.global_cpu_usage()),
+            load_pct: (load_ready && !cpus.is_empty()).then(|| sys.global_cpu_usage()),
             clock_mhz: (avg_freq > 0).then_some(avg_freq as u32),
             temp_c,
             power_w: None,
             voltage_v: None,
-            core_load_pct: cpus.iter().map(|c| c.cpu_usage()).collect(),
+            core_load_pct: if load_ready {
+                cpus.iter().map(|c| c.cpu_usage()).collect()
+            } else {
+                vec![]
+            },
         }
     }
 
@@ -204,7 +243,14 @@ impl SystemSource {
         let Some(disks) = self.disks.as_mut() else {
             return vec![];
         };
-        disks.refresh(true);
+        if self.disks_listed_at.elapsed() >= DISK_RELIST_INTERVAL {
+            disks.refresh_specifics(true, storage_only());
+            self.disks_listed_at = Instant::now();
+        } else {
+            for d in disks.list_mut() {
+                d.refresh_specifics(storage_only());
+            }
+        }
         let all: Vec<_> = disks
             .iter()
             .map(|d| {
@@ -236,29 +282,29 @@ impl SystemSource {
             };
         };
         st.nets.refresh(true);
-        let (down, up) = net_totals(&st.nets);
+        let now = net_counters(&st.nets);
         let elapsed_ms = st.at.elapsed().as_millis() as u64;
+        let (down, up) = net_delta(&st.last, &now);
         let out = NetStats {
-            down_bps: net_rate(st.last_down, down, elapsed_ms),
-            up_bps: net_rate(st.last_up, up, elapsed_ms),
+            down_bps: net_rate(0, down, elapsed_ms),
+            up_bps: net_rate(0, up, elapsed_ms),
         };
-        st.last_down = down;
-        st.last_up = up;
+        st.last = now;
         st.at = Instant::now();
         out
     }
 }
 
-/// Cumulative (received, transmitted) bytes over non-loopback interfaces.
-fn net_totals(nets: &Networks) -> (u64, u64) {
+fn storage_only() -> DiskRefreshKind {
+    DiskRefreshKind::nothing().with_storage()
+}
+
+/// Cumulative counters of non-loopback interfaces.
+fn net_counters(nets: &Networks) -> NetCounters {
     nets.iter()
         .filter(|(name, _)| !is_loopback(name))
-        .fold((0, 0), |(d, u), (_, n)| {
-            (
-                d.saturating_add(n.total_received()),
-                u.saturating_add(n.total_transmitted()),
-            )
-        })
+        .map(|(name, n)| (name.clone(), (n.total_received(), n.total_transmitted())))
+        .collect()
 }
 
 fn is_loopback(name: &str) -> bool {
@@ -276,5 +322,67 @@ impl SensorSource for SystemSource {
             disks: self.disk_stats(),
             net: self.net_stats(),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn virtual_filters_respect_separators() {
+        assert!(!is_virtual("NTFS", "C:\\"));
+        assert!(!is_virtual("apfs", "/"));
+        assert!(!is_virtual("ext4", "/development"));
+        assert!(!is_virtual("ext4", "/devices-extra/data"));
+        assert!(is_virtual("apfs", "/System/Volumes/Data"));
+        assert!(is_virtual("tmpfs", "/mnt/x"));
+        assert!(is_virtual("NFS", "/mnt/share"));
+        assert!(is_virtual("ext4", "/dev"));
+        assert!(is_virtual("ext4", "/dev/shm"));
+        assert!(is_virtual("ext4", "/var/lib/docker/overlay2"));
+    }
+
+    #[test]
+    fn loopback_detection() {
+        assert!(is_loopback("lo0"));
+        assert!(is_loopback("lo"));
+        assert!(is_loopback("Loopback Pseudo-Interface 1"));
+        assert!(!is_loopback("en0"));
+        assert!(!is_loopback("eth0"));
+        assert!(!is_loopback("wlo1"));
+    }
+
+    fn counters(items: &[(&str, u64, u64)]) -> NetCounters {
+        items
+            .iter()
+            .map(|&(n, d, u)| (n.to_owned(), (d, u)))
+            .collect()
+    }
+
+    #[test]
+    fn new_interface_does_not_spike() {
+        let prev = counters(&[("en0", 1_000, 500)]);
+        let now = counters(&[("en0", 3_000, 900), ("utun3", 9_000_000_000, 7_000_000_000)]);
+        assert_eq!(net_delta(&prev, &now), (2_000, 400));
+    }
+
+    #[test]
+    fn vanished_interface_and_counter_reset_are_ignored() {
+        let prev = counters(&[("en0", 5_000, 5_000), ("en1", 100, 100)]);
+        let now = counters(&[("en0", 10, 6_000)]);
+        assert_eq!(net_delta(&prev, &now), (0, 1_000));
+    }
+
+    #[test]
+    fn first_cpu_sample_is_unknown_then_known() {
+        let mut src = SystemSource::new();
+        let first = src.sample(0);
+        assert_eq!(first.cpu.load_pct, None);
+        assert!(first.cpu.core_load_pct.is_empty());
+        std::thread::sleep(MINIMUM_CPU_UPDATE_INTERVAL + Duration::from_millis(50));
+        let second = src.sample(1);
+        assert!(second.cpu.load_pct.is_some());
+        assert!(!second.cpu.core_load_pct.is_empty());
     }
 }
