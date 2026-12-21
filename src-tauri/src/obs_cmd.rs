@@ -143,7 +143,9 @@ impl ObsParts {
     /// Saving notifies the client, which reconnects with the new settings.
     pub fn save_settings(&self, enabled: bool, host: String, port: u16) -> Result<(), String> {
         if self.settings_error.is_some() {
-            return Err("obs.json is corrupt — fix or delete it first".to_owned());
+            return Err(
+                "obs.json is corrupt — fix or delete it, then restart DeckStudio".to_owned(),
+            );
         }
         let (host, port) = clean_endpoint(&host, port)?;
         self.settings
@@ -560,7 +562,10 @@ mod tests {
         parts.settings_error = Some("obs.json is corrupt".into());
         let before = parts.settings.get();
         let err = parts.save_settings(true, "other".into(), 4456).unwrap_err();
-        assert_eq!(err, "obs.json is corrupt — fix or delete it first");
+        assert_eq!(
+            err,
+            "obs.json is corrupt — fix or delete it, then restart DeckStudio"
+        );
         assert_eq!(parts.settings.get(), before);
     }
 
