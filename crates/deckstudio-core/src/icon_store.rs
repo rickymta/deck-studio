@@ -7,7 +7,9 @@ use std::path::{Path, PathBuf};
 
 use image::codecs::png::{CompressionType, FilterType, PngEncoder};
 use image::imageops::FilterType as Resize;
-use image::{ExtendedColorType, ImageEncoder, ImageFormat, ImageReader, Limits, RgbaImage};
+use image::{
+    ExtendedColorType, ImageDecoder, ImageEncoder, ImageFormat, ImageReader, Limits, RgbaImage,
+};
 use sha2::{Digest, Sha256};
 use thiserror::Error;
 
@@ -18,7 +20,7 @@ pub const MAX_ICON_INPUT: usize = 10 * 1024 * 1024;
 pub const MAX_ICON_PNG: usize = 64 * 1024;
 
 /// Pixel-dimension and memory caps applied while decoding untrusted images.
-const MAX_DECODE_DIM: u32 = 16_384;
+const MAX_DECODE_DIM: u32 = 8192;
 const MAX_DECODE_ALLOC: u64 = 512 * 1024 * 1024;
 
 #[derive(Debug, Error)]
@@ -179,6 +181,12 @@ impl IconStore {
         let mut removed = 0;
         for entry in std::fs::read_dir(&self.dir).map_err(io)? {
             let path = entry.map_err(io)?.path();
+            if path.to_string_lossy().ends_with(".png.tmp")
+                || path.extension().is_some_and(|e| e == "tmp")
+            {
+                let _ = std::fs::remove_file(&path);
+                continue;
+            }
             let stem = path.file_stem().and_then(|s| s.to_str());
             let is_png = path.extension().is_some_and(|e| e == "png");
             let Some(stem) = stem.filter(|s| is_png && is_hash(s)) else {
@@ -222,10 +230,12 @@ fn process(bytes: &[u8]) -> Result<Vec<u8>, IconError> {
     limits.max_image_height = Some(MAX_DECODE_DIM);
     limits.max_alloc = Some(MAX_DECODE_ALLOC);
     reader.limits(limits);
-    let img = reader
-        .decode()
-        .map_err(|e| IconError::Decode(e.to_string()))?
-        .to_rgba8();
+    let dec_err = |e: image::ImageError| IconError::Decode(e.to_string());
+    let mut decoder = reader.into_decoder().map_err(dec_err)?;
+    let orientation = decoder.orientation().map_err(dec_err)?;
+    let mut img = image::DynamicImage::from_decoder(decoder).map_err(dec_err)?;
+    img.apply_orientation(orientation);
+    let img = img.to_rgba8();
 
     let (w, h) = img.dimensions();
     let side = w.min(h);
@@ -252,7 +262,8 @@ fn encode_small(img: &RgbaImage) -> Result<Vec<u8>, IconError> {
         for p in reduced.pixels_mut() {
             // Round to nearest level, saturating at 255.
             let half = (1u16 << (7 - bits)) as u8;
-            for c in &mut p.0 {
+            // Alpha is left exact.
+            for c in &mut p.0[..3] {
                 *c = (c.saturating_add(half)) & mask;
             }
         }
@@ -285,8 +296,10 @@ fn write_bytes_atomic(path: &Path, bytes: &[u8]) -> Result<(), StoreError> {
         path: path.to_path_buf(),
         source,
     };
+    static COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let n = COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let mut tmp_name = path.file_name().unwrap_or_default().to_os_string();
-    tmp_name.push(".tmp");
+    tmp_name.push(format!(".{}.{n}.tmp", std::process::id()));
     let tmp = path.with_file_name(tmp_name);
     let result = (|| {
         use std::io::Write;

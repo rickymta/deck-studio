@@ -145,6 +145,65 @@ fn output_under_64kb() {
     let png = store.get(&hash).unwrap();
     assert!(png.len() <= MAX_ICON_PNG, "{} bytes", png.len());
     assert_eq!(dims(&png), (128, 128));
+    let out = image::load_from_memory(&png).unwrap().to_rgba8();
+    assert!(
+        out.pixels().all(|p| p.0[3] == 255),
+        "alpha must stay opaque"
+    );
+}
+
+#[test]
+fn decompression_bomb_is_rejected() {
+    let (_d, store) = open();
+    let mut png = encode(&gradient(8, 8), ImageFormat::Png);
+    // IHDR width/height live at bytes 16..24; claim 100000x100000.
+    png[16..20].copy_from_slice(&100_000u32.to_be_bytes());
+    png[20..24].copy_from_slice(&100_000u32.to_be_bytes());
+    assert!(matches!(store.import(&png), Err(IconError::Decode(_))));
+}
+
+#[test]
+fn exif_orientation_is_applied() {
+    let (_d, store) = open();
+    // Left half red, right half blue; EXIF orientation 6 = rotate 90° CW,
+    // so after applying it the top half is red and the bottom half blue.
+    let img = RgbaImage::from_fn(64, 64, |x, _| {
+        if x < 32 {
+            Rgba([255, 0, 0, 255])
+        } else {
+            Rgba([0, 0, 255, 255])
+        }
+    });
+    let jpeg = encode(&img, ImageFormat::Jpeg);
+    // Insert an APP1 Exif segment right after SOI.
+    let mut exif =
+        b"Exif\0\0MM\0\x2a\0\0\0\x08\0\x01\x01\x12\0\x03\0\0\0\x01\0\x06\0\0\0\0\0".to_vec();
+    let len = (exif.len() + 2) as u16;
+    let mut with = vec![0xFF, 0xD8, 0xFF, 0xE1];
+    with.extend_from_slice(&len.to_be_bytes());
+    with.append(&mut exif);
+    with.extend_from_slice(&jpeg[2..]);
+    let hash = store.import(&with).unwrap();
+    let out = image::load_from_memory(&store.get(&hash).unwrap())
+        .unwrap()
+        .to_rgba8();
+    let top = out.get_pixel(64, 10).0;
+    let bottom = out.get_pixel(64, 118).0;
+    assert!(top[0] > 200 && top[2] < 60, "top should be red: {top:?}");
+    assert!(
+        bottom[2] > 200 && bottom[0] < 60,
+        "bottom should be blue: {bottom:?}"
+    );
+}
+
+#[test]
+fn gc_removes_stale_tmp_files() {
+    let dir = tempfile::tempdir().unwrap();
+    let icons = dir.path().join("icons");
+    let store = IconStore::open(icons.clone()).unwrap();
+    std::fs::write(icons.join("0123456789abcdef.png.1.2.tmp"), b"x").unwrap();
+    store.gc(&HashSet::new()).unwrap();
+    assert!(std::fs::read_dir(&icons).unwrap().next().is_none());
 }
 
 #[test]
