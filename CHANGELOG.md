@@ -28,3 +28,5 @@ Lưu ý:
 - Các bản dựng **chưa ký số**: macOS Gatekeeper và Windows SmartScreen sẽ cảnh báo, APK cần cho phép cài
   từ nguồn không rõ. Xem `docs/release.md`.
 - Các đường dẫn Windows và OBS chưa được kiểm trên phần cứng thật (mới kiểm bằng test và emulator).
+- APK Android của bản này là **bản thử (debug)**: cài được, nhưng khi lên bản sau có thể phải gỡ ứng dụng
+  và ghép nối lại; dữ liệu ứng dụng đọc được qua adb. Bản ký chính thức sẽ có ở phiên bản sau.
