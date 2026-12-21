@@ -246,6 +246,22 @@ class DeckConnectionTest {
         assertEquals(false, macOk)
     }
 
+    @Test fun challenge_with_short_nonce_is_a_protocol_violation() {
+        nonceS = ByteArray(8) { 1 }
+        startPaired()
+        assertEquals("closed:protocol violation", nextEvent())
+        assertNoMoreEvents()
+        assertEquals(null, macOk) // no auth was ever sent
+    }
+
+    @Test fun challenge_with_long_nonce_is_a_protocol_violation() {
+        nonceS = ByteArray(17) { 1 }
+        startPaired()
+        assertEquals("closed:protocol violation", nextEvent())
+        assertNoMoreEvents()
+        assertEquals(null, macOk)
+    }
+
     @Test fun frames_after_violation_reach_no_listener_callback() {
         afterAuth = { ws ->
             ws.send(sealS2c(Protocol.encodeServer(Welcome("DESKTOP-DEV", "0.2.0", agentId))))

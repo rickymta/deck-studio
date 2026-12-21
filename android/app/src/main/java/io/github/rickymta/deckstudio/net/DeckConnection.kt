@@ -183,7 +183,11 @@ class DeckConnection(
             val t = token
             val nc = nonceC
             val nonceS = B64.decode(m.nonceS)
-            if (stage != Stage.AWAIT_CHALLENGE || t == null || nc == null || nonceS == null) return violation(ws)
+            if (stage != Stage.AWAIT_CHALLENGE || t == null || nc == null ||
+                nonceS == null || nonceS.size != NONCE_LEN
+            ) {
+                return violation(ws)
+            }
             val (ck, sk) = SessionCrypto.sessionKeys(t, nc, nonceS)
             s2c = FrameCipher(sk)
             synchronized(sendLock) { c2s = FrameCipher(ck) }

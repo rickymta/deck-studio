@@ -4,7 +4,8 @@ WebSocket at `GET /ws` (default port `8787`, override with `DECKSTUDIO_PORT`). E
 JSON object with a `type` field; field names are camelCase. `PROTOCOL_VERSION = 2`. A client that
 sends `hello` with `protocol: 1` (the phase-1 hello has no `nonceC`) receives
 `error unsupportedProtocol` and is disconnected; the protocol version is checked before `nonceC`.
-Unknown `type` values must be ignored by the phone app.
+In the encrypted phase the phone ignores a validly decrypted frame with an unknown `type`; during
+the handshake any unexpected message is a protocol violation and the connection is closed.
 
 The files in [`fixtures/`](fixtures/) are the shared contract: both the Rust agent and the
 Android app test against them (`client.*` = phone → agent, `server.*` = agent → phone).
