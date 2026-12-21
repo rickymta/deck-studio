@@ -1,6 +1,8 @@
 package io.github.rickymta.deckstudio.slides
 
 import android.content.Context
+import android.os.Handler
+import android.os.Looper
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.text.format.DateFormat
@@ -14,6 +16,7 @@ import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
 import java.util.Locale
+import java.util.TimeZone
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
@@ -29,6 +32,9 @@ class AgendaSlide(context: Context) : DashView(context) {
     /** Called right after the local toggle; the agent confirms with an `agenda`. */
     var onToggle: ((id: String, done: Boolean) -> Unit)? = null
 
+    /** False while the agent cannot receive a toggle (not connected): taps then change nothing. */
+    var canToggle: () -> Boolean = { true }
+
     private val density = resources.displayMetrics.density
     private val slop = ViewConfiguration.get(context).scaledTouchSlop
 
@@ -37,6 +43,10 @@ class AgendaSlide(context: Context) : DashView(context) {
     private var rawTodos: List<Todo> = emptyList()
     private var todos: List<Todo> = emptyList()
     private var subs: Array<String?> = emptyArray()
+    private var titleFit: Array<String> = emptyArray()
+    private var subFit: Array<String?> = emptyArray()
+    private var nowText = ""
+    private var dayTemps: Array<String> = emptyArray()
     private var dueDates: Set<String> = emptySet()
 
     // ---- derived once per change (never in onDraw)
@@ -78,6 +88,9 @@ class AgendaSlide(context: Context) : DashView(context) {
     private var moved = false
     private var scrolling = false
 
+    // The Activity's looper, not View.postDelayed: on API < 24 a detached view's posts cannot be removed.
+    private val handler = Handler(Looper.getMainLooper())
+    private val gate = TickGate()
     private val ticker = object : Runnable {
         override fun run() {
             tickMinute()
@@ -104,6 +117,7 @@ class AgendaSlide(context: Context) : DashView(context) {
     /** Recomputes everything that depends on the wall clock; redraws only if something changed. */
     fun tickMinute() {
         val now = System.currentTimeMillis()
+        today.timeZone = TimeZone.getDefault()
         today.timeInMillis = now
         val loc = Locale.getDefault()
         val d = Date(now)
@@ -130,29 +144,29 @@ class AgendaSlide(context: Context) : DashView(context) {
         if (changed) invalidate()
     }
 
-    /** Starts the minute ticker (aligned to the start of each minute). Idempotent. */
-    fun startTicker() {
-        removeCallbacks(ticker)
-        tickMinute()
-        scheduleTick()
-    }
+    /** The host activity is resumed (true) or paused (false). The ticker runs only if also attached. */
+    fun setActive(active: Boolean) = apply(gate.resumed(active))
 
-    fun stopTicker() {
-        removeCallbacks(ticker)
+    private fun apply(run: Boolean) {
+        handler.removeCallbacks(ticker) // idempotent: never more than one chain
+        if (run) {
+            tickMinute()
+            scheduleTick()
+        }
     }
 
     private fun scheduleTick() {
         val now = System.currentTimeMillis()
-        postDelayed(ticker, 60_000L - now % 60_000L + 50L)
+        handler.postDelayed(ticker, 60_000L - now % 60_000L + 50L)
     }
 
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
-        startTicker()
+        apply(gate.attached(true))
     }
 
     override fun onDetachedFromWindow() {
-        stopTicker()
+        apply(gate.attached(false))
         super.onDetachedFromWindow()
     }
 
@@ -162,6 +176,8 @@ class AgendaSlide(context: Context) : DashView(context) {
         val w = weather
         if (w == null) {
             dayLabels = emptyArray()
+            dayTemps = emptyArray()
+            nowText = ""
             condText = ""
             updatedText = null
             return
@@ -170,6 +186,8 @@ class AgendaSlide(context: Context) : DashView(context) {
         dayLabels = Array(w.daily.size) { i ->
             AgendaLogic.dayOfWeek(w.daily[i].date)?.let { short.getOrNull(it) } ?: ""
         }
+        dayTemps = Array(w.daily.size) { Format.temp(w.daily[it].maxC.toFloat()) + "/" + Format.temp(w.daily[it].minC.toFloat()) }
+        nowText = Format.temp(w.current.tempC.toFloat())
         val icon = WeatherIcons.forCode(w.current.code)
         condText = "${WeatherIcons.label(icon)} · wind ${Math.round(w.current.windKmh)} km/h"
         updatedText = AgendaLogic.updatedAgo(w.updatedAt, System.currentTimeMillis())
@@ -183,8 +201,21 @@ class AgendaSlide(context: Context) : DashView(context) {
             listOfNotNull(AgendaLogic.dueLabel(t.due), note).joinToString(" · ").ifEmpty { null }
         }
         dueDates = AgendaLogic.dueDates(rawTodos)
+        fitTodos()
         listScroll = listScroll.coerceIn(0f, maxScroll())
         rebuildCalendar()
+    }
+
+    /** Ellipsized titles/subtitles for the current width; recomputed on data or size change, never in onDraw. */
+    private fun fitTodos() {
+        if (width <= 0) {
+            titleFit = Array(todos.size) { todos[it].title }
+            subFit = subs
+            return
+        }
+        val maxW = listR - (listL + u(18f) + u(10f))
+        titleFit = Array(todos.size) { fit(todos[it].title, 13f, maxW) }
+        subFit = Array(todos.size) { i -> subs[i]?.let { fit(it, 10f, maxW) } }
     }
 
     private fun rebuildCalendar() {
@@ -219,6 +250,7 @@ class AgendaSlide(context: Context) : DashView(context) {
         listB = paneBottom - u(8f)
         rowH = max(u(40f), 40f * density)
         arrowHit = 44f * density
+        fitTodos()
         listScroll = listScroll.coerceIn(0f, maxScroll())
     }
 
@@ -265,7 +297,7 @@ class AgendaSlide(context: Context) : DashView(context) {
         val isz = u(38f)
         weatherIcon(c, icon, w.current.isDay, l + p, t + u(8f), l + p + isz, t + u(8f) + isz)
         val tx = l + p + isz + u(8f)
-        val tw = text(c, Format.temp(w.current.tempC.toFloat()), tx, t + u(8f) + u(32f), 32f, DashTheme.TEXT, light = true)
+        val tw = text(c, nowText, tx, t + u(8f) + u(32f), 32f, DashTheme.TEXT, light = true)
         val ix = tx + tw + u(12f)
         val room = r - p - ix
         text(c, w.place.name, ix, t + u(8f) + u(16f), 13f, DashTheme.TEXT, maxW = room)
@@ -281,7 +313,7 @@ class AgendaSlide(context: Context) : DashView(context) {
                 val cx = l + p + colW * (i + 0.5f)
                 text(c, dayLabels[i], cx, t + u(62f), 10f, DashTheme.MUTED, align = Paint.Align.CENTER, maxW = colW - u(4f))
                 weatherIcon(c, WeatherIcons.forCode(d.code), true, cx - u(9f), t + u(66f), cx + u(9f), t + u(84f))
-                text(c, Format.temp(d.maxC.toFloat()) + "/" + Format.temp(d.minC.toFloat()), cx, t + u(100f), 10f, DashTheme.TEXT, align = Paint.Align.CENTER, maxW = colW - u(4f))
+                text(c, dayTemps[i], cx, t + u(100f), 10f, DashTheme.TEXT, align = Paint.Align.CENTER, maxW = colW - u(4f))
             }
         }
     }
@@ -343,7 +375,7 @@ class AgendaSlide(context: Context) : DashView(context) {
         val box = u(18f)
         while (i < todos.size && y < listB) {
             val td = todos[i]
-            val sub = subs[i]
+            val sub = subFit[i]
             val boxT = y + (rowH - box) / 2f
             if (td.done) {
                 outline(c, listL, boxT, listL + box, boxT + box, DashTheme.GPU, 5f, 2f, DashTheme.GPU)
@@ -356,12 +388,12 @@ class AgendaSlide(context: Context) : DashView(context) {
             val maxW = listR - tx
             val color = if (td.done) DONE_TEXT else DashTheme.TEXT
             val titleY = if (sub != null) y + rowH * 0.45f else y + rowH / 2f + u(4.5f)
-            textClip(c, td.title, tx, titleY, 13f, color, maxW)
+            text(c, titleFit[i], tx, titleY, 13f, color)
             if (td.done) {
-                val w = min(maxW, measure(td.title, 13f))
+                val w = min(maxW, measure(titleFit[i], 13f))
                 seg(c, tx, titleY - u(4f), tx + w, titleY - u(4f), DONE_TEXT, 1.5f)
             }
-            if (sub != null) textClip(c, sub, tx, y + rowH * 0.45f + u(14f), 10f, DashTheme.MUTED, maxW)
+            if (sub != null) text(c, sub, tx, y + rowH * 0.45f + u(14f), 10f, DashTheme.MUTED)
             i++
             y += rowH
         }
@@ -432,6 +464,7 @@ class AgendaSlide(context: Context) : DashView(context) {
         if (!inList(x, y) || x > listL + max(u(40f), 44f * density)) return
         val idx = ((y - listT + listScroll) / rowH).toInt()
         val td = todos.getOrNull(idx) ?: return
+        if (!canToggle()) return
         val done = !td.done
         rawTodos = AgendaLogic.toggled(rawTodos, td.id, done)
         processTodos()

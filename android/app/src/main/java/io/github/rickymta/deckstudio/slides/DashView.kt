@@ -66,16 +66,13 @@ abstract class DashView(context: Context) : View(context) {
         return w
     }
 
-    /** Like [text] but cuts with an ellipsis instead of shrinking. */
-    protected fun textClip(c: Canvas, s: String, x: Float, y: Float, sizeDp: Float, color: Int, maxW: Float, bold: Boolean = false) {
-        paint.style = Paint.Style.FILL
-        paint.color = color
+    /** [s] cut with an ellipsis so it fits [maxW] at [sizeDp]; call outside onDraw (may allocate). */
+    protected fun fit(s: String, sizeDp: Float, maxW: Float, bold: Boolean = false): String {
+        if (maxW <= 0f) return ""
         paint.typeface = if (bold) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
-        paint.textAlign = Paint.Align.LEFT
         paint.textSize = u(sizeDp)
         val n = paint.breakText(s, true, maxW, null)
-        if (n >= s.length) c.drawText(s, x, y, paint)
-        else c.drawText(s.substring(0, (n - 1).coerceAtLeast(0)) + "…", x, y, paint)
+        return if (n >= s.length) s else s.substring(0, (n - 1).coerceAtLeast(0)) + "…"
     }
 
     protected fun seg(c: Canvas, x1: Float, y1: Float, x2: Float, y2: Float, color: Int, strokeDp: Float) {

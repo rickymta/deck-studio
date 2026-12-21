@@ -35,6 +35,13 @@ class OverviewSlide(context: Context) : DashView(context) {
         netHi = maxOf(d, upv).coerceAtLeast(1024f)
     }
 
+    /** Drops the numbers of a previous session: every value reads "—" until new stats arrive. */
+    fun clear() {
+        stats = null
+        rebuild()
+        invalidate()
+    }
+
     fun setBuffer(b: StatsBuffer) {
         buf = b
         if (b.version != shownVersion) {

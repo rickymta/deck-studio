@@ -210,7 +210,7 @@ class DeckActivity : Activity() {
     override fun onResume() {
         super.onResume()
         paused = false
-        agenda.startTicker()
+        agenda.setActive(true)
         if (terminal) return
         if (live) {
             if (welcomed) {
@@ -225,7 +225,7 @@ class DeckActivity : Activity() {
 
     override fun onPause() {
         paused = true
-        agenda.stopTicker()
+        agenda.setActive(false)
         syncSubscription() // stats off while backgrounded
         loop.cancel()
         handler.removeCallbacks(pinger)
@@ -244,7 +244,10 @@ class DeckActivity : Activity() {
         grid.onButtonCancel = { conn?.cancel(it) }
         overview = OverviewSlide(this)
         details = DetailsSlide(this)
-        agenda = AgendaSlide(this).apply { onToggle = { id, done -> conn?.todoSet(id, done) } }
+        agenda = AgendaSlide(this).apply {
+            canToggle = { welcomed && conn != null }
+            onToggle = { id, done -> conn?.todoSet(id, done) }
+        }
         pager = SlidePager(this).apply {
             onSwipeStart = { grid.cancelForSwipe() }
             isHolding = { grid.holdingHold() }
@@ -351,6 +354,10 @@ class DeckActivity : Activity() {
         pairSaved = false
         lastStats = null // the previous session's numbers must not flash
         statsBuffer.clear()
+        overview.clear()
+        details.clear()
+        agenda.setWeather(null)
+        agenda.setAgenda(Agenda(emptyList()))
         refreshSlide()
         latency.text = ""
         if (policy.failures() == 0) overlay.visibility = View.GONE
