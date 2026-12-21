@@ -1183,6 +1183,8 @@ async fn todo_set_unknown_id_is_bad_message_and_keeps_session() {
         ServerMessage::Error { code, .. } => assert_eq!(code, ErrorCode::BadMessage),
         other => panic!("expected error, got {other:?}"),
     }
+    // The phone ticked optimistically: the current agenda follows so it can revert.
+    assert_eq!(s.recv().await, ServerMessage::Agenda { todos: vec![] });
     s.send(&ClientMessage::Ping { t: 9 }).await;
     assert_eq!(s.recv().await, ServerMessage::Pong { t: 9 });
     assert_eq!(h.state.connected(), 1);

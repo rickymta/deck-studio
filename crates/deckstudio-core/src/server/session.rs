@@ -89,10 +89,20 @@ pub(super) async fn session_loop<I, O>(
                 if cancel.is_cancelled() {
                     return;
                 }
-                out.extend(match serde_json::from_slice::<ClientMessage>(&plain) {
-                    Err(e) => Some(error(ErrorCode::BadMessage, &format!("invalid message: {e}"))),
-                    Ok(msg) => handle_message(state, mailbox, session, msg),
-                });
+                match serde_json::from_slice::<ClientMessage>(&plain) {
+                    Err(e) => out.push(error(ErrorCode::BadMessage, &format!("invalid message: {e}"))),
+                    Ok(msg) => {
+                        let is_todo = matches!(msg, ClientMessage::TodoSet { .. });
+                        let reply = handle_message(state, mailbox, session, msg);
+                        // A rejected todoSet leaves the phone's optimistic tick behind:
+                        // follow the error with the real agenda so it reverts.
+                        let failed = is_todo && reply.is_some();
+                        out.extend(reply);
+                        if failed {
+                            out.push(agenda_message(state));
+                        }
+                    }
+                }
             }
             () = mailbox.notified() => {
                 if mailbox.take_weather() {
