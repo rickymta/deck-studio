@@ -11,6 +11,8 @@ import io.github.rickymta.deckstudio.protocol.Challenge
 import io.github.rickymta.deckstudio.protocol.ClientMessage
 import io.github.rickymta.deckstudio.protocol.ErrorMsg
 import io.github.rickymta.deckstudio.protocol.Hello
+import io.github.rickymta.deckstudio.protocol.Icon
+import io.github.rickymta.deckstudio.protocol.IconGet
 import io.github.rickymta.deckstudio.protocol.Layout
 import io.github.rickymta.deckstudio.protocol.Paired
 import io.github.rickymta.deckstudio.protocol.Ping
@@ -81,6 +83,7 @@ class DeckConnection(
         fun onWeather(m: Weather) {}
         fun onWeatherClear() {}
         fun onAgenda(m: Agenda) {}
+        fun onIcon(m: Icon) {}
     }
 
     private enum class Stage { AWAIT_PAIRED, AWAIT_CHALLENGE, AWAIT_WELCOME, READY, CLOSED }
@@ -105,14 +108,17 @@ class DeckConnection(
         socket = client.newWebSocket(Request.Builder().url(url).build(), SocketListener())
     }
 
-    fun press(buttonId: String): Boolean = sendEncrypted(Press(buttonId))
+    fun press(buttonId: String, pageId: String? = null): Boolean = sendEncrypted(Press(buttonId, pageId))
 
-    fun release(buttonId: String): Boolean = sendEncrypted(Release(buttonId))
+    fun release(buttonId: String, pageId: String? = null): Boolean = sendEncrypted(Release(buttonId, pageId))
 
     fun ping(): Boolean = sendEncrypted(Ping(clock()))
 
     /** Tells the agent a touch turned into a swipe: it undoes the press instead of running it. */
-    fun cancel(buttonId: String): Boolean = sendEncrypted(Cancel(buttonId))
+    fun cancel(buttonId: String, pageId: String? = null): Boolean = sendEncrypted(Cancel(buttonId, pageId))
+
+    /** Asks for the PNG of a face hash; false (nothing sent) until the encrypted session is up. */
+    fun iconGet(hash: String): Boolean = sendEncrypted(IconGet(hash))
 
     fun subscribe(stats: Boolean): Boolean = sendEncrypted(Subscribe(stats))
 
@@ -243,6 +249,7 @@ class DeckConnection(
                 is Weather -> listener.onWeather(msg)
                 is WeatherClear -> listener.onWeatherClear()
                 is Agenda -> listener.onAgenda(msg)
+                is Icon -> listener.onIcon(msg)
                 else -> Unit
             }
         }

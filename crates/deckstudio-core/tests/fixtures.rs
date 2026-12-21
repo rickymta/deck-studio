@@ -1,7 +1,8 @@
 use std::fs;
 use std::path::Path;
 
-use deckstudio_core::layout::{ButtonMode, default_page};
+use deckstudio_core::deck::{TargetOs, default_deck};
+use deckstudio_core::protocol::ButtonMode;
 use deckstudio_core::protocol::{
     ClientMessage, CpuStats, DiskStats, NetStats, RamStats, ServerMessage, StatsPoint,
     StatsSnapshot,
@@ -30,7 +31,7 @@ fn every_fixture_round_trips() {
         assert_eq!(again, original, "{name}");
         seen += 1;
     }
-    assert_eq!(seen, 22);
+    assert_eq!(seen, 24);
 }
 
 #[test]
@@ -49,7 +50,7 @@ fn error_codes_serialize_camel_case() {
 
 #[test]
 fn layout_buttons_carry_mode() {
-    let m = default_page().to_message();
+    let m = default_deck(TargetOs::Windows).to_layout("main", &|_| None);
     let mode = |id: &str| m.buttons.iter().find(|b| b.id == id).unwrap().mode;
     assert_eq!(mode("ptt"), ButtonMode::Hold);
     assert_eq!(mode("copy"), ButtonMode::Tap);
@@ -90,4 +91,36 @@ fn snapshot_point_projection() {
     assert_eq!((p.down_bps, p.up_bps), (Some(7), Some(3)));
     s.ram.total_mb = 0;
     assert_eq!(StatsPoint::from_snapshot(&s).ram_pct, None);
+}
+
+#[test]
+fn press_without_page_id_still_parses() {
+    for (json, id) in [
+        (r#"{"type":"press","buttonId":"a"}"#, "a"),
+        (r#"{"type":"release","buttonId":"a"}"#, "a"),
+        (r#"{"type":"cancel","buttonId":"a"}"#, "a"),
+    ] {
+        let m: ClientMessage = serde_json::from_str(json).unwrap();
+        match m {
+            ClientMessage::Press { button_id, page_id }
+            | ClientMessage::Release { button_id, page_id }
+            | ClientMessage::Cancel { button_id, page_id } => {
+                assert_eq!(button_id, id);
+                assert_eq!(page_id, None);
+            }
+            other => panic!("{other:?}"),
+        }
+        assert_eq!(
+            serde_json::to_string(&serde_json::from_str::<ClientMessage>(json).unwrap()).unwrap(),
+            json
+        );
+    }
+}
+
+#[test]
+fn layout_button_without_face_defaults() {
+    let json = r##"{"id":"a","slot":0,"label":"A","bg":"#000000","fg":"#FFFFFF","mode":"tap"}"##;
+    let b: deckstudio_core::protocol::ButtonView = serde_json::from_str(json).unwrap();
+    assert_eq!(b.face, deckstudio_core::protocol::FaceView::None);
+    assert!(!b.on && !b.unavailable);
 }

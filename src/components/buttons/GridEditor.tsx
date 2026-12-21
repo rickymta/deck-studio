@@ -1,0 +1,167 @@
+import { useState } from 'react'
+import type { PageConfig } from '../../lib/deck'
+import FaceThumb from './FaceThumb'
+
+export const SLOT_MIME = 'application/x-deck-slot'
+export const PRESET_MIME = 'application/x-deck-preset'
+
+interface Props {
+  page: PageConfig
+  selectedSlot: number | null
+  onSelect: (slot: number | null) => void
+  onMove: (from: number, to: number, copy: boolean) => void
+  onDropPreset: (slot: number, presetId: string) => void
+  onDelete: (slot: number) => void
+  onGrid: (rows: number, cols: number) => void
+}
+
+const SIZES = [1, 2, 3, 4, 5, 6, 7, 8]
+
+export default function GridEditor({
+  page,
+  selectedSlot,
+  onSelect,
+  onMove,
+  onDropPreset,
+  onDelete,
+  onGrid,
+}: Props) {
+  const [over, setOver] = useState<number | null>(null)
+  const [trash, setTrash] = useState(false)
+  const folder = page.parent !== null
+  const count = page.rows * page.cols
+  const bySlot = new Map(page.buttons.map((b) => [b.slot, b]))
+
+  const accepts = (e: React.DragEvent) =>
+    e.dataTransfer.types.includes(SLOT_MIME) || e.dataTransfer.types.includes(PRESET_MIME)
+
+  const drop = (slot: number) => (e: React.DragEvent) => {
+    e.preventDefault()
+    setOver(null)
+    const preset = e.dataTransfer.getData(PRESET_MIME)
+    const from = e.dataTransfer.getData(SLOT_MIME)
+    if (preset) onDropPreset(slot, preset)
+    else if (from !== '') onMove(Number(from), slot, e.ctrlKey || e.altKey)
+  }
+
+  const select = 'rounded border border-zinc-700 bg-zinc-800 px-1 py-0.5 text-sm'
+  return (
+    <section aria-label="Button grid">
+      <div className="mb-2 flex items-center gap-3 text-sm">
+        <label>
+          Rows{' '}
+          <select
+            aria-label="Rows"
+            value={page.rows}
+            onChange={(e) => onGrid(Number(e.target.value), page.cols)}
+            className={select}
+          >
+            {SIZES.map((n) => (
+              <option key={n}>{n}</option>
+            ))}
+          </select>
+        </label>
+        <label>
+          Columns{' '}
+          <select
+            aria-label="Columns"
+            value={page.cols}
+            onChange={(e) => onGrid(page.rows, Number(e.target.value))}
+            className={select}
+          >
+            {SIZES.map((n) => (
+              <option key={n}>{n}</option>
+            ))}
+          </select>
+        </label>
+        <span className="text-xs text-zinc-500">Drag to move · Ctrl/Alt-drag to copy</span>
+      </div>
+      <div
+        className="grid gap-2"
+        style={{ gridTemplateColumns: `repeat(${page.cols}, minmax(0, 1fr))` }}
+      >
+        {Array.from({ length: count }, (_, slot) => {
+          const b = bySlot.get(slot)
+          if (folder && slot === 0) {
+            return (
+              <div
+                key={slot}
+                aria-label="Back button (reserved)"
+                className="flex aspect-square flex-col items-center justify-center rounded-lg border border-zinc-800 bg-zinc-900 text-xs text-zinc-600 opacity-50"
+              >
+                ← Back
+              </div>
+            )
+          }
+          const common = {
+            onDragOver: (e: React.DragEvent) => {
+              if (accepts(e)) {
+                e.preventDefault()
+                setOver(slot)
+              }
+            },
+            onDragLeave: () => setOver((o) => (o === slot ? null : o)),
+            onDrop: drop(slot),
+          }
+          const ring =
+            over === slot ? 'ring-2 ring-sky-400' : selectedSlot === slot ? 'ring-2 ring-white' : ''
+          if (!b) {
+            return (
+              <button
+                key={slot}
+                type="button"
+                aria-label={`Empty slot ${slot + 1}`}
+                onClick={() => onSelect(slot)}
+                {...common}
+                className={`aspect-square rounded-lg border border-dashed border-zinc-700 text-zinc-600 hover:border-zinc-500 ${ring}`}
+              >
+                +
+              </button>
+            )
+          }
+          return (
+            <button
+              key={slot}
+              type="button"
+              draggable
+              aria-label={`Slot ${slot + 1}: ${b.label || b.id}`}
+              aria-pressed={selectedSlot === slot}
+              onClick={() => onSelect(slot)}
+              onKeyDown={(e) => {
+                if (e.key === 'Delete' || e.key === 'Backspace') onDelete(slot)
+              }}
+              onDragStart={(e) => {
+                e.dataTransfer.setData(SLOT_MIME, String(slot))
+                e.dataTransfer.effectAllowed = 'copyMove'
+              }}
+              {...common}
+              style={{ backgroundColor: b.bg, color: b.fg }}
+              className={`flex aspect-square flex-col items-center justify-center gap-1 overflow-hidden rounded-lg p-1 text-xs ${ring}`}
+            >
+              <FaceThumb face={b.face} size={36} />
+              <span className="max-w-full truncate">{b.label}</span>
+            </button>
+          )
+        })}
+      </div>
+      <div
+        onDragOver={(e) => {
+          if (e.dataTransfer.types.includes(SLOT_MIME)) {
+            e.preventDefault()
+            setTrash(true)
+          }
+        }}
+        onDragLeave={() => setTrash(false)}
+        onDrop={(e) => {
+          e.preventDefault()
+          setTrash(false)
+          const from = e.dataTransfer.getData(SLOT_MIME)
+          if (from !== '') onDelete(Number(from))
+        }}
+        className={`mt-3 rounded border border-dashed px-2 py-1 text-center text-xs ${trash ? 'border-red-400 text-red-300' : 'border-zinc-700 text-zinc-500'}`}
+      >
+        Drop a button here to delete it
+      </div>
+    </section>
+  )
+}

@@ -81,6 +81,7 @@ class DeckConnectionTest {
         override fun onClosed(reason: String) { events.add("closed:$reason") }
         override fun onStats(m: Stats) { events.add("stats:${m.cpu.name}:${m.gpu}") }
         override fun onAgenda(m: Agenda) { events.add("agenda:${m.todos.size}") }
+        override fun onIcon(m: io.github.rickymta.deckstudio.protocol.Icon) { events.add("icon:${m.hash}:${m.png}") }
     }
 
     private val agentListener = object : WebSocketListener() {
@@ -231,6 +232,32 @@ class DeckConnectionTest {
         assertEquals("""{"type":"subscribe","stats":true}""", String(nextAgentSaw() as ByteArray))
         assertEquals("""{"type":"todoSet","id":"a1b2c3","done":true}""", String(nextAgentSaw() as ByteArray))
     }
+
+    @Test fun press_release_cancel_carry_pageId_and_iconGet_is_sent() {
+        startPaired()
+        nextAgentSaw(); nextAgentSaw()
+        assertEquals("welcome:DESKTOP-DEV", nextEvent())
+        assertTrue(conn!!.press("copy", "main"))
+        assertTrue(conn!!.release("copy", "main"))
+        assertTrue(conn!!.cancel("copy", "main"))
+        assertTrue(conn!!.iconGet("0123456789abcdef"))
+        assertEquals(fixtureCompact("client.press.json"), String(nextAgentSaw() as ByteArray))
+        assertEquals(fixtureCompact("client.release.json"), String(nextAgentSaw() as ByteArray))
+        assertEquals(fixtureCompact("client.cancel.json"), String(nextAgentSaw() as ByteArray))
+        assertEquals(fixtureCompact("client.iconGet.json"), String(nextAgentSaw() as ByteArray))
+    }
+
+    @Test fun icon_reaches_listener() {
+        startPaired()
+        nextAgentSaw(); nextAgentSaw()
+        assertEquals("welcome:DESKTOP-DEV", nextEvent())
+        assertEquals("layout:0", nextEvent())
+        agentSocket!!.send(sealS2c(fixture("server.icon.json")))
+        assertEquals("icon:0123456789abcdef:iVBORw0KGgo", nextEvent())
+    }
+
+    private fun fixtureCompact(name: String) =
+        kotlinx.serialization.json.Json.parseToJsonElement(fixture(name)).toString()
 
     @Test fun unknown_encrypted_type_is_ignored() {
         startPaired()

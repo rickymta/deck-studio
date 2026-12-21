@@ -4,7 +4,7 @@ Turn an old Android phone into a Stream Deck–style macro pad for your Windows 
 computer. The phone is only a touch surface; a Rust/Tauri agent on the computer holds the layout and
 runs the actions.
 
-Status: phase 0–2 and the swipeable dashboard slides implemented (Android app → agent pipeline with tap/hold, QR pairing, encrypted
+Status: phase 0–2, the swipeable dashboard slides and the button editor (wave A) implemented (Android app → agent pipeline with tap/hold, QR pairing, encrypted
 session, auto-reconnect, tray agent); on-device hardware checks are still pending. See [docs/roadmap.md](docs/roadmap.md) and the
 [design](docs/superpowers/specs/2026-12-20-deckstudio-design.md).
 
@@ -55,6 +55,30 @@ Notes on the agent:
 - Protocol v2 is not compatible with phase 1: after upgrading, the phone app must be **paired again**
   (a real v1 hello, which has no `nonceC`, gets `unsupportedProtocol`; covered by
   `literal_phase1_hello_gets_unsupported_protocol_and_close`).
+
+## Button editor (wave A)
+
+The **Buttons** tab of the desktop window edits the deck the phone shows: several pages, folders (a folder page gets an
+automatic Back button in slot 0), a 1–8 × 1–8 grid per page, drag-and-drop placement, and a face for every button — your own
+image, up to four characters of text, or one of ~40 built-in DeckStudio icons. Actions: `hotkey` (tap or hold), `text`,
+`launch`, `url` (http/https only), `media` (play/pause, next, prev, mute, volume; not supported on macOS), `sound` (press to
+play, press again to stop; WAV/MP3/OGG ≤ 10 MB and ≤ 60 s) and `page` (go to a page, open a folder, back). The preset library
+has Office and Stream templates; OBS templates are not in wave A. Saving pushes the new layout to every connected phone.
+
+- Files live in the user config folder next to `devices.json`: `deck.json` (the deck; written atomically, and if it is
+  corrupt the UI reports the error and the file is never overwritten), `icons/<hash>.png` (images are cropped to a square and
+  scaled to 128×128 PNG) and `sounds/<hash>.<ext>`. Files no button uses are deleted on save.
+- Every phone session has its own current page (it starts at the home page and is not saved). A `press` for a page the phone
+  is no longer on is ignored, and held keys are released before a new layout is sent.
+- A corrupt `deck.json` keeps the agent from starting (phones cannot connect and the dashboard stops) until the file is fixed
+  or removed.
+- Button ids are readable, deterministic and unique within the deck (`copy`, `copy-2`, …) rather than random as spec §5.1 says.
+- Dragging image files from Explorer/Finder onto a cell is not supported (the window keeps `dragDropEnabled: false`, which
+  in-app drag-and-drop needs on Windows); use **Choose image…** instead.
+- `launch` on Windows: a bare `name.exe` with no arguments that CreateProcess cannot find (programs registered only under App
+  Paths, e.g. `outlook.exe`) is opened through the shell; a bare name with arguments gets an error asking for the full path.
+- Images only travel inside the encrypted session (`iconGet` → `icon`); the agent opens no HTTP route.
+- Verification: [docs/verification/2026-12-21-button-editor.md](docs/verification/2026-12-21-button-editor.md).
 
 ## Dashboard (slides)
 

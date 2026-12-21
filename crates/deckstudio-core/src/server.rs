@@ -28,16 +28,19 @@ use tokio::net::TcpListener;
 use tokio::sync::broadcast;
 use tokio_util::sync::CancellationToken;
 
+use deckstudio_sound::{SoundPlayer, SoundStore};
+
 use crate::crypto::{
     FrameCipher, Key32, SessionKeys, b64d, b64d_array, b64e, random_bytes, session_keys,
     verify_auth_mac,
 };
 use crate::dashboard::DashboardStore;
+use crate::deck_store::DeckStore;
 use crate::devices::{DeviceStore, PairedDevice, StoreError};
-use crate::dispatcher::{DeviceSession, Dispatcher};
+use crate::dispatcher::{DeviceSession, Dispatcher, Launcher};
 use crate::history::History;
+use crate::icon_store::IconStore;
 use crate::input::InputBackend;
-use crate::layout::Page;
 use crate::netfilter::is_lan_peer;
 use crate::pairing::PairingManager;
 use crate::protocol::{ClientMessage, ErrorCode, PROTOCOL_VERSION, ServerMessage, WeatherMessage};
@@ -79,7 +82,8 @@ struct Registry {
 /// Shared agent state: one clone per connection.
 #[derive(Clone)]
 pub struct AgentState {
-    page: Arc<Page>,
+    deck: Arc<DeckStore>,
+    icons: Arc<IconStore>,
     dispatcher: Arc<Dispatcher>,
     devices: Arc<DeviceStore>,
     pairing: Arc<PairingManager>,
@@ -97,9 +101,14 @@ pub struct AgentState {
 }
 
 impl AgentState {
+    #[allow(clippy::too_many_arguments)]
     pub fn new(
-        page: Arc<Page>,
+        deck: Arc<DeckStore>,
+        icons: Arc<IconStore>,
         backend: Arc<dyn InputBackend>,
+        launcher: Arc<dyn Launcher>,
+        sounds: Arc<SoundPlayer>,
+        sound_store: Arc<SoundStore>,
         devices: Arc<DeviceStore>,
         pairing: Arc<PairingManager>,
         dashboard: Arc<DashboardStore>,
@@ -107,8 +116,15 @@ impl AgentState {
         agent_version: String,
     ) -> Self {
         Self {
-            dispatcher: Arc::new(Dispatcher::new(page.clone(), backend)),
-            page,
+            dispatcher: Arc::new(Dispatcher::new(
+                deck.clone(),
+                backend,
+                launcher,
+                sounds,
+                sound_store,
+            )),
+            deck,
+            icons,
             devices,
             pairing,
             dashboard,
@@ -156,6 +172,14 @@ impl AgentState {
 
     pub fn dashboard(&self) -> &Arc<DashboardStore> {
         &self.dashboard
+    }
+
+    pub fn deck(&self) -> &Arc<DeckStore> {
+        &self.deck
+    }
+
+    pub fn icons(&self) -> &Arc<IconStore> {
+        &self.icons
     }
 
     /// Ids of devices that currently have at least one live session (sorted).
@@ -683,7 +707,7 @@ impl<'a> ActiveSession<'a> {
             id,
             cancel,
             mailbox,
-            session: DeviceSession::default(),
+            session: DeviceSession::new(&state.deck.get().home),
         })
     }
 }

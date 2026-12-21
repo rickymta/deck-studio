@@ -46,5 +46,15 @@ class TouchTracker(
         cancelled.forEach(onCancel)
     }
 
+    /**
+     * A different page (or button set) replaces the layout: the agent releases everything itself,
+     * so tap buttons get `cancel` (never `release`, which would run the action) and holds are released.
+     */
+    fun cancelAllForLayoutChange() {
+        val held = byPointer.values.toList()
+        byPointer.clear()
+        held.forEach { if (modeOf(it) == "hold") onRelease(it) else onCancel(it) }
+    }
+
     fun holdingHold(modeOf: (String) -> String?): Boolean = byPointer.values.any { modeOf(it) == "hold" }
 }

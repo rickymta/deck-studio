@@ -61,4 +61,26 @@ class TouchTrackerTest {
         t.up(1)
         assertFalse(t.holdingHold { modes[it] })
     }
+
+    @Test fun cancelAllForLayoutChangeCancelsTapAndReleasesHold() {
+        t.modeOf = { modes[it] }
+        t.down(0, "a"); t.down(1, "h")
+        events.clear()
+        t.cancelAllForLayoutChange()
+        assertEquals(listOf("C:a", "R:h"), events)
+        t.up(0); t.up(1)
+        assertEquals(listOf("C:a", "R:h"), events) // nothing left to release
+    }
+
+    @Test fun layoutChangeDetection() {
+        fun l(page: String, vararg ids: String) = io.github.rickymta.deckstudio.protocol.Layout(
+            page, 1, 4,
+            ids.mapIndexed { i, id -> io.github.rickymta.deckstudio.protocol.ButtonView(id, i, id, bg = "#000", fg = "#fff") },
+        )
+        assertTrue(LayoutChange.requiresCancel(null, l("p", "a")).not())
+        assertFalse(LayoutChange.requiresCancel(l("p", "a", "b"), l("p", "a", "b")))
+        assertTrue(LayoutChange.requiresCancel(l("p", "a", "b"), l("q", "a", "b")))
+        assertTrue(LayoutChange.requiresCancel(l("p", "a", "b"), l("p", "a")))
+        assertTrue(LayoutChange.requiresCancel(l("p", "a", "b"), l("p", "b", "a")))
+    }
 }

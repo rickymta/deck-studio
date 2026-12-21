@@ -4,12 +4,15 @@ use std::sync::Mutex;
 
 use thiserror::Error;
 
+use crate::deck::MediaKey;
 use crate::keys::Key;
 
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum InputError {
     #[error("key {0:?} is not supported by this backend")]
     Unsupported(Key),
+    #[error("media key {0:?} is not supported on this system")]
+    MediaUnsupported(MediaKey),
     #[error("input backend error: {0}")]
     Backend(String),
 }
@@ -19,6 +22,9 @@ pub trait InputBackend: Send + Sync {
     fn key_down(&self, key: Key) -> Result<(), InputError>;
     fn key_up(&self, key: Key) -> Result<(), InputError>;
     fn type_text(&self, text: &str) -> Result<(), InputError>;
+    /// Presses and releases a media/volume key. Systems that cannot (macOS)
+    /// answer [`InputError::MediaUnsupported`].
+    fn media(&self, key: MediaKey) -> Result<(), InputError>;
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -26,6 +32,7 @@ pub enum InputEvent {
     Down(Key),
     Up(Key),
     Text(String),
+    Media(MediaKey),
 }
 
 /// Backend that records every call instead of touching the keyboard.
@@ -63,6 +70,11 @@ impl InputBackend for RecordingBackend {
 
     fn type_text(&self, text: &str) -> Result<(), InputError> {
         self.push(InputEvent::Text(text.to_owned()));
+        Ok(())
+    }
+
+    fn media(&self, key: MediaKey) -> Result<(), InputError> {
+        self.push(InputEvent::Media(key));
         Ok(())
     }
 }

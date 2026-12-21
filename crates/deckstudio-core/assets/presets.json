@@ -1,0 +1,386 @@
+[
+ {
+  "id": "copy",
+  "name": "Copy",
+  "group": "office",
+  "face": "copy",
+  "hotkey": {
+   "windows": "ctrl+c",
+   "macos": "meta+c"
+  }
+ },
+ {
+  "id": "cut",
+  "name": "Cut",
+  "group": "office",
+  "face": "cut",
+  "hotkey": {
+   "windows": "ctrl+x",
+   "macos": "meta+x"
+  }
+ },
+ {
+  "id": "paste",
+  "name": "Paste",
+  "group": "office",
+  "face": "paste",
+  "hotkey": {
+   "windows": "ctrl+v",
+   "macos": "meta+v"
+  }
+ },
+ {
+  "id": "undo",
+  "name": "Undo",
+  "group": "office",
+  "face": "undo",
+  "hotkey": {
+   "windows": "ctrl+z",
+   "macos": "meta+z"
+  }
+ },
+ {
+  "id": "redo",
+  "name": "Redo",
+  "group": "office",
+  "face": "redo",
+  "hotkey": {
+   "windows": "ctrl+y",
+   "macos": "meta+shift+z"
+  }
+ },
+ {
+  "id": "select-all",
+  "name": "Select all",
+  "group": "office",
+  "face": "select-all",
+  "hotkey": {
+   "windows": "ctrl+a",
+   "macos": "meta+a"
+  }
+ },
+ {
+  "id": "save",
+  "name": "Save",
+  "group": "office",
+  "face": "save",
+  "hotkey": {
+   "windows": "ctrl+s",
+   "macos": "meta+s"
+  }
+ },
+ {
+  "id": "find",
+  "name": "Find",
+  "group": "office",
+  "face": "find",
+  "hotkey": {
+   "windows": "ctrl+f",
+   "macos": "meta+f"
+  }
+ },
+ {
+  "id": "screenshot",
+  "name": "Screenshot",
+  "group": "office",
+  "face": "screenshot",
+  "hotkey": {
+   "windows": "meta+shift+s",
+   "macos": "meta+shift+4"
+  }
+ },
+ {
+  "id": "lock-screen",
+  "name": "Lock screen",
+  "group": "office",
+  "face": "lock",
+  "osAction": {
+   "windows": {
+    "type": "launch",
+    "target": "rundll32.exe",
+    "args": [
+     "user32.dll,LockWorkStation"
+    ]
+   },
+   "macos": {
+    "type": "hotkey",
+    "chord": "ctrl+meta+q"
+   }
+  }
+ },
+ {
+  "id": "show-desktop",
+  "name": "Show desktop",
+  "group": "office",
+  "face": "desktop",
+  "hotkey": {
+   "windows": "meta+d",
+   "macos": "f11"
+  }
+ },
+ {
+  "id": "switch-window",
+  "name": "Switch window",
+  "group": "office",
+  "face": "switch-window",
+  "hotkey": {
+   "windows": "alt+tab",
+   "macos": "meta+tab"
+  }
+ },
+ {
+  "id": "new-tab",
+  "name": "New tab",
+  "group": "office",
+  "face": "tab-new",
+  "hotkey": {
+   "windows": "ctrl+t",
+   "macos": "meta+t"
+  }
+ },
+ {
+  "id": "close-tab",
+  "name": "Close tab",
+  "group": "office",
+  "face": "tab-close",
+  "hotkey": {
+   "windows": "ctrl+w",
+   "macos": "meta+w"
+  }
+ },
+ {
+  "id": "reopen-tab",
+  "name": "Reopen tab",
+  "group": "office",
+  "face": "tab-reopen",
+  "hotkey": {
+   "windows": "ctrl+shift+t",
+   "macos": "meta+shift+t"
+  }
+ },
+ {
+  "id": "zoom-in",
+  "name": "Zoom in",
+  "group": "office",
+  "face": "zoom-in",
+  "hotkey": {
+   "windows": "ctrl+=",
+   "macos": "meta+="
+  }
+ },
+ {
+  "id": "zoom-out",
+  "name": "Zoom out",
+  "group": "office",
+  "face": "zoom-out",
+  "hotkey": {
+   "windows": "ctrl+-",
+   "macos": "meta+-"
+  }
+ },
+ {
+  "id": "teams-mute",
+  "name": "Teams mute",
+  "group": "office",
+  "face": "mic-off",
+  "hotkey": {
+   "windows": "ctrl+shift+m",
+   "macos": "meta+shift+m"
+  }
+ },
+ {
+  "id": "teams-camera",
+  "name": "Teams camera",
+  "group": "office",
+  "face": "camera-off",
+  "hotkey": {
+   "windows": "ctrl+shift+o",
+   "macos": "meta+shift+o"
+  }
+ },
+ {
+  "id": "zoom-mute",
+  "name": "Zoom mute",
+  "group": "office",
+  "face": "mic-off",
+  "hotkey": {
+   "windows": "alt+a",
+   "macos": "meta+shift+a"
+  }
+ },
+ {
+  "id": "zoom-camera",
+  "name": "Zoom camera",
+  "group": "office",
+  "face": "camera-off",
+  "hotkey": {
+   "windows": "alt+v",
+   "macos": "meta+shift+v"
+  }
+ },
+ {
+  "id": "meet-mute",
+  "name": "Meet mute",
+  "group": "office",
+  "face": "mic-off",
+  "hotkey": {
+   "windows": "ctrl+d",
+   "macos": "meta+d"
+  }
+ },
+ {
+  "id": "meet-camera",
+  "name": "Meet camera",
+  "group": "office",
+  "face": "camera-off",
+  "hotkey": {
+   "windows": "ctrl+e",
+   "macos": "meta+e"
+  }
+ },
+ {
+  "id": "open-browser",
+  "name": "Open browser",
+  "group": "office",
+  "face": "browser",
+  "action": {
+   "type": "url",
+   "url": "https://www.google.com"
+  }
+ },
+ {
+  "id": "open-mail",
+  "name": "Open mail",
+  "group": "office",
+  "face": "mail",
+  "osAction": {
+   "windows": {
+    "type": "launch",
+    "target": "outlook.exe",
+    "args": []
+   },
+   "macos": {
+    "type": "launch",
+    "target": "Mail.app",
+    "args": []
+   }
+  }
+ },
+ {
+  "id": "open-calculator",
+  "name": "Open calculator",
+  "group": "office",
+  "face": "calculator",
+  "osAction": {
+   "windows": {
+    "type": "launch",
+    "target": "calc.exe",
+    "args": []
+   },
+   "macos": {
+    "type": "launch",
+    "target": "Calculator.app",
+    "args": []
+   }
+  }
+ },
+ {
+  "id": "play-sound",
+  "name": "Play sound",
+  "group": "stream",
+  "face": "sound",
+  "action": {
+   "type": "sound",
+   "hash": "",
+   "volume": 100
+  }
+ },
+ {
+  "id": "play-pause",
+  "name": "Play/Pause",
+  "group": "stream",
+  "face": "play-pause",
+  "osAction": {
+   "windows": {
+    "type": "media",
+    "key": "playPause"
+   },
+   "macos": null
+  }
+ },
+ {
+  "id": "next",
+  "name": "Next",
+  "group": "stream",
+  "face": "next",
+  "osAction": {
+   "windows": {
+    "type": "media",
+    "key": "next"
+   },
+   "macos": null
+  }
+ },
+ {
+  "id": "prev",
+  "name": "Prev",
+  "group": "stream",
+  "face": "prev",
+  "osAction": {
+   "windows": {
+    "type": "media",
+    "key": "prev"
+   },
+   "macos": null
+  }
+ },
+ {
+  "id": "volume-up",
+  "name": "Volume up",
+  "group": "stream",
+  "face": "volume-up",
+  "osAction": {
+   "windows": {
+    "type": "media",
+    "key": "volUp"
+   },
+   "macos": null
+  }
+ },
+ {
+  "id": "volume-down",
+  "name": "Volume down",
+  "group": "stream",
+  "face": "volume-down",
+  "osAction": {
+   "windows": {
+    "type": "media",
+    "key": "volDown"
+   },
+   "macos": null
+  }
+ },
+ {
+  "id": "mute",
+  "name": "Mute",
+  "group": "stream",
+  "face": "mute",
+  "osAction": {
+   "windows": {
+    "type": "media",
+    "key": "mute"
+   },
+   "macos": null
+  }
+ },
+ {
+  "id": "mic-mute",
+  "name": "Mic mute",
+  "group": "stream",
+  "face": "mic-off",
+  "hotkey": {
+   "windows": "meta+alt+k",
+   "macos": null
+  }
+ }
+]

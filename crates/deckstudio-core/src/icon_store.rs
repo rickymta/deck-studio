@@ -1,0 +1,327 @@
+//! Button image store: imports user images as 128×128 PNGs addressed by hash
+//! (`icons/<hash>.png`) and serves DeckStudio's built-in icon set.
+
+use std::collections::{HashMap, HashSet};
+use std::io::Cursor;
+use std::path::{Path, PathBuf};
+
+use image::codecs::png::{CompressionType, FilterType, PngEncoder};
+use image::imageops::FilterType as Resize;
+use image::{
+    ExtendedColorType, ImageDecoder, ImageEncoder, ImageFormat, ImageReader, Limits, RgbaImage,
+};
+use sha2::{Digest, Sha256};
+use thiserror::Error;
+
+use crate::devices::StoreError;
+
+pub const ICON_PX: u32 = 128;
+pub const MAX_ICON_INPUT: usize = 10 * 1024 * 1024;
+pub const MAX_ICON_PNG: usize = 64 * 1024;
+
+/// Temp files older than this are leftovers of a crashed write.
+const STALE_TMP_AGE: std::time::Duration = std::time::Duration::from_secs(3600);
+
+/// Pixel-dimension and memory caps applied while decoding untrusted images.
+const MAX_DECODE_DIM: u32 = 8192;
+const MAX_DECODE_ALLOC: u64 = 512 * 1024 * 1024;
+
+#[derive(Debug, Error)]
+pub enum IconError {
+    #[error("image is larger than 10 MB")]
+    TooLarge,
+    #[error("unsupported image format (use PNG, JPEG or WebP)")]
+    Unsupported,
+    #[error("cannot decode image: {0}")]
+    Decode(String),
+    #[error(transparent)]
+    Store(#[from] StoreError),
+}
+
+/// DeckStudio's own icon set, rendered from `assets/icons/*.svg` by
+/// `examples/render_icons.rs`. Sorted by name.
+static BUILTIN: &[(&str, &[u8])] = &[
+    ("app", include_bytes!("../assets/icons/app.png")),
+    ("back", include_bytes!("../assets/icons/back.png")),
+    ("browser", include_bytes!("../assets/icons/browser.png")),
+    (
+        "calculator",
+        include_bytes!("../assets/icons/calculator.png"),
+    ),
+    ("camera", include_bytes!("../assets/icons/camera.png")),
+    (
+        "camera-off",
+        include_bytes!("../assets/icons/camera-off.png"),
+    ),
+    ("copy", include_bytes!("../assets/icons/copy.png")),
+    ("cut", include_bytes!("../assets/icons/cut.png")),
+    ("desktop", include_bytes!("../assets/icons/desktop.png")),
+    ("eye", include_bytes!("../assets/icons/eye.png")),
+    ("find", include_bytes!("../assets/icons/find.png")),
+    ("folder", include_bytes!("../assets/icons/folder.png")),
+    ("keyboard", include_bytes!("../assets/icons/keyboard.png")),
+    ("link", include_bytes!("../assets/icons/link.png")),
+    ("lock", include_bytes!("../assets/icons/lock.png")),
+    ("mail", include_bytes!("../assets/icons/mail.png")),
+    ("mic", include_bytes!("../assets/icons/mic.png")),
+    ("mic-off", include_bytes!("../assets/icons/mic-off.png")),
+    ("mute", include_bytes!("../assets/icons/mute.png")),
+    ("next", include_bytes!("../assets/icons/next.png")),
+    ("page", include_bytes!("../assets/icons/page.png")),
+    ("paste", include_bytes!("../assets/icons/paste.png")),
+    (
+        "play-pause",
+        include_bytes!("../assets/icons/play-pause.png"),
+    ),
+    ("prev", include_bytes!("../assets/icons/prev.png")),
+    ("record", include_bytes!("../assets/icons/record.png")),
+    ("redo", include_bytes!("../assets/icons/redo.png")),
+    ("save", include_bytes!("../assets/icons/save.png")),
+    ("scene", include_bytes!("../assets/icons/scene.png")),
+    (
+        "screenshot",
+        include_bytes!("../assets/icons/screenshot.png"),
+    ),
+    (
+        "select-all",
+        include_bytes!("../assets/icons/select-all.png"),
+    ),
+    ("sound", include_bytes!("../assets/icons/sound.png")),
+    ("source", include_bytes!("../assets/icons/source.png")),
+    ("stream", include_bytes!("../assets/icons/stream.png")),
+    (
+        "switch-window",
+        include_bytes!("../assets/icons/switch-window.png"),
+    ),
+    ("tab-close", include_bytes!("../assets/icons/tab-close.png")),
+    ("tab-new", include_bytes!("../assets/icons/tab-new.png")),
+    (
+        "tab-reopen",
+        include_bytes!("../assets/icons/tab-reopen.png"),
+    ),
+    ("text", include_bytes!("../assets/icons/text.png")),
+    ("undo", include_bytes!("../assets/icons/undo.png")),
+    (
+        "volume-down",
+        include_bytes!("../assets/icons/volume-down.png"),
+    ),
+    ("volume-up", include_bytes!("../assets/icons/volume-up.png")),
+    ("zoom-in", include_bytes!("../assets/icons/zoom-in.png")),
+    ("zoom-out", include_bytes!("../assets/icons/zoom-out.png")),
+];
+
+pub struct IconStore {
+    dir: PathBuf,
+    /// builtin name → hash
+    names: HashMap<&'static str, String>,
+    /// hash → builtin PNG bytes
+    by_hash: HashMap<String, &'static [u8]>,
+}
+
+impl IconStore {
+    /// Creates `dir` if needed and indexes the built-in icons by hash.
+    pub fn open(dir: PathBuf) -> Result<Self, StoreError> {
+        std::fs::create_dir_all(&dir).map_err(|source| StoreError::Io {
+            path: dir.clone(),
+            source,
+        })?;
+        let mut names = HashMap::new();
+        let mut by_hash = HashMap::new();
+        for (name, bytes) in BUILTIN {
+            let hash = hash_png(bytes);
+            names.insert(*name, hash.clone());
+            by_hash.insert(hash, *bytes);
+        }
+        Ok(Self {
+            dir,
+            names,
+            by_hash,
+        })
+    }
+
+    /// Decodes, centre-crops to a square, resizes to 128×128 and stores the
+    /// PNG. Returns its hash.
+    pub fn import(&self, bytes: &[u8]) -> Result<String, IconError> {
+        if bytes.len() > MAX_ICON_INPUT {
+            return Err(IconError::TooLarge);
+        }
+        let png = process(bytes)?;
+        let hash = hash_png(&png);
+        if !self.by_hash.contains_key(&hash) {
+            let path = self.file(&hash);
+            if !path.exists() {
+                write_bytes_atomic(&path, &png)?;
+            }
+        }
+        Ok(hash)
+    }
+
+    pub fn get(&self, hash: &str) -> Option<Vec<u8>> {
+        if !is_hash(hash) {
+            return None;
+        }
+        if let Some(b) = self.by_hash.get(hash) {
+            return Some(b.to_vec());
+        }
+        std::fs::read(self.file(hash)).ok()
+    }
+
+    pub fn builtin_hash(&self, name: &str) -> Option<String> {
+        self.names.get(name).cloned()
+    }
+
+    pub fn builtin_names(&self) -> Vec<String> {
+        BUILTIN.iter().map(|(n, _)| (*n).to_string()).collect()
+    }
+
+    /// Deletes stored icons whose hash is not in `keep`. Built-ins live in
+    /// memory and are never touched. Returns the number removed.
+    pub fn gc(&self, keep: &HashSet<String>) -> Result<usize, StoreError> {
+        let io = |source| StoreError::Io {
+            path: self.dir.clone(),
+            source,
+        };
+        let mut removed = 0;
+        for entry in std::fs::read_dir(&self.dir).map_err(io)? {
+            let path = entry.map_err(io)?.path();
+            if path.extension().is_some_and(|e| e == "tmp") {
+                // Only abandoned temp files: a fresh one may belong to a
+                // concurrent import. Errors are irrelevant here.
+                let stale = entry_age(&path).is_some_and(|age| age >= STALE_TMP_AGE);
+                if stale {
+                    let _ = std::fs::remove_file(&path);
+                }
+                continue;
+            }
+            let stem = path.file_stem().and_then(|s| s.to_str());
+            let is_png = path.extension().is_some_and(|e| e == "png");
+            let Some(stem) = stem.filter(|s| is_png && is_hash(s)) else {
+                continue;
+            };
+            if !keep.contains(stem) && !self.by_hash.contains_key(stem) {
+                std::fs::remove_file(&path).map_err(|source| StoreError::Io {
+                    path: path.clone(),
+                    source,
+                })?;
+                removed += 1;
+            }
+        }
+        Ok(removed)
+    }
+
+    fn file(&self, hash: &str) -> PathBuf {
+        self.dir.join(format!("{hash}.png"))
+    }
+}
+
+fn entry_age(path: &Path) -> Option<std::time::Duration> {
+    let modified = std::fs::metadata(path).ok()?.modified().ok()?;
+    std::time::SystemTime::now().duration_since(modified).ok()
+}
+
+fn is_hash(s: &str) -> bool {
+    s.len() == 16 && s.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+fn hash_png(png: &[u8]) -> String {
+    let digest = Sha256::digest(png);
+    digest.iter().take(8).map(|b| format!("{b:02x}")).collect()
+}
+
+fn process(bytes: &[u8]) -> Result<Vec<u8>, IconError> {
+    let mut reader = ImageReader::new(Cursor::new(bytes))
+        .with_guessed_format()
+        .map_err(|e| IconError::Decode(e.to_string()))?;
+    match reader.format() {
+        Some(ImageFormat::Png | ImageFormat::Jpeg | ImageFormat::WebP) => {}
+        _ => return Err(IconError::Unsupported),
+    }
+    let mut limits = Limits::default();
+    limits.max_image_width = Some(MAX_DECODE_DIM);
+    limits.max_image_height = Some(MAX_DECODE_DIM);
+    limits.max_alloc = Some(MAX_DECODE_ALLOC);
+    reader.limits(limits);
+    let dec_err = |e: image::ImageError| IconError::Decode(e.to_string());
+    let mut decoder = reader.into_decoder().map_err(dec_err)?;
+    let orientation = decoder.orientation().map_err(dec_err)?;
+    let mut img = image::DynamicImage::from_decoder(decoder).map_err(dec_err)?;
+    img.apply_orientation(orientation);
+    let img = img.to_rgba8();
+
+    let (w, h) = img.dimensions();
+    let side = w.min(h);
+    let cropped =
+        image::imageops::crop_imm(&img, (w - side) / 2, (h - side) / 2, side, side).to_image();
+    let mut out = image::imageops::resize(&cropped, ICON_PX, ICON_PX, Resize::Lanczos3);
+    // Lanczos can overshoot; keep colours of fully transparent pixels tidy.
+    for p in out.pixels_mut() {
+        if p.0[3] == 0 {
+            p.0 = [0, 0, 0, 0];
+        }
+    }
+    encode_small(&out)
+}
+
+/// Encodes with maximum compression; if the result is still over the limit
+/// (noisy photos), drops low bits of each channel until it fits.
+fn encode_small(img: &RgbaImage) -> Result<Vec<u8>, IconError> {
+    let mut png = encode_png(img)?;
+    let mut bits = 7u8;
+    while png.len() > MAX_ICON_PNG && bits >= 2 {
+        let mask = !((1u16 << (8 - bits)) - 1) as u8;
+        let mut reduced = img.clone();
+        for p in reduced.pixels_mut() {
+            // Round to nearest level, saturating at 255.
+            let half = (1u16 << (7 - bits)) as u8;
+            // Alpha is left exact.
+            for c in &mut p.0[..3] {
+                *c = (c.saturating_add(half)) & mask;
+            }
+        }
+        png = encode_png(&reduced)?;
+        bits -= 1;
+    }
+    if png.len() > MAX_ICON_PNG {
+        return Err(IconError::Decode(
+            "image cannot be compressed below 64 KB".into(),
+        ));
+    }
+    Ok(png)
+}
+
+fn encode_png(img: &RgbaImage) -> Result<Vec<u8>, IconError> {
+    let mut out = Vec::new();
+    PngEncoder::new_with_quality(&mut out, CompressionType::Best, FilterType::Adaptive)
+        .write_image(
+            img.as_raw(),
+            img.width(),
+            img.height(),
+            ExtendedColorType::Rgba8,
+        )
+        .map_err(|e| IconError::Decode(e.to_string()))?;
+    Ok(out)
+}
+
+fn write_bytes_atomic(path: &Path, bytes: &[u8]) -> Result<(), StoreError> {
+    let io = |source| StoreError::Io {
+        path: path.to_path_buf(),
+        source,
+    };
+    static COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let n = COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let mut tmp_name = path.file_name().unwrap_or_default().to_os_string();
+    tmp_name.push(format!(".{}.{n}.tmp", std::process::id()));
+    let tmp = path.with_file_name(tmp_name);
+    let result = (|| {
+        use std::io::Write;
+        let mut f = std::fs::File::create(&tmp)?;
+        f.write_all(bytes)?;
+        f.sync_all()?;
+        drop(f);
+        std::fs::rename(&tmp, path)
+    })();
+    if result.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    result.map_err(io)
+}

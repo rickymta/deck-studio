@@ -9,15 +9,16 @@ use deckstudio_core::crypto::{Key32, Nonce16, b64e, random_bytes};
 use deckstudio_core::dashboard::DashboardStore;
 use deckstudio_core::dashboard::SlideSetting;
 use deckstudio_core::devices::DeviceStore;
+use deckstudio_core::icon_store::IconStore;
 use deckstudio_core::input::{InputBackend, InputError, InputEvent, RecordingBackend};
 use deckstudio_core::keys::Key;
-use deckstudio_core::layout::default_page;
 use deckstudio_core::pairing::PairingManager;
 use deckstudio_core::protocol::{
     ClientMessage, CpuStats, ErrorCode, NetStats, RamStats, ServerMessage, SlideId, StatsPoint,
     StatsSnapshot, WeatherDay, WeatherMessage, WeatherNow, WeatherPlace,
 };
 use deckstudio_core::server::{AgentEvent, AgentState, BindError, bind, router, serve};
+use deckstudio_sound::SoundPlayer;
 use futures_util::SinkExt;
 use tokio_tungstenite::tungstenite::Message;
 
@@ -25,11 +26,14 @@ use support::client::{
     Phone, Session, connect, expect_closed, hello_message, hello_with_protocol, recv_plain,
     send_plain,
 };
+use support::rig::Rig;
 
 struct Harness {
     url: String,
     backend: Arc<RecordingBackend>,
     state: AgentState,
+    rig: Rig,
+    _icons_dir: tempfile::TempDir,
 }
 
 async fn start() -> Harness {
@@ -56,10 +60,30 @@ async fn start_with_backend(
     input: Arc<dyn InputBackend>,
     f: impl FnOnce(AgentState) -> AgentState,
 ) -> Harness {
-    let backend = recording;
+    let rig = Rig::build(
+        Some(recording),
+        Arc::new(deckstudio_core::launcher::RecordingLauncher::default()),
+        |_| deckstudio_core::deck::default_deck(deckstudio_core::deck::TargetOs::Windows),
+    );
+    start_rig(devices, rig, input, f).await
+}
+
+/// Serves the deck, launcher and sound fakes of `rig`.
+async fn start_rig(
+    devices: Arc<DeviceStore>,
+    rig: Rig,
+    input: Arc<dyn InputBackend>,
+    f: impl FnOnce(AgentState) -> AgentState,
+) -> Harness {
+    let icons_dir = tempfile::tempdir().unwrap();
+    let icons = Arc::new(IconStore::open(icons_dir.path().join("icons")).unwrap());
     let state = AgentState::new(
-        Arc::new(default_page()),
+        rig.deck.clone(),
+        icons,
         input,
+        rig.launcher.clone(),
+        Arc::new(SoundPlayer::new(rig.out.clone())),
+        rig.sound_store.clone(),
         devices,
         Arc::new(PairingManager::new()),
         Arc::new(DashboardStore::in_memory()),
@@ -75,8 +99,10 @@ async fn start_with_backend(
     tokio::spawn(serve(listener, state.clone()));
     Harness {
         url: format!("ws://{addr}/ws"),
-        backend,
+        backend: rig.backend.clone(),
         state,
+        rig,
+        _icons_dir: icons_dir,
     }
 }
 
@@ -123,6 +149,16 @@ async fn eventually_long(mut cond: impl FnMut() -> bool) {
     .expect("condition not met within 5 s");
 }
 
+/// Ordered barrier: an unknown button is dispatched behind everything queued before it, so
+/// its `unknownButton` error means all earlier input has been handled.
+async fn barrier(session: &mut Session) {
+    session.send(&press("nope")).await;
+    match session.recv().await {
+        ServerMessage::Error { code, .. } => assert_eq!(code, ErrorCode::UnknownButton),
+        other => panic!("expected unknownButton barrier, got {other:?}"),
+    }
+}
+
 fn ptt_down_up() -> Vec<InputEvent> {
     vec![InputEvent::Down(Key::F(13)), InputEvent::Up(Key::F(13))]
 }
@@ -130,12 +166,14 @@ fn ptt_down_up() -> Vec<InputEvent> {
 fn press(id: &str) -> ClientMessage {
     ClientMessage::Press {
         button_id: id.into(),
+        page_id: None,
     }
 }
 
 fn release(id: &str) -> ClientMessage {
     ClientMessage::Release {
         button_id: id.into(),
+        page_id: None,
     }
 }
 
@@ -205,15 +243,16 @@ async fn press_release_types_chord() {
     session.send(&release("copy")).await;
     session.send(&ClientMessage::Ping { t: 1 }).await; // barrier: processed in order
     assert_eq!(session.recv().await, ServerMessage::Pong { t: 1 });
-    assert_eq!(
-        h.backend.events(),
-        vec![
-            InputEvent::Down(Key::Ctrl),
-            InputEvent::Down(Key::Char('c')),
-            InputEvent::Up(Key::Char('c')),
-            InputEvent::Up(Key::Ctrl),
-        ]
-    );
+    eventually_long(|| {
+        h.backend.events()
+            == vec![
+                InputEvent::Down(Key::Ctrl),
+                InputEvent::Down(Key::Char('c')),
+                InputEvent::Up(Key::Char('c')),
+                InputEvent::Up(Key::Ctrl),
+            ]
+    })
+    .await;
 }
 
 #[tokio::test]
@@ -224,11 +263,11 @@ async fn cancel_message_over_session_runs_nothing() {
     session
         .send(&ClientMessage::Cancel {
             button_id: "copy".into(),
+            page_id: None,
         })
         .await;
     session.send(&release("copy")).await;
-    session.send(&ClientMessage::Ping { t: 5 }).await; // barrier: next reply must be the pong, no error
-    assert_eq!(session.recv().await, ServerMessage::Pong { t: 5 });
+    barrier(&mut session).await;
     assert!(h.backend.events().is_empty());
 }
 
@@ -577,7 +616,7 @@ async fn replayed_frame_closes_session() {
     session.send(&release("ptt")).await;
     session.send(&ClientMessage::Ping { t: 1 }).await;
     assert_eq!(session.recv().await, ServerMessage::Pong { t: 1 });
-    assert_eq!(h.backend.events(), ptt_down_up());
+    eventually_long(|| h.backend.events() == ptt_down_up()).await;
 
     session.send_raw_binary(press_frame).await; // replay
     session.expect_closed().await; // no error frame, just a close
@@ -592,7 +631,7 @@ async fn tampered_frame_closes_session_and_releases_keys() {
     session.send(&press("ptt")).await;
     session.send(&ClientMessage::Ping { t: 1 }).await;
     assert_eq!(session.recv().await, ServerMessage::Pong { t: 1 });
-    assert_eq!(h.backend.events(), vec![InputEvent::Down(Key::F(13))]);
+    eventually_long(|| h.backend.events() == vec![InputEvent::Down(Key::F(13))]).await;
 
     let mut frame = session
         .c2s
@@ -651,7 +690,7 @@ async fn hold_press_then_drop_releases_keys() {
     session.send(&press("ptt")).await;
     session.send(&ClientMessage::Ping { t: 1 }).await;
     assert_eq!(session.recv().await, ServerMessage::Pong { t: 1 });
-    assert_eq!(h.backend.events(), vec![InputEvent::Down(Key::F(13))]);
+    eventually_long(|| h.backend.events() == vec![InputEvent::Down(Key::F(13))]).await;
     drop(session);
     eventually(|| h.backend.events() == ptt_down_up()).await;
 }
@@ -663,7 +702,7 @@ async fn shutdown_releases_held_keys_and_closes_sessions() {
     session.send(&press("ptt")).await;
     session.send(&ClientMessage::Ping { t: 1 }).await;
     assert_eq!(session.recv().await, ServerMessage::Pong { t: 1 });
-    assert_eq!(h.backend.events(), vec![InputEvent::Down(Key::F(13))]);
+    eventually_long(|| h.backend.events() == vec![InputEvent::Down(Key::F(13))]).await;
 
     h.state.shutdown();
     tokio::time::timeout(Duration::from_millis(500), async {
@@ -728,7 +767,7 @@ async fn revoking_connected_device_closes_session_and_releases_keys() {
     session.send(&press("ptt")).await;
     session.send(&ClientMessage::Ping { t: 1 }).await;
     assert_eq!(session.recv().await, ServerMessage::Pong { t: 1 });
-    assert_eq!(h.backend.events(), vec![InputEvent::Down(Key::F(13))]);
+    eventually_long(|| h.backend.events() == vec![InputEvent::Down(Key::F(13))]).await;
 
     assert!(h.state.revoke_device("dev1").unwrap());
     tokio::time::timeout(Duration::from_millis(500), session.expect_closed())
@@ -819,6 +858,10 @@ impl InputBackend for GatedBackend {
         self.gate();
         self.inner.type_text(text)
     }
+    fn media(&self, key: deckstudio_core::deck::MediaKey) -> Result<(), InputError> {
+        self.gate();
+        self.inner.media(key)
+    }
 }
 
 // The backend blocks a worker thread, so the runtime needs a second one for the test itself.
@@ -835,7 +878,7 @@ async fn revoke_with_buffered_presses_stops_dispatching() {
     .await;
     let (_, mut session) = h.login("dev1").await;
     // Pipeline a burst of taps (each release types a ctrl+c chord).
-    for _ in 0..400 {
+    for _ in 0..20 {
         session.send(&press("copy")).await;
         session.send(&release("copy")).await;
     }
@@ -851,7 +894,10 @@ async fn revoke_with_buffered_presses_stops_dispatching() {
 
     session.expect_closed().await;
     eventually_long(|| h.state.connected() == 0).await;
-    // Once connected() is 0 the session task is gone: the count below is final.
+    // The in-flight dispatch runs on the blocking pool and outlives the session task: wait for
+    // it, then give a stray later tap time to (wrongly) appear.
+    eventually_long(|| h.backend.events().len() >= 4).await;
+    tokio::time::sleep(Duration::from_millis(200)).await;
     assert_eq!(
         h.backend.events(),
         vec![
@@ -1246,4 +1292,391 @@ async fn revoked_session_gets_no_pushes() {
     h.state.publish_stats(snap(1));
     h.state.publish_weather(weather(1.0));
     s.expect_closed().await;
+}
+
+// ------------------------------------------------------- deck-driven sessions
+
+async fn start_sample(rig: Rig) -> Harness {
+    let input: Arc<dyn InputBackend> = rig.backend.clone();
+    start_rig(Arc::new(DeviceStore::in_memory()), rig, input, |s| s).await
+}
+
+fn press_on(page: &str, id: &str) -> ClientMessage {
+    ClientMessage::Press {
+        button_id: id.into(),
+        page_id: Some(page.into()),
+    }
+}
+
+fn release_on(page: &str, id: &str) -> ClientMessage {
+    ClientMessage::Release {
+        button_id: id.into(),
+        page_id: Some(page.into()),
+    }
+}
+
+async fn sync(session: &mut Session, t: u64) {
+    session.send(&ClientMessage::Ping { t }).await;
+    assert_eq!(session.recv().await, ServerMessage::Pong { t });
+}
+
+async fn expect_layout(session: &mut Session) -> deckstudio_core::protocol::LayoutMessage {
+    match session.recv().await {
+        ServerMessage::Layout(l) => l,
+        other => panic!("expected layout, got {other:?}"),
+    }
+}
+
+async fn expect_bad_message(session: &mut Session) -> String {
+    match session.recv().await {
+        ServerMessage::Error { code, message } => {
+            assert_eq!(code, ErrorCode::BadMessage);
+            message
+        }
+        other => panic!("expected error, got {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn stale_page_press_is_ignored() {
+    let h = start_sample(Rig::new()).await;
+    let (_, mut s) = h.login("dev1").await;
+    s.send(&press_on("other", "ptt")).await;
+    s.send(&release_on("other", "ptt")).await;
+    sync(&mut s, 1).await;
+    assert!(h.backend.events().is_empty());
+    s.send(&press_on("main", "ptt")).await;
+    sync(&mut s, 2).await;
+    eventually_long(|| h.backend.events() == vec![InputEvent::Down(Key::F(13))]).await;
+}
+
+#[tokio::test]
+async fn layout_change_releases_held_keys() {
+    let h = start_sample(Rig::new()).await;
+    let (_, mut s) = h.login("dev1").await;
+    // 1) A deck save while a hold button is down.
+    s.send(&press_on("main", "ptt")).await;
+    sync(&mut s, 1).await;
+    eventually_long(|| h.backend.events() == vec![InputEvent::Down(Key::F(13))]).await;
+    let mut deck = h.rig.deck.get();
+    deck.pages[0].buttons[0].label = "Renamed".into();
+    h.rig.deck.save(deck).unwrap();
+    let layout = expect_layout(&mut s).await;
+    assert_eq!(layout.buttons[0].label, "Renamed");
+    // The key was released before the new layout went out.
+    assert_eq!(h.backend.events(), ptt_down_up());
+    // A late release for the old press is ignored (nothing held any more).
+    s.send(&release_on("main", "ptt")).await;
+    barrier(&mut s).await;
+    assert_eq!(h.backend.events(), ptt_down_up());
+
+    // 2) A page change while a hold button is down.
+    s.send(&press_on("main", "ptt")).await;
+    s.send(&press_on("main", "folder")).await;
+    s.send(&release_on("main", "folder")).await;
+    let layout = expect_layout(&mut s).await;
+    assert_eq!(layout.page_id, "sub");
+    assert_eq!(h.backend.events(), [ptt_down_up(), ptt_down_up()].concat());
+    // And the press from the old page no longer runs on the new one.
+    s.send(&release_on("main", "ptt")).await;
+    barrier(&mut s).await;
+    assert_eq!(h.backend.events().len(), 4);
+}
+
+#[tokio::test]
+async fn page_open_and_back_per_session() {
+    let h = start_sample(Rig::new()).await;
+    let (_, mut a) = h.login("dev-a").await;
+    let (_, mut b) = h.login("dev-b").await;
+    a.send(&press_on("main", "folder")).await;
+    a.send(&release_on("main", "folder")).await;
+    let layout = expect_layout(&mut a).await;
+    assert_eq!(layout.page_id, "sub");
+    assert_eq!(layout.buttons[0].id, "__back");
+    assert_eq!(layout.buttons[0].slot, 0);
+    // The other phone stays on `main` and its button still works.
+    b.send(&press_on("main", "copy")).await;
+    b.send(&release_on("main", "copy")).await;
+    sync(&mut b, 1).await;
+    eventually_long(|| h.backend.events().len() == 4).await;
+    a.send(&press_on("sub", "__back")).await;
+    a.send(&release_on("sub", "__back")).await;
+    assert_eq!(expect_layout(&mut a).await.page_id, "main");
+}
+
+#[tokio::test]
+async fn deleted_current_page_falls_back_home() {
+    let h = start_sample(Rig::new()).await;
+    let (_, mut s) = h.login("dev1").await;
+    s.send(&press_on("main", "folder")).await;
+    s.send(&release_on("main", "folder")).await;
+    assert_eq!(expect_layout(&mut s).await.page_id, "sub");
+    let mut deck = h.rig.deck.get();
+    deck.pages.retain(|p| p.id != "sub");
+    deck.pages[0].buttons.retain(|b| b.id != "folder");
+    h.rig.deck.save(deck).unwrap();
+    let layout = expect_layout(&mut s).await;
+    assert_eq!(layout.page_id, "main");
+    // The session really is on `main` now.
+    s.send(&press_on("main", "ptt")).await;
+    sync(&mut s, 1).await;
+    eventually_long(|| h.backend.events() == vec![InputEvent::Down(Key::F(13))]).await;
+}
+
+#[tokio::test]
+async fn deck_save_pushes_layout_to_all_sessions() {
+    let h = start_sample(Rig::new()).await;
+    let (_, mut a) = h.login("dev-a").await;
+    let (_, mut b) = h.login("dev-b").await;
+    let mut deck = h.rig.deck.get();
+    deck.pages[0].buttons[0].label = "Changed".into();
+    h.rig.deck.save(deck).unwrap();
+    for s in [&mut a, &mut b] {
+        let l = expect_layout(s).await;
+        assert_eq!(l.page_id, "main");
+        assert_eq!(l.buttons[0].label, "Changed");
+    }
+}
+
+#[tokio::test]
+async fn launch_failure_is_reported() {
+    let rig = Rig::with_launcher(deckstudio_core::launcher::RecordingLauncher::failing(
+        "boom",
+    ));
+    let h = start_sample(rig).await;
+    let (_, mut s) = h.login("dev1").await;
+    s.send(&press("run")).await;
+    s.send(&release("run")).await;
+    // Generic text only: the launcher's detail never reaches the phone.
+    assert_eq!(
+        expect_bad_message(&mut s).await,
+        "The action failed on the computer"
+    );
+    s.send(&press("web")).await;
+    s.send(&release("web")).await;
+    assert_eq!(
+        expect_bad_message(&mut s).await,
+        "The action failed on the computer"
+    );
+    sync(&mut s, 1).await; // the session survives
+}
+
+#[tokio::test]
+async fn url_action_uses_launcher() {
+    use deckstudio_core::launcher::LaunchCall;
+    let h = start_sample(Rig::new()).await;
+    let (_, mut s) = h.login("dev1").await;
+    s.send(&press("web")).await;
+    s.send(&release("web")).await;
+    sync(&mut s, 1).await;
+    eventually_long(|| {
+        h.rig.launcher.calls() == vec![LaunchCall::Url("https://example.com/x".into())]
+    })
+    .await;
+}
+
+/// A backend like macOS's: keys work, media keys do not.
+struct NoMedia(Arc<RecordingBackend>);
+
+impl InputBackend for NoMedia {
+    fn key_down(&self, key: Key) -> Result<(), InputError> {
+        self.0.key_down(key)
+    }
+    fn key_up(&self, key: Key) -> Result<(), InputError> {
+        self.0.key_up(key)
+    }
+    fn type_text(&self, text: &str) -> Result<(), InputError> {
+        self.0.type_text(text)
+    }
+    fn media(&self, key: deckstudio_core::deck::MediaKey) -> Result<(), InputError> {
+        Err(InputError::MediaUnsupported(key))
+    }
+}
+
+#[tokio::test]
+async fn media_unsupported_on_macos_is_logged() {
+    let rig = Rig::new();
+    let input: Arc<dyn InputBackend> = Arc::new(NoMedia(rig.backend.clone()));
+    let h = start_rig(Arc::new(DeviceStore::in_memory()), rig, input, |s| s).await;
+    let (_, mut s) = h.login("dev1").await;
+    s.send(&press("vol")).await;
+    s.send(&release("vol")).await;
+    assert!(
+        expect_bad_message(&mut s)
+            .await
+            .contains("not supported on this computer")
+    );
+    // Still alive and still typing keys.
+    s.send(&press("copy")).await;
+    s.send(&release("copy")).await;
+    sync(&mut s, 1).await;
+    eventually_long(|| h.backend.events().len() == 4).await;
+}
+
+#[tokio::test]
+async fn media_key_reaches_the_backend() {
+    let h = start_sample(Rig::new()).await;
+    let (_, mut s) = h.login("dev1").await;
+    s.send(&press("vol")).await;
+    s.send(&release("vol")).await;
+    sync(&mut s, 1).await;
+    eventually_long(|| {
+        h.backend.events() == vec![InputEvent::Media(deckstudio_core::deck::MediaKey::VolUp)]
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn sound_toggle_via_player() {
+    let h = start_sample(Rig::new()).await;
+    let (_, mut s) = h.login("dev1").await;
+    s.send(&press("beep")).await;
+    s.send(&release("beep")).await;
+    sync(&mut s, 1).await;
+    eventually_long(|| h.rig.out.started.load(Ordering::SeqCst) == 1).await;
+    s.send(&press("beep")).await;
+    s.send(&release("beep")).await;
+    sync(&mut s, 2).await;
+    eventually_long(|| {
+        h.rig
+            .out
+            .states
+            .lock()
+            .unwrap()
+            .first()
+            .is_some_and(|st| st.stopped.load(Ordering::SeqCst))
+    })
+    .await;
+    assert_eq!(h.rig.out.started.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
+async fn corrupt_sound_is_reported_and_session_survives() {
+    let h = start_sample(Rig::new()).await;
+    h.rig.out.fail.store(true, Ordering::SeqCst);
+    let (_, mut s) = h.login("dev1").await;
+    s.send(&press("beep")).await;
+    s.send(&release("beep")).await;
+    assert!(expect_bad_message(&mut s).await == "Sound could not play");
+    sync(&mut s, 1).await;
+    assert_eq!(h.state.connected(), 1);
+}
+
+#[tokio::test]
+async fn icon_get_returns_png() {
+    let h = start_sample(Rig::new()).await;
+    let (_, mut s) = h.login("dev1").await;
+    let name = h.state.icons().builtin_names().remove(0);
+    let hash = h.state.icons().builtin_hash(&name).unwrap();
+    s.send(&ClientMessage::IconGet { hash: hash.clone() }).await;
+    match s.recv().await {
+        ServerMessage::Icon { hash: got, png } => {
+            assert_eq!(got, hash);
+            let bytes = deckstudio_core::crypto::b64d(&png).expect("base64url");
+            assert_eq!(&bytes[..8], b"\x89PNG\r\n\x1a\n");
+            assert_eq!(Some(bytes), h.state.icons().get(&hash));
+        }
+        other => panic!("expected icon, got {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn unknown_icon_is_bad_message() {
+    let h = start_sample(Rig::new()).await;
+    let (_, mut s) = h.login("dev1").await;
+    for hash in ["0123456789abcdef", "../../etc/passwd", ""] {
+        s.send(&ClientMessage::IconGet { hash: hash.into() }).await;
+        expect_bad_message(&mut s).await;
+    }
+    sync(&mut s, 1).await; // connection kept
+}
+
+// ------------------------------------------------ actions in flight (blocking pool)
+
+async fn start_gated() -> (Harness, Arc<GatedBackend>) {
+    let recording = Arc::new(RecordingBackend::default());
+    let gated = Arc::new(GatedBackend::new(recording.clone()));
+    let h = start_with_backend(
+        Arc::new(DeviceStore::in_memory()),
+        recording,
+        gated.clone(),
+        |s| s,
+    )
+    .await;
+    (h, gated)
+}
+
+#[tokio::test]
+async fn revoke_while_hold_press_is_in_flight_releases_the_key() {
+    let (h, gated) = start_gated().await;
+    let (_, mut session) = h.login("dev1").await;
+    session.send(&press("ptt")).await; // key_down blocks in the gate
+    eventually_long(|| gated.entered.load(Ordering::SeqCst)).await;
+    assert!(h.state.revoke_device("dev1").unwrap());
+    session.expect_closed().await;
+    eventually_long(|| h.state.connected() == 0).await;
+    gated.open(); // the press completes after the session is gone
+    eventually_long(|| h.backend.events() == ptt_down_up()).await;
+}
+
+#[tokio::test]
+async fn shutdown_while_hold_press_is_in_flight_releases_the_key() {
+    let (h, gated) = start_gated().await;
+    let (_, mut session) = h.login("dev1").await;
+    session.send(&press("ptt")).await;
+    eventually_long(|| gated.entered.load(Ordering::SeqCst)).await;
+    h.state.shutdown();
+    eventually_long(|| h.state.connected() == 0).await;
+    gated.open();
+    eventually_long(|| h.backend.events() == ptt_down_up()).await;
+    session.expect_closed().await;
+}
+
+#[tokio::test]
+async fn ping_is_answered_during_a_slow_action_and_order_is_kept() {
+    let (h, gated) = start_gated().await;
+    let (_, mut s) = h.login("dev1").await;
+    s.send(&press("ptt")).await;
+    eventually_long(|| gated.entered.load(Ordering::SeqCst)).await;
+    // Queued behind the blocked action, in this order.
+    s.send(&release("ptt")).await;
+    s.send(&press("copy")).await;
+    s.send(&release("copy")).await;
+    sync(&mut s, 1).await; // answered while the action is still blocked
+    assert!(h.backend.events().is_empty());
+    gated.open();
+    eventually_long(|| h.backend.events().len() == 6).await;
+    assert_eq!(
+        h.backend.events(),
+        vec![
+            InputEvent::Down(Key::F(13)),
+            InputEvent::Up(Key::F(13)),
+            InputEvent::Down(Key::Ctrl),
+            InputEvent::Down(Key::Char('c')),
+            InputEvent::Up(Key::Char('c')),
+            InputEvent::Up(Key::Ctrl),
+        ]
+    );
+    sync(&mut s, 2).await;
+}
+
+#[tokio::test]
+async fn input_queue_overflow_closes_the_session_and_releases_keys() {
+    let (h, gated) = start_gated().await;
+    let (_, mut s) = h.login("dev1").await;
+    s.send(&press("ptt")).await; // blocks in the gate
+    eventually_long(|| gated.entered.load(Ordering::SeqCst)).await;
+    // Just over the cap queues up behind the blocked action.
+    for _ in 0..66 {
+        s.send(&press("copy")).await;
+    }
+    s.expect_closed().await;
+    gated.open();
+    eventually_long(|| h.state.connected() == 0).await;
+    eventually_long(|| {
+        let ev = h.backend.events();
+        ev.first() == Some(&InputEvent::Down(Key::F(13)))
+            && ev.contains(&InputEvent::Up(Key::F(13)))
+    })
+    .await;
 }

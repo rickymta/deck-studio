@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/deckstudio-core", "crates/deckstudio-input", "crates/deckstudio-sensors", "crates/deckstudio-weather", "src-tauri"]
+members = ["crates/deckstudio-core", "crates/deckstudio-input", "crates/deckstudio-sensors", "crates/deckstudio-sound", "crates/deckstudio-weather", "src-tauri"]
 resolver = "3"
 
 [workspace.package]
@@ -13,6 +13,7 @@ authors = ["DeckStudio contributors"]
 deckstudio-core = { path = "crates/deckstudio-core" }
 deckstudio-input = { path = "crates/deckstudio-input" }
 deckstudio-sensors = { path = "crates/deckstudio-sensors" }
+deckstudio-sound = { path = "crates/deckstudio-sound" }
 deckstudio-weather = { path = "crates/deckstudio-weather" }
 aes-gcm = "0.11"
 axum = { version = "0.8", features = ["ws"] }
@@ -23,12 +24,15 @@ futures-util = { version = "0.3", default-features = false, features = ["std", "
 gethostname = "1"
 hkdf = "0.13"
 hmac = "0.13"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp"] }
 local-ip-address = "0.6"
 mdns-sd = "0.23"
 nvml-wrapper = "0.13"
+open = { version = "5", features = ["shellexecute-on-windows"] }
 qrcode = { version = "0.15", default-features = false, features = ["svg"] }
 rand = "0.10"
 reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider", "json"] }
+rodio = { version = "0.23", default-features = false, features = ["playback", "wav", "mp3", "vorbis"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

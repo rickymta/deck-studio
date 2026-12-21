@@ -6,22 +6,29 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use deckstudio_core::dashboard::DashboardStore;
+use deckstudio_core::deck_store::DeckStore;
 use deckstudio_core::devices::DeviceStore;
 use deckstudio_core::discovery::{Advertiser, advertise};
-use deckstudio_core::input::InputError;
-use deckstudio_core::layout::default_page;
+use deckstudio_core::dispatcher::SystemLauncher;
+use deckstudio_core::icon_store::IconStore;
+use deckstudio_core::input::{InputBackend, InputError};
+use deckstudio_core::launcher::Launcher;
 use deckstudio_core::pairing::PairingManager;
 use deckstudio_core::server::{AgentState, bind, serve};
 use deckstudio_input::EnigoBackend;
+use deckstudio_sound::{RodioOut, SoundPlayer, SoundStore};
 use serde::Serialize;
 use tauri::{Emitter, Manager, State};
 use tokio::sync::broadcast::error::RecvError;
 
 mod dashboard_cmd;
+mod deck_cmd;
 mod pairing_cmd;
 mod sampler;
 mod tray;
 mod weather_task;
+
+use deck_cmd::DeckApi;
 
 const DEFAULT_PORT: u16 = 8787;
 
@@ -38,6 +45,8 @@ pub struct ServerInfo {
 /// Shared with the UI: the running server (if any) plus the port and any startup error.
 struct Agent {
     state: Option<AgentState>,
+    /// Commands of the button editor; `None` when the agent failed to start.
+    deck_api: Option<Arc<DeckApi>>,
     port: u16,
     error: Option<String>,
     /// One HTTP client for every Open-Meteo request (`None` if TLS setup failed).
@@ -132,11 +141,15 @@ fn create_backend(_app_handle: &tauri::AppHandle) -> Result<EnigoBackend, InputE
     EnigoBackend::new()
 }
 
+/// A running agent: its state, the button-editor commands and the mDNS advertisement.
+struct Started {
+    state: AgentState,
+    deck_api: Arc<DeckApi>,
+    advertiser: Option<Advertiser>,
+}
+
 /// Starts the server. Failures are returned as the message shown in the UI.
-fn start_server(
-    port: u16,
-    app_handle: &tauri::AppHandle,
-) -> Result<(AgentState, Option<Advertiser>), String> {
+fn start_server(port: u16, app_handle: &tauri::AppHandle) -> Result<Started, String> {
     let devices_path = dirs::config_dir()
         .ok_or_else(|| "Cannot find the user configuration folder".to_owned())?
         .join("DeckStudio")
@@ -147,14 +160,32 @@ fn start_server(
         .join("DeckStudio")
         .join("dashboard.json");
     let dashboard = DashboardStore::load_or_create(dashboard_path).map_err(|e| e.to_string())?;
-    let backend =
-        create_backend(app_handle).map_err(|e| format!("Cannot simulate keyboard input: {e}"))?;
+    let config_dir = dirs::config_dir()
+        .ok_or_else(|| "Cannot find the user configuration folder".to_owned())?
+        .join("DeckStudio");
+    // A corrupt deck.json is reported (and left untouched) instead of being replaced.
+    let deck = Arc::new(
+        DeckStore::load_or_create(config_dir.join("deck.json"))
+            .map_err(|e| deck_cmd::deck_load_message(&e))?,
+    );
+    let icons = Arc::new(IconStore::open(config_dir.join("icons")).map_err(|e| e.to_string())?);
+    let sound_store =
+        Arc::new(SoundStore::open(config_dir.join("sounds")).map_err(|e| e.to_string())?);
+    let sounds = Arc::new(SoundPlayer::new(Arc::new(RodioOut::new())));
+    let backend: Arc<dyn InputBackend> = Arc::new(
+        create_backend(app_handle).map_err(|e| format!("Cannot simulate keyboard input: {e}"))?,
+    );
+    let launcher: Arc<dyn Launcher> = Arc::new(SystemLauncher);
     let addr = SocketAddr::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED), port);
     let listener = tauri::async_runtime::block_on(bind(addr)).map_err(|e| e.to_string())?;
     let name = gethostname::gethostname().to_string_lossy().into_owned();
     let state = AgentState::new(
-        Arc::new(default_page()),
-        Arc::new(backend),
+        deck.clone(),
+        icons.clone(),
+        backend.clone(),
+        launcher.clone(),
+        sounds.clone(),
+        sound_store.clone(),
         Arc::new(devices),
         Arc::new(PairingManager::new()),
         Arc::new(dashboard),
@@ -174,7 +205,19 @@ fn start_server(
             None
         }
     };
-    Ok((state, advertiser))
+    let deck_api = Arc::new(DeckApi::new(
+        deck,
+        icons,
+        sound_store,
+        backend,
+        launcher,
+        sounds,
+    ));
+    Ok(Started {
+        state,
+        deck_api,
+        advertiser,
+    })
 }
 
 /// Forwards agent events to the UI as `devices-changed`.
@@ -194,6 +237,19 @@ fn forward_events(app: tauri::AppHandle, state: &AgentState) {
                     let _ = app.emit("devices-changed", serde_json::json!({ "kind": "lagged" }));
                 }
                 Err(RecvError::Closed) => break,
+            }
+        }
+    });
+}
+
+/// Forwards every deck store change (from any source) to the UI as `deck-changed`.
+fn forward_deck_events(app: tauri::AppHandle, state: &AgentState) {
+    let mut events = state.deck().subscribe();
+    tauri::async_runtime::spawn(async move {
+        // A missed event still means "the deck changed": same refresh.
+        while let Ok(()) | Err(RecvError::Lagged(_)) = events.recv().await {
+            if let Err(e) = app.emit("deck-changed", ()) {
+                tracing::debug!("cannot emit deck-changed: {e}");
             }
         }
     });
@@ -250,9 +306,14 @@ pub fn run() {
         .setup(|app| {
             let port = port_from_env();
             let mut http = None;
-            let (state, advertiser, error) = match start_server(port, app.handle()) {
-                Ok((state, advertiser)) => {
+            let (state, deck_api, advertiser, error) = match start_server(port, app.handle()) {
+                Ok(Started {
+                    state,
+                    deck_api,
+                    advertiser,
+                }) => {
                     forward_events(app.handle().clone(), &state);
+                    forward_deck_events(app.handle().clone(), &state);
                     forward_dashboard_events(app.handle().clone(), &state);
                     sampler::spawn(state.clone());
                     match deckstudio_weather::build_client() {
@@ -266,17 +327,18 @@ pub fn run() {
                         }
                         Err(e) => tracing::error!("weather disabled, no HTTP client: {e}"),
                     }
-                    (Some(state), advertiser, None)
+                    (Some(state), Some(deck_api), advertiser, None)
                 }
                 Err(message) => {
                     tracing::error!("{message}");
                     eprintln!("deckstudio: {message}");
-                    (None, None, Some(message))
+                    (None, None, None, Some(message))
                 }
             };
             tray::setup(app.handle(), state.as_ref())?;
             app.manage(Agent {
                 state,
+                deck_api,
                 port,
                 error,
                 http,
@@ -286,6 +348,7 @@ pub fn run() {
             });
             Ok(())
         })
+        .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_autostart::init(
             tauri_plugin_autostart::MacosLauncher::LaunchAgent,
             None,
@@ -316,7 +379,15 @@ pub fn run() {
             dashboard_cmd::remove_todo,
             dashboard_cmd::reorder_todos,
             dashboard_cmd::get_slides,
-            dashboard_cmd::set_slides
+            dashboard_cmd::set_slides,
+            deck_cmd::get_deck,
+            deck_cmd::save_deck,
+            deck_cmd::import_icon,
+            deck_cmd::import_sound,
+            deck_cmd::icon_data,
+            deck_cmd::builtin_icons,
+            deck_cmd::list_presets,
+            deck_cmd::run_action
         ])
         .build(tauri::generate_context!())
         .expect("error while building DeckStudio")

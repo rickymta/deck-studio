@@ -32,16 +32,18 @@ Sizes:
 | phone → agent | `pair` | `deviceId`, `deviceName`, `nonce`, `proof` | First pairing: prove knowledge of the QR secret |
 | phone → agent | `hello` | `protocol`, `deviceId`, `appVersion`, `screen {width,height}`, `nonceC` | Start (or continue after `paired`) an authenticated session |
 | phone → agent | `auth` | `mac` | Answer to `challenge` |
-| phone → agent | `press` | `buttonId` | Finger down on a button |
-| phone → agent | `release` | `buttonId` | Finger up on the same button that was pressed |
-| phone → agent | `cancel` | `buttonId` | The finger on that button turned out to be a swipe: drop that press (encrypted phase only) |
+| phone → agent | `press` | `buttonId`, `pageId?` | Finger down on a button |
+| phone → agent | `release` | `buttonId`, `pageId?` | Finger up on the same button that was pressed |
+| phone → agent | `cancel` | `buttonId`, `pageId?` | The finger on that button turned out to be a swipe: drop that press (encrypted phase only) |
 | phone → agent | `subscribe` | `stats` (bool) | Start/stop `stats` pushes for this session (encrypted phase only) |
 | phone → agent | `todoSet` | `id`, `done` | Mark a to-do done/undone (encrypted phase only) |
 | phone → agent | `ping` | `t` | Latency probe |
 | agent → phone | `paired` | `agentId` | `pair` accepted; the phone now derives the token |
 | agent → phone | `challenge` | `nonceS` | Reply to `hello` |
 | agent → phone | `welcome` | `agentName`, `agentVersion`, `agentId` | `auth` accepted; first encrypted frame |
-| agent → phone | `layout` | `pageId`, `rows`, `cols`, `buttons[]` (`id`, `slot`, `label`, `bg`, `fg`, `mode` = `"tap"` \| `"hold"`) | Grid to render |
+| agent → phone | `layout` | `pageId`, `rows`, `cols`, `buttons[]` (`id`, `slot`, `label`, `face`, `bg`, `fg`, `mode` = `"tap"` \| `"hold"`, `on`, `unavailable`) | Grid to render |
+| phone → agent | `iconGet` | `hash` | Ask for the PNG of a face `hash` (encrypted phase only; at most 4 in flight) |
+| agent → phone | `icon` | `hash`, `png` (base64url) | Answer to `iconGet`; an unknown hash gets `error badMessage` and the connection stays open |
 | agent → phone | `slides` | `order[]` of `details`, `deck`, `agenda` (enabled slides only, in order; a phone ignores ids it does not know, e.g. the retired `overview`) | After `layout`; whenever the user changes it |
 | agent → phone | `stats` | a `StatsSnapshot` (fields flattened next to `type`) | Every 1 s, only to sessions with `subscribe stats=true` |
 | agent → phone | `statsHistory` | `intervalMs`, `points[]` (≤ 720 `StatsPoint`) | Once, when a session switches to `subscribe stats=true` |
@@ -51,7 +53,13 @@ Sizes:
 | agent → phone | `pong` | `t` | Reply to `ping` |
 | agent → phone | `error` | `code`, `message` | Request rejected (see error table) |
 
-Each entry of `layout.buttons` has `id`, `slot`, `label`, `bg`, `fg` (colors as `#RRGGBB`) and `mode` (`"tap"` | `"hold"`). `cancel` is ignored for a button that isn't pressed.
+Each entry of `layout.buttons` has `id`, `slot`, `label`, `bg`, `fg` (colors as `#RRGGBB`) and `mode` (`"tap"` | `"hold"`).
+
+- `face` is `{"kind":"none"}`, `{"kind":"image","hash":"<16 hex>"}` (fetch the PNG with `iconGet`; built-in icons are sent as `image` too) or `{"kind":"glyph","text":"<1–4 graphemes>"}`. A phone that doesn't know the face yet shows the glyph or the label meanwhile.
+- `on` (default `false`) and `unavailable` (default `false`) are reserved for wave B; wave A always sends `false`.
+- Images are 128×128 PNG, at most 64 KB, and only ever travel inside the encrypted channel.
+- `pageId` on `press`/`release`/`cancel` is optional. If it differs from the page the session is on, the agent ignores the message (no action, no error). Absent means "current page".
+- On a folder page, slot 0 holds the agent-added Back button (id `__back`). `cancel` is ignored for a button that isn't pressed.
 
 ## Pairing QR
 

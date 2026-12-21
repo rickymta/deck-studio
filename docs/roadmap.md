@@ -64,6 +64,16 @@ khởi động lại agent thì điện thoại tự kết nối lại mà khôn
 
 ## Giai đoạn 3 — Trình cấu hình trên máy tính
 
+> **Đợt A đã triển khai, chờ kiểm trên thiết bị thật** (nhánh `feature/quandh/button_editor`): `deck.json` nhiều trang/thư mục,
+> tab **Buttons** trên app desktop (lưới, kéo-thả, mặt nút ảnh/chữ/biểu tượng, thư viện mẫu Office/Stream, bộ ~40 biểu tượng
+> tự vẽ), hành động `hotkey`, `text`, `launch`, `url`, `media`, `sound`, `page`; ảnh lưu theo hash (`icons/`), âm thanh
+> (`sounds/`); Android vẽ mặt nút, cache ảnh qua `iconGet`/`icon` trong kênh mã hoá, `pageId` chống `press` cũ. Build/test xanh
+> (Rust 280, Android 183, vitest 87) và đã kiểm đầu-cuối trên emulator API 36 với agent harness (7 ca PASS);
+> chi tiết và các ca NOT RUN (UI tab Buttons trên app thật, phím media/`launch` thật trên Windows, âm thanh qua loa thật,
+> thiết bị thật) ở [docs/verification/2026-12-21-button-editor.md](verification/2026-12-21-button-editor.md).
+> **Đợt B còn lại:** mẫu và nút OBS (Record/Stream/Scene/Mute source), trạng thái hai chiều trên nút (`state`), hành động
+> `command`. Slide vuốt ngang đã làm ở phần slide của giai đoạn 4.
+
 - Mô hình cấu hình: profile → page → button; lưu JSON trong thư mục config người dùng.
 - UI: lưới nút, kéo-thả, nhãn, màu, icon (nhập ảnh → agent thu nhỏ và lưu theo hash), chọn số hàng/cột.
 - Hành động: `hotkey`, `text`, `launch`, `url`, `command`, `media`, `page` (trang và thư mục).
@@ -74,7 +84,7 @@ khởi động lại agent thì điện thoại tự kết nối lại mà khôn
   chuyển bài, mở app/web, đổi trang (tên và icon riêng của DeckStudio).
 - Android: các trang hiện thành **slide vuốt ngang** (có chấm chỉ trang). Chỉ tính là vuốt khi ngón
   đi ngang đủ xa; nút đang chạm bị huỷ; đang giữ nút `hold` thì không chuyển slide.
-- Lưu là đẩy `layout` mới xuống mọi điện thoại đang kết nối; icon tải qua HTTP và cache theo hash.
+- Lưu là đẩy `layout` mới xuống mọi điện thoại đang kết nối; icon tải qua kênh mã hoá (`iconGet`/`icon`) và cache theo hash.
 
 **Xong khi**: tạo bố cục 2 trang có thư mục con hoàn toàn từ UI, không sửa file tay, và điện thoại
 cập nhật ngay không cần cài lại app.

@@ -6,6 +6,7 @@ import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonClassDiscriminator
+import kotlinx.serialization.modules.SerializersModule
 
 @Serializable
 data class Screen(val width: Int, val height: Int)
@@ -40,11 +41,11 @@ data class Auth(val mac: String) : ClientMessage
 
 @Serializable
 @SerialName("press")
-data class Press(val buttonId: String) : ClientMessage
+data class Press(val buttonId: String, val pageId: String? = null) : ClientMessage
 
 @Serializable
 @SerialName("release")
-data class Release(val buttonId: String) : ClientMessage
+data class Release(val buttonId: String, val pageId: String? = null) : ClientMessage
 
 @Serializable
 @SerialName("ping")
@@ -60,7 +61,30 @@ data class TodoSet(val id: String, val done: Boolean) : ClientMessage
 
 @Serializable
 @SerialName("cancel")
-data class Cancel(val buttonId: String) : ClientMessage
+data class Cancel(val buttonId: String, val pageId: String? = null) : ClientMessage
+
+/** Asks the agent for the PNG behind a face hash (encrypted phase only). */
+@Serializable
+@SerialName("iconGet")
+data class IconGet(val hash: String) : ClientMessage
+
+/** What a button shows besides its label. */
+@OptIn(ExperimentalSerializationApi::class)
+@Serializable
+@JsonClassDiscriminator("kind")
+sealed interface FaceView {
+    @Serializable
+    @SerialName("none")
+    data object None : FaceView
+
+    @Serializable
+    @SerialName("image")
+    data class Image(val hash: String) : FaceView
+
+    @Serializable
+    @SerialName("glyph")
+    data class Glyph(val text: String) : FaceView
+}
 
 @OptIn(ExperimentalSerializationApi::class)
 @Serializable
@@ -68,10 +92,15 @@ data class ButtonView(
     val id: String,
     val slot: Int,
     val label: String,
+    @EncodeDefault val face: FaceView = FaceView.None,
     val bg: String,
     val fg: String,
     /** "tap" | "hold"; absent from older v2 agents, so defaults to tap. */
     @EncodeDefault val mode: String = "tap",
+    /** Toggle state (wave B). */
+    @EncodeDefault val on: Boolean = false,
+    /** Action cannot run right now (wave B). */
+    @EncodeDefault val unavailable: Boolean = false,
 )
 
 @OptIn(ExperimentalSerializationApi::class)
@@ -99,6 +128,11 @@ data class Layout(
     val cols: Int,
     val buttons: List<ButtonView>,
 ) : ServerMessage
+
+/** `png` is base64url without padding. */
+@Serializable
+@SerialName("icon")
+data class Icon(val hash: String, val png: String) : ServerMessage
 
 @Serializable
 @SerialName("pong")
@@ -214,6 +248,11 @@ object Protocol {
     val json: Json = Json {
         classDiscriminator = "type"
         ignoreUnknownKeys = true
+        serializersModule = SerializersModule {
+            // A face kind this build does not know renders as a plain label instead of
+            // dropping the whole layout.
+            polymorphicDefaultDeserializer(FaceView::class) { FaceView.None.serializer() }
+        }
     }
 
     fun encode(m: ClientMessage): String = json.encodeToString(ClientMessage.serializer(), m)

@@ -1,6 +1,7 @@
 package io.github.rickymta.deckstudio
 
 import android.app.Activity
+import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.Typeface
 import android.os.Build
@@ -28,6 +29,7 @@ import io.github.rickymta.deckstudio.pairing.AgentSession
 import io.github.rickymta.deckstudio.pairing.PairingUri
 import io.github.rickymta.deckstudio.pairing.PrefsAgentStore
 import io.github.rickymta.deckstudio.protocol.Agenda
+import io.github.rickymta.deckstudio.protocol.Icon
 import io.github.rickymta.deckstudio.protocol.Layout
 import io.github.rickymta.deckstudio.protocol.Screen
 import io.github.rickymta.deckstudio.protocol.Slides
@@ -40,6 +42,7 @@ import io.github.rickymta.deckstudio.slides.DetailsSlide
 import io.github.rickymta.deckstudio.slides.SlidePager
 import io.github.rickymta.deckstudio.slides.StatsBuffer
 import io.github.rickymta.deckstudio.ui.DeckGridView
+import io.github.rickymta.deckstudio.ui.IconCache
 import java.util.concurrent.TimeUnit
 import okhttp3.OkHttpClient
 
@@ -54,6 +57,12 @@ class DeckActivity : Activity() {
     private lateinit var loop: ReconnectLoop
     private lateinit var store: AgentStore
     private lateinit var grid: DeckGridView
+
+    /** Face icons; outlives reconnects (only [IconCache.deactivate]d when a connection ends). */
+    private val icons: IconCache<Bitmap> by lazy {
+        IconCache.forApp(applicationContext, ICON_CAP_PX) { hash -> conn?.iconGet(hash) }
+            .also { it.onLoaded = { _ -> grid.postInvalidate() } }
+    }
     private lateinit var pager: SlidePager
     private lateinit var details: DetailsSlide
     private lateinit var agenda: AgendaSlide
@@ -89,6 +98,7 @@ class DeckActivity : Activity() {
     private val pinger = object : Runnable {
         override fun run() {
             conn?.ping()
+            icons.pump() // expire lost icon requests, send queued ones
             handler.postDelayed(this, PING_MS)
         }
     }
@@ -135,6 +145,10 @@ class DeckActivity : Activity() {
                 return
             }
             runOnUiThread { if (current()) onWelcomeUi() }
+        }
+
+        override fun onIcon(m: Icon) {
+            if (current()) icons.putBase64(m.hash, m.png)
         }
 
         override fun onLayout(m: Layout) = runOnUiThread { if (current()) grid.setLayout(m) }
@@ -240,9 +254,10 @@ class DeckActivity : Activity() {
         root.setBackgroundColor(Color.BLACK)
 
         grid = DeckGridView(this)
-        grid.onButtonPress = { conn?.press(it) }
-        grid.onButtonRelease = { conn?.release(it) }
-        grid.onButtonCancel = { conn?.cancel(it) }
+        grid.onButtonPress = { id, page -> conn?.press(id, page) }
+        grid.onButtonRelease = { id, page -> conn?.release(id, page) }
+        grid.onButtonCancel = { id, page -> conn?.cancel(id, page) }
+        grid.icons = icons
         details = DetailsSlide(this)
         agenda = AgendaSlide(this).apply {
             canToggle = { welcomed && conn != null }
@@ -397,6 +412,7 @@ class DeckActivity : Activity() {
 
     private fun onWelcomeUi() {
         welcomed = true
+        icons.activate() // the encrypted session is up: icon requests may go out
         subscribed = false // a fresh session starts unsubscribed
         syncSubscription()
         policy.onConnected()
@@ -412,6 +428,7 @@ class DeckActivity : Activity() {
         welcomed = false
         subscribed = false
         conn = null
+        icons.deactivate()
         handler.removeCallbacks(pinger)
         grid.cancelAll()
         if (terminal) return // rejected / wrong agent: that message stays, nothing is retried
@@ -505,6 +522,7 @@ class DeckActivity : Activity() {
     companion object {
         const val EXTRA_PAIRING = "pairing"
         private const val PING_MS = 2000L
+        private const val ICON_CAP_PX = 256
         private const val UI_PREFS = "deckstudio_ui"
         private const val KEY_SLIDE = "slide"
         private const val STATE_SLIDE = "slide"

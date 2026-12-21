@@ -4,9 +4,14 @@ use futures_util::{Sink, Stream, StreamExt};
 use tokio::sync::broadcast;
 use tokio_util::sync::CancellationToken;
 
+use std::collections::VecDeque;
+use std::sync::Arc;
+
 use super::{AgentState, Channel, Incoming, Outgoing, error, send_encrypted};
+use crate::crypto::b64e;
 use crate::dashboard::{DashboardError, DashboardEvent};
-use crate::dispatcher::{DeviceSession, DispatchError};
+use crate::deck::Face;
+use crate::dispatcher::{DeviceSession, DispatchError, Dispatcher, Nav};
 use crate::history::HISTORY_INTERVAL_MS;
 use crate::protocol::{ClientMessage, ErrorCode, ServerMessage};
 use crate::push::Mailbox;
@@ -31,12 +36,14 @@ pub(super) async fn session_loop<I, O>(
     // Subscribe before reading the state below, so a change in between is delivered
     // (at worst twice) and never missed.
     let mut dash = state.dashboard.subscribe();
+    let mut deck_events = state.deck.subscribe();
+    state.dispatcher.sync_page(session);
     let welcome = ServerMessage::Welcome {
         agent_name: state.agent_name.clone(),
         agent_version: state.agent_version.clone(),
         agent_id: state.devices.agent_id(),
     };
-    let layout = ServerMessage::Layout(state.page.to_message());
+    let layout = layout_message(state, session);
     if !send_encrypted(state, &mut channel.tx, outgoing, &welcome).await
         || !send_encrypted(state, &mut channel.tx, outgoing, &layout).await
     {
@@ -61,6 +68,11 @@ pub(super) async fn session_loop<I, O>(
     let idle = tokio::time::sleep(state.idle_timeout);
     tokio::pin!(idle);
     let mut dash_open = true;
+    let mut deck_open = true;
+    let mut flight: Option<Flight> = None;
+    let mut queue: VecDeque<ClientMessage> = VecDeque::new();
+    // A deck change that arrived while the session state was away with an action.
+    let mut relayout = false;
     loop {
         let mut out: Vec<ServerMessage> = Vec::new();
         tokio::select! {
@@ -91,9 +103,26 @@ pub(super) async fn session_loop<I, O>(
                 }
                 match serde_json::from_slice::<ClientMessage>(&plain) {
                     Err(e) => out.push(error(ErrorCode::BadMessage, &format!("invalid message: {e}"))),
+                    Ok(
+                        msg @ (ClientMessage::Press { .. }
+                        | ClientMessage::Release { .. }
+                        | ClientMessage::Cancel { .. }),
+                    ) => {
+                        // Strict order per session: one action at a time, the rest wait.
+                        if flight.is_none() {
+                            flight = Some(start_input(state, session, msg));
+                        } else if queue.len() >= MAX_QUEUED_INPUT {
+                            // Never drop a queued release silently: end the session instead
+                            // (its drop releases whatever is held).
+                            tracing::warn!("device {device_id}: input queue overflow; closing");
+                            return;
+                        } else {
+                            queue.push_back(msg);
+                        }
+                    }
                     Ok(msg) => {
                         let is_todo = matches!(msg, ClientMessage::TodoSet { .. });
-                        let reply = handle_message(state, mailbox, session, msg);
+                        let reply = handle_message(state, mailbox, msg);
                         // A rejected todoSet leaves the phone's optimistic tick behind:
                         // follow the error with the real agenda so it reverts.
                         let failed = is_todo && reply.is_some();
@@ -115,6 +144,32 @@ pub(super) async fn session_loop<I, O>(
                     out.push(ServerMessage::Stats(s));
                 }
             }
+            done = async { flight.as_mut().expect("guarded").await }, if flight.is_some() => {
+                flight = None;
+                out.extend(finish_input(state, session, done));
+                if relayout {
+                    relayout = false;
+                    state.dispatcher.release_all(session);
+                    out.push(layout_message(state, session));
+                }
+                if let Some(next) = queue.pop_front() {
+                    flight = Some(start_input(state, session, next));
+                }
+                // A slow action is not the phone being silent.
+                idle.as_mut().reset(tokio::time::Instant::now() + state.idle_timeout);
+            }
+            ev = deck_events.recv(), if deck_open => match ev {
+                // Saved deck (or missed events: the current deck covers them): let go of
+                // everything held, then show the page again; a deleted page means `home`.
+                Ok(()) | Err(broadcast::error::RecvError::Lagged(_)) if flight.is_some() => {
+                    relayout = true;
+                }
+                Ok(()) | Err(broadcast::error::RecvError::Lagged(_)) => {
+                    state.dispatcher.release_all(session);
+                    out.push(layout_message(state, session));
+                }
+                Err(broadcast::error::RecvError::Closed) => deck_open = false,
+            },
             ev = dash.recv(), if dash_open => match ev {
                 Ok(DashboardEvent::Agenda) => out.push(agenda_message(state)),
                 Ok(DashboardEvent::Slides) => out.push(slides_message(state)),
@@ -137,6 +192,140 @@ pub(super) async fn session_loop<I, O>(
     }
 }
 
+/// The layout of the page `session` is on (falls back to `home`, updating the session).
+fn layout_message(state: &AgentState, session: &mut DeviceSession) -> ServerMessage {
+    let deck = state.dispatcher.sync_page(session);
+    let icons = &state.icons;
+    let layout = deck.to_layout(&session.page_id, &|face| match face {
+        Face::Builtin { name } => icons.builtin_hash(name),
+        _ => None,
+    });
+    session.page_id.clone_from(&layout.page_id);
+    ServerMessage::Layout(layout)
+}
+
+/// Most press/release/cancel messages kept waiting behind one slow action.
+const MAX_QUEUED_INPUT: usize = 64;
+
+type Outcome = std::thread::Result<Result<Nav, DispatchError>>;
+
+/// The session state while an action runs on the blocking pool. Whoever drops it without
+/// handing it back (session cancelled, task never ran) releases every key it holds.
+struct SessionGuard {
+    state: Option<DeviceSession>,
+    dispatcher: Arc<Dispatcher>,
+}
+
+impl SessionGuard {
+    fn into_inner(mut self) -> DeviceSession {
+        self.state.take().unwrap_or_default()
+    }
+}
+
+impl Drop for SessionGuard {
+    fn drop(&mut self) {
+        if let Some(mut s) = self.state.take() {
+            self.dispatcher.release_all(&mut s);
+        }
+    }
+}
+
+/// An action in flight: resolves with the session state and the action's outcome.
+type Flight = tokio::sync::oneshot::Receiver<(SessionGuard, Outcome)>;
+
+/// Starts a press/release/cancel on the blocking pool (actions may start programs or open
+/// the audio device). The session state travels with it until [`finish_input`].
+fn start_input(state: &AgentState, session: &mut DeviceSession, msg: ClientMessage) -> Flight {
+    let dispatcher = state.dispatcher.clone();
+    let mut guard = SessionGuard {
+        state: Some(std::mem::take(session)),
+        dispatcher: dispatcher.clone(),
+    };
+    let (done_tx, done_rx) = tokio::sync::oneshot::channel();
+    tokio::task::spawn_blocking(move || {
+        let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            guard
+                .state
+                .as_mut()
+                .map_or(Ok(Nav::Stay), |s| run_input(&dispatcher, s, msg))
+        }));
+        // If the receiver is gone the guard comes back in `Err` and is dropped: keys released.
+        let _ = done_tx.send((guard, outcome));
+    });
+    done_rx
+}
+
+/// Takes the session state back and turns the outcome into messages for the phone.
+fn finish_input(
+    state: &AgentState,
+    session: &mut DeviceSession,
+    done: Result<(SessionGuard, Outcome), tokio::sync::oneshot::error::RecvError>,
+) -> Vec<ServerMessage> {
+    let outcome = match done {
+        Ok((guard, outcome)) => {
+            *session = guard.into_inner();
+            outcome
+        }
+        Err(_) => {
+            tracing::error!("input task ended without a result");
+            return vec![error(ErrorCode::BadMessage, "the action failed")];
+        }
+    };
+    let result = match outcome {
+        Ok(result) => result,
+        Err(_) => {
+            tracing::error!("input action panicked");
+            return vec![error(ErrorCode::BadMessage, "the action failed")];
+        }
+    };
+    match result {
+        Ok(Nav::Stay) => Vec::new(),
+        Ok(Nav::Goto(_)) => {
+            // Same rule as a deck save: nothing stays held across a page change.
+            state.dispatcher.release_all(session);
+            vec![layout_message(state, session)]
+        }
+        Err(DispatchError::UnknownButton(id)) => vec![error(
+            ErrorCode::UnknownButton,
+            &format!("unknown button `{id}`"),
+        )],
+        Err(DispatchError::Input(e)) => {
+            tracing::warn!("input backend error: {e}");
+            Vec::new()
+        }
+        Err(e @ (DispatchError::Media(_) | DispatchError::Launch(_) | DispatchError::Sound(_))) => {
+            // The detail (paths, user names) stays on the computer.
+            tracing::warn!("button action failed: {e}");
+            let text = match e {
+                DispatchError::Media(_) => "Media keys are not supported on this computer",
+                DispatchError::Sound(_) => "Sound could not play",
+                _ => "The action failed on the computer",
+            };
+            vec![error(ErrorCode::BadMessage, text)]
+        }
+    }
+}
+
+fn run_input(
+    dispatcher: &Dispatcher,
+    s: &mut DeviceSession,
+    msg: ClientMessage,
+) -> Result<Nav, DispatchError> {
+    match msg {
+        ClientMessage::Press { button_id, page_id } => dispatcher
+            .press(s, page_id.as_deref(), &button_id)
+            .map(|()| Nav::Stay),
+        ClientMessage::Release { button_id, page_id } => {
+            dispatcher.release(s, page_id.as_deref(), &button_id)
+        }
+        ClientMessage::Cancel { button_id, page_id } => {
+            dispatcher.cancel(s, page_id.as_deref(), &button_id);
+            Ok(Nav::Stay)
+        }
+        _ => Ok(Nav::Stay),
+    }
+}
+
 fn slides_message(state: &AgentState) -> ServerMessage {
     ServerMessage::Slides {
         order: state.dashboard.enabled_order(),
@@ -152,57 +341,96 @@ fn agenda_message(state: &AgentState) -> ServerMessage {
 fn handle_message(
     state: &AgentState,
     mailbox: &Mailbox,
-    session: &mut DeviceSession,
     msg: ClientMessage,
 ) -> Option<ServerMessage> {
-    let result = match msg {
+    match msg {
         ClientMessage::Hello { .. } | ClientMessage::Pair { .. } | ClientMessage::Auth { .. } => {
-            return Some(error(ErrorCode::BadMessage, "already greeted"));
+            Some(error(ErrorCode::BadMessage, "already greeted"))
         }
-        ClientMessage::Ping { t } => return Some(ServerMessage::Pong { t }),
-        ClientMessage::Press { button_id } => state.dispatcher.press(session, &button_id),
-        ClientMessage::Release { button_id } => state.dispatcher.release(session, &button_id),
-        ClientMessage::Cancel { button_id } => {
-            state.dispatcher.cancel(session, &button_id);
-            return None;
-        }
+        ClientMessage::Ping { t } => Some(ServerMessage::Pong { t }),
+        // Handled by `handle_input` before this function is reached.
+        ClientMessage::Press { .. }
+        | ClientMessage::Release { .. }
+        | ClientMessage::Cancel { .. } => None,
+        ClientMessage::IconGet { hash } => Some(match state.icons.get(&hash) {
+            Some(png) => ServerMessage::Icon {
+                hash,
+                png: b64e(&png),
+            },
+            None => error(ErrorCode::BadMessage, "unknown icon"),
+        }),
         ClientMessage::Subscribe { stats } => {
             // The history goes out once, on the off -> on edge, before any `stats`
             // (this loop is the only sender and sends the reply first).
             let was = mailbox.set_subscribed(stats);
-            return (stats && !was).then(|| ServerMessage::StatsHistory {
+            (stats && !was).then(|| ServerMessage::StatsHistory {
                 interval_ms: HISTORY_INTERVAL_MS,
                 points: state
                     .history
                     .lock()
                     .unwrap_or_else(std::sync::PoisonError::into_inner)
                     .points(),
-            });
+            })
         }
         // Success is announced by the `Agenda` event, to every session including this one.
-        ClientMessage::TodoSet { id, done } => {
-            return match state.dashboard.set_done(&id, done) {
-                Ok(()) => None,
-                Err(DashboardError::NotFound) => Some(error(
-                    ErrorCode::BadMessage,
-                    &format!("unknown todo `{id}`"),
-                )),
-                Err(e) => {
-                    tracing::warn!("cannot update todo: {e}");
-                    Some(error(ErrorCode::BadMessage, "cannot update the todo"))
-                }
-            };
+        ClientMessage::TodoSet { id, done } => match state.dashboard.set_done(&id, done) {
+            Ok(()) => None,
+            Err(DashboardError::NotFound) => Some(error(
+                ErrorCode::BadMessage,
+                &format!("unknown todo `{id}`"),
+            )),
+            Err(e) => {
+                tracing::warn!("cannot update todo: {e}");
+                Some(error(ErrorCode::BadMessage, "cannot update the todo"))
+            }
+        },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use super::{Outcome, SessionGuard};
+    use crate::deck::TargetOs;
+    use crate::deck::default_deck;
+    use crate::deck_store::DeckStore;
+    use crate::dispatcher::{DeviceSession, Dispatcher, Nav};
+    use crate::input::{InputEvent, RecordingBackend};
+    use crate::keys::Key;
+    use crate::launcher::RecordingLauncher;
+    use deckstudio_sound::{AudioOut, Playing, SoundError, SoundPlayer, SoundStore};
+
+    struct NoAudio;
+    impl AudioOut for NoAudio {
+        fn play(&self, _: &std::path::Path, _: f32) -> Result<Box<dyn Playing>, SoundError> {
+            Err(SoundError::NoDevice)
         }
-    };
-    match result {
-        Ok(()) => None,
-        Err(DispatchError::UnknownButton(id)) => Some(error(
-            ErrorCode::UnknownButton,
-            &format!("unknown button `{id}`"),
-        )),
-        Err(DispatchError::Input(e)) => {
-            tracing::warn!("input backend error: {e}");
-            None
-        }
+    }
+
+    #[test]
+    fn guard_releases_held_keys_when_the_receiver_is_dropped_unpolled() {
+        let dir = tempfile::tempdir().unwrap();
+        let backend = Arc::new(RecordingBackend::default());
+        let dispatcher = Arc::new(Dispatcher::new(
+            Arc::new(DeckStore::in_memory(default_deck(TargetOs::Windows))),
+            backend.clone(),
+            Arc::new(RecordingLauncher::default()),
+            Arc::new(SoundPlayer::new(Arc::new(NoAudio))),
+            Arc::new(SoundStore::open(dir.path().join("s")).unwrap()),
+        ));
+        let mut s = DeviceSession::new("main");
+        dispatcher.press(&mut s, None, "ptt").unwrap(); // hold: F13 down
+        let guard = SessionGuard {
+            state: Some(s),
+            dispatcher,
+        };
+        let (tx, rx) = tokio::sync::oneshot::channel::<(SessionGuard, Outcome)>();
+        assert!(tx.send((guard, Ok(Ok(Nav::Stay)))).is_ok());
+        drop(rx); // the session future was dropped before polling the result
+        assert_eq!(
+            backend.events(),
+            vec![InputEvent::Down(Key::F(13)), InputEvent::Up(Key::F(13))]
+        );
     }
 }

@@ -1,0 +1,656 @@
+//! Deck model: multi-page, folder-aware button configuration (`deck.json`).
+
+use std::collections::{HashMap, HashSet};
+use std::sync::OnceLock;
+
+use serde::{Deserialize, Serialize};
+use thiserror::Error;
+
+use crate::keys::parse_chord;
+use crate::protocol::{ButtonMode, ButtonView, FaceView, LayoutMessage};
+
+/// Id of the virtual Back button the agent adds on folder pages.
+pub const BACK_ID: &str = "__back";
+const BACK_BG: &str = "#374151";
+const GLYPH_MAX: usize = 4;
+/// Hard cap on the raw glyph string, so a ZWJ chain cannot smuggle in a long text.
+const GLYPH_MAX_CHARS: usize = 32;
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DeckConfig {
+    pub version: u32,
+    pub home: String,
+    pub pages: Vec<PageConfig>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PageConfig {
+    pub id: String,
+    pub name: String,
+    pub parent: Option<String>,
+    pub rows: u8,
+    pub cols: u8,
+    pub buttons: Vec<ButtonDef>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ButtonDef {
+    pub id: String,
+    pub slot: u16,
+    pub label: String,
+    pub face: Face,
+    pub bg: String,
+    pub fg: String,
+    pub mode: ButtonMode,
+    pub action: ActionDef,
+    /// Reserved for wave B; always `null` in wave A.
+    #[serde(default)]
+    pub state: Option<serde_json::Value>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum Face {
+    None,
+    Image { hash: String },
+    Glyph { text: String },
+    Builtin { name: String },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum MediaKey {
+    PlayPause,
+    Next,
+    Prev,
+    Mute,
+    VolUp,
+    VolDown,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum PageOp {
+    Goto,
+    Open,
+    Back,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "camelCase")]
+pub enum ActionDef {
+    Hotkey {
+        chord: String,
+    },
+    Text {
+        text: String,
+    },
+    Launch {
+        target: String,
+        #[serde(default)]
+        args: Vec<String>,
+    },
+    Url {
+        url: String,
+    },
+    Media {
+        key: MediaKey,
+    },
+    Sound {
+        hash: String,
+        volume: u8,
+    },
+    Page {
+        op: PageOp,
+        #[serde(default)]
+        target: Option<String>,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Error)]
+pub enum DeckError {
+    #[error("unsupported deck version {0} (expected 1)")]
+    BadVersion(u32),
+    #[error("deck has no pages")]
+    NoPages,
+    #[error("home page `{0}` does not exist")]
+    MissingHome(String),
+    #[error("home page `{0}` must not be a folder")]
+    HomeIsFolder(String),
+    #[error("duplicate page id `{0}`")]
+    DuplicatePage(String),
+    #[error("page `{page}`: grid {rows}x{cols} is outside 1..=8")]
+    BadGrid { page: String, rows: u8, cols: u8 },
+    #[error("page `{page}`: parent `{parent}` does not exist")]
+    MissingParent { page: String, parent: String },
+    #[error("page `{0}` is part of a parent cycle")]
+    Cycle(String),
+    #[error("page `{page}`: button `{button}` slot {slot} is outside the grid")]
+    SlotOutOfRange {
+        page: String,
+        button: String,
+        slot: u16,
+    },
+    #[error("page `{page}`: slot {slot} is used by more than one button")]
+    DuplicateSlot { page: String, slot: u16 },
+    #[error("page `{page}`: slot 0 is reserved for the Back button (button `{button}`)")]
+    SlotZeroReserved { page: String, button: String },
+    #[error("duplicate button id `{0}`")]
+    DuplicateButton(String),
+    #[error("button id `{0}` is reserved")]
+    ReservedId(String),
+    #[error("button `{0}`: hold mode requires a hotkey action")]
+    HoldNeedsHotkey(String),
+    #[error("button `{button}`: invalid hotkey `{chord}`: {reason}")]
+    BadChord {
+        button: String,
+        chord: String,
+        reason: String,
+    },
+    #[error("button `{button}`: URL `{url}` is not allowed: {reason}")]
+    BadUrl {
+        button: String,
+        url: String,
+        reason: &'static str,
+    },
+    #[error("button `{0}`: launch target is empty")]
+    EmptyLaunch(String),
+    #[error("button `{button}`: glyph is not allowed: {reason}")]
+    BadGlyph {
+        button: String,
+        reason: &'static str,
+    },
+    #[error("button `{button}`: sound volume {volume} is above 100")]
+    BadVolume { button: String, volume: u8 },
+    #[error("button `{button}`: page action needs a target")]
+    PageTargetRequired { button: String },
+    #[error("button `{button}`: `back` must not have a target")]
+    BackHasTarget { button: String },
+    #[error("button `{button}`: target page `{target}` does not exist")]
+    MissingTarget { button: String, target: String },
+    #[error("button `{button}`: `open` target `{target}` is not a folder")]
+    OpenNeedsFolder { button: String, target: String },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TargetOs {
+    Windows,
+    MacOs,
+    Linux,
+}
+
+pub fn current_os() -> TargetOs {
+    if cfg!(target_os = "windows") {
+        TargetOs::Windows
+    } else if cfg!(target_os = "macos") {
+        TargetOs::MacOs
+    } else {
+        TargetOs::Linux
+    }
+}
+
+/// Counts user-visible symbols: one per `char`, except that variation
+/// selectors, skin-tone modifiers, combining marks and characters joined by a
+/// zero-width joiner attach to the previous symbol, and a pair of regional
+/// indicators (a flag) counts once. Good enough for emoji; not full grapheme
+/// segmentation.
+fn glyph_len(s: &str) -> usize {
+    let mut count = 0;
+    let mut joined = false;
+    let mut pending_flag = false;
+    for c in s.chars() {
+        let attaches = matches!(c,
+            '\u{FE0E}' | '\u{FE0F}' | '\u{E0020}'..='\u{E007F}' | '\u{1F3FB}'..='\u{1F3FF}' | '\u{0300}'..='\u{036F}' | '\u{20E3}');
+        if c == '\u{200D}' {
+            joined = true;
+            continue;
+        }
+        if attaches || joined {
+            joined = false;
+            continue;
+        }
+        if ('\u{1F1E6}'..='\u{1F1FF}').contains(&c) {
+            if pending_flag {
+                pending_flag = false;
+                continue;
+            }
+            pending_flag = true;
+        } else {
+            pending_flag = false;
+        }
+        count += 1;
+    }
+    count
+}
+
+/// Unicode general category Cf (format characters): invisible, so they can
+/// disguise a URL or pad a glyph. Hand-listed (std has no category lookup).
+fn is_format_char(c: char) -> bool {
+    matches!(c as u32,
+        0x00AD | 0x0600..=0x0605 | 0x061C | 0x06DD | 0x070F | 0x0890..=0x0891 | 0x08E2
+        | 0x180E | 0x200B..=0x200F | 0x202A..=0x202E | 0x2060..=0x2064 | 0x2066..=0x206F
+        | 0xFEFF | 0xFFF9..=0xFFFB | 0x110BD | 0x110CD | 0x13430..=0x1343F
+        | 0x1BCA0..=0x1BCA3 | 0x1D173..=0x1D17A | 0xE0001 | 0xE0020..=0xE007F)
+}
+
+/// Glyph text may contain ZWJ and emoji tag sequences (England/Scotland/Wales flags:
+/// U+1F3F4, tag characters U+E0020..=U+E007E, cancel tag U+E007F); any other Cf is rejected.
+fn glyph_format_ok(text: &str) -> bool {
+    let mut in_tags = false; // inside `1F3F4 tag+`, waiting for the cancel tag
+    let mut prev = '\0';
+    for c in text.chars() {
+        match c {
+            '\u{E0020}'..='\u{E007E}' => {
+                if !(in_tags || prev == '\u{1F3F4}') {
+                    return false;
+                }
+                in_tags = true;
+            }
+            '\u{E007F}' => {
+                if !in_tags {
+                    return false;
+                }
+                in_tags = false;
+            }
+            _ => {
+                if in_tags || (c != '\u{200D}' && is_format_char(c)) {
+                    return false;
+                }
+            }
+        }
+        prev = c;
+    }
+    !in_tags
+}
+
+/// Strict `http(s)` URL check on the stored string: no whitespace, control or
+/// invisible format characters anywhere (nothing is trimmed), and a non-empty
+/// host (after dropping `userinfo@` and `:port`) right after the scheme.
+/// Returns what is wrong, for the error message.
+pub fn check_http_url(url: &str) -> Result<(), &'static str> {
+    if url.chars().any(|c| c.is_whitespace() || c.is_control()) {
+        return Err("it contains whitespace or control characters");
+    }
+    if url.chars().any(is_format_char) {
+        return Err("it contains invisible formatting characters");
+    }
+    let lower = url.to_ascii_lowercase();
+    let Some(rest) = lower
+        .strip_prefix("https://")
+        .or_else(|| lower.strip_prefix("http://"))
+    else {
+        return Err("only http:// and https:// addresses can be opened");
+    };
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+    let host_port = authority.rsplit_once('@').map_or(authority, |(_, h)| h);
+    let host = if let Some(inner) = host_port.strip_prefix('[') {
+        inner.split(']').next().unwrap_or("")
+    } else {
+        host_port.split(':').next().unwrap_or("")
+    };
+    if host.is_empty() {
+        return Err("it has no host name");
+    }
+    Ok(())
+}
+
+fn back_button() -> &'static ButtonDef {
+    static BACK: OnceLock<ButtonDef> = OnceLock::new();
+    BACK.get_or_init(|| ButtonDef {
+        id: BACK_ID.into(),
+        slot: 0,
+        label: "Back".into(),
+        face: Face::Builtin {
+            name: "back".into(),
+        },
+        bg: BACK_BG.into(),
+        fg: "#E8ECF4".into(),
+        mode: ButtonMode::Tap,
+        action: ActionDef::Page {
+            op: PageOp::Back,
+            target: None,
+        },
+        state: None,
+    })
+}
+
+impl DeckConfig {
+    pub fn page(&self, id: &str) -> Option<&PageConfig> {
+        self.pages.iter().find(|p| p.id == id)
+    }
+
+    /// Finds a button on a page, including the virtual Back button on folders.
+    pub fn find_button(&self, page_id: &str, button_id: &str) -> Option<&ButtonDef> {
+        let page = self.page(page_id)?;
+        if page.parent.is_some() && button_id == BACK_ID {
+            return Some(back_button());
+        }
+        page.buttons.iter().find(|b| b.id == button_id)
+    }
+
+    pub fn validate(&self) -> Result<(), DeckError> {
+        if self.version != 1 {
+            return Err(DeckError::BadVersion(self.version));
+        }
+        if self.pages.is_empty() {
+            return Err(DeckError::NoPages);
+        }
+        let mut pages: HashMap<&str, &PageConfig> = HashMap::new();
+        for p in &self.pages {
+            if pages.insert(p.id.as_str(), p).is_some() {
+                return Err(DeckError::DuplicatePage(p.id.clone()));
+            }
+        }
+        match pages.get(self.home.as_str()) {
+            None => return Err(DeckError::MissingHome(self.home.clone())),
+            Some(home) if home.parent.is_some() => {
+                return Err(DeckError::HomeIsFolder(self.home.clone()));
+            }
+            Some(_) => {}
+        }
+        for p in &self.pages {
+            if let Some(parent) = &p.parent
+                && !pages.contains_key(parent.as_str())
+            {
+                return Err(DeckError::MissingParent {
+                    page: p.id.clone(),
+                    parent: parent.clone(),
+                });
+            }
+        }
+        for p in &self.pages {
+            let mut cur = p;
+            for _ in 0..=self.pages.len() {
+                match cur.parent.as_deref().and_then(|id| pages.get(id)) {
+                    Some(next) => cur = next,
+                    None => break,
+                }
+                if cur.id == p.id {
+                    return Err(DeckError::Cycle(p.id.clone()));
+                }
+            }
+            if cur.parent.is_some() {
+                // Loop ran out without reaching a root: a cycle not through `p`.
+                return Err(DeckError::Cycle(p.id.clone()));
+            }
+        }
+        let mut ids = HashSet::new();
+        for p in &self.pages {
+            Self::validate_page(p, &pages, &mut ids)?;
+        }
+        Ok(())
+    }
+
+    fn validate_page<'a>(
+        p: &'a PageConfig,
+        pages: &HashMap<&str, &PageConfig>,
+        ids: &mut HashSet<&'a str>,
+    ) -> Result<(), DeckError> {
+        let ok = |n: u8| (1..=8).contains(&n);
+        if !ok(p.rows) || !ok(p.cols) {
+            return Err(DeckError::BadGrid {
+                page: p.id.clone(),
+                rows: p.rows,
+                cols: p.cols,
+            });
+        }
+        let capacity = u16::from(p.rows) * u16::from(p.cols);
+        let mut slots = HashSet::new();
+        for b in &p.buttons {
+            if b.id == BACK_ID {
+                return Err(DeckError::ReservedId(b.id.clone()));
+            }
+            if !ids.insert(b.id.as_str()) {
+                return Err(DeckError::DuplicateButton(b.id.clone()));
+            }
+            if b.slot >= capacity {
+                return Err(DeckError::SlotOutOfRange {
+                    page: p.id.clone(),
+                    button: b.id.clone(),
+                    slot: b.slot,
+                });
+            }
+            if p.parent.is_some() && b.slot == 0 {
+                return Err(DeckError::SlotZeroReserved {
+                    page: p.id.clone(),
+                    button: b.id.clone(),
+                });
+            }
+            if !slots.insert(b.slot) {
+                return Err(DeckError::DuplicateSlot {
+                    page: p.id.clone(),
+                    slot: b.slot,
+                });
+            }
+            if b.mode == ButtonMode::Hold && !matches!(b.action, ActionDef::Hotkey { .. }) {
+                return Err(DeckError::HoldNeedsHotkey(b.id.clone()));
+            }
+            if let Face::Glyph { text } = &b.face {
+                let n = glyph_len(text);
+                // ZWJ and flag tag sequences are Cf but legitimate in emoji; other Cf is not.
+                if !glyph_format_ok(text) {
+                    return Err(DeckError::BadGlyph {
+                        button: b.id.clone(),
+                        reason: "it contains invisible formatting characters",
+                    });
+                }
+                if !(1..=GLYPH_MAX).contains(&n) {
+                    return Err(DeckError::BadGlyph {
+                        button: b.id.clone(),
+                        reason: "it must be 1 to 4 characters",
+                    });
+                }
+                if text.chars().count() > GLYPH_MAX_CHARS {
+                    return Err(DeckError::BadGlyph {
+                        button: b.id.clone(),
+                        reason: "it is too long",
+                    });
+                }
+            }
+            Self::validate_action(b, pages)?;
+        }
+        Ok(())
+    }
+
+    fn validate_action(b: &ButtonDef, pages: &HashMap<&str, &PageConfig>) -> Result<(), DeckError> {
+        match &b.action {
+            ActionDef::Hotkey { chord } => {
+                parse_chord(chord).map_err(|e| DeckError::BadChord {
+                    button: b.id.clone(),
+                    chord: chord.clone(),
+                    reason: e.to_string(),
+                })?;
+            }
+            ActionDef::Url { url } => {
+                if let Err(reason) = check_http_url(url) {
+                    return Err(DeckError::BadUrl {
+                        button: b.id.clone(),
+                        url: url.clone(),
+                        reason,
+                    });
+                }
+            }
+            ActionDef::Launch { target, .. } if target.trim().is_empty() => {
+                return Err(DeckError::EmptyLaunch(b.id.clone()));
+            }
+            ActionDef::Sound { volume, .. } if *volume > 100 => {
+                return Err(DeckError::BadVolume {
+                    button: b.id.clone(),
+                    volume: *volume,
+                });
+            }
+            ActionDef::Page {
+                op: PageOp::Back,
+                target: Some(_),
+            } => {
+                return Err(DeckError::BackHasTarget {
+                    button: b.id.clone(),
+                });
+            }
+            ActionDef::Page {
+                op: op @ (PageOp::Goto | PageOp::Open),
+                target,
+            } => {
+                let Some(target) = target else {
+                    return Err(DeckError::PageTargetRequired {
+                        button: b.id.clone(),
+                    });
+                };
+                let Some(dest) = pages.get(target.as_str()) else {
+                    return Err(DeckError::MissingTarget {
+                        button: b.id.clone(),
+                        target: target.clone(),
+                    });
+                };
+                if *op == PageOp::Open && dest.parent.is_none() {
+                    return Err(DeckError::OpenNeedsFolder {
+                        button: b.id.clone(),
+                        target: target.clone(),
+                    });
+                }
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+
+    /// Builds the wire layout for a page (falls back to home for an unknown
+    /// id). `icon_hash` maps a face to the hash the phone should fetch;
+    /// `Builtin` faces go through it too and become `image {hash}`.
+    pub fn to_layout(
+        &self,
+        page_id: &str,
+        icon_hash: &dyn Fn(&Face) -> Option<String>,
+    ) -> LayoutMessage {
+        let Some(page) = self.page(page_id).or_else(|| self.page(&self.home)) else {
+            return LayoutMessage {
+                page_id: page_id.to_string(),
+                rows: 1,
+                cols: 1,
+                buttons: Vec::new(),
+            };
+        };
+        let view = |b: &ButtonDef| ButtonView {
+            id: b.id.clone(),
+            slot: b.slot,
+            label: b.label.clone(),
+            face: match &b.face {
+                Face::None => FaceView::None,
+                Face::Glyph { text } => FaceView::Glyph { text: text.clone() },
+                Face::Image { hash } => FaceView::Image { hash: hash.clone() },
+                face @ Face::Builtin { .. } => {
+                    icon_hash(face).map_or(FaceView::None, |hash| FaceView::Image { hash })
+                }
+            },
+            bg: b.bg.clone(),
+            fg: b.fg.clone(),
+            mode: b.mode,
+            on: false,
+            unavailable: false,
+        };
+        let mut buttons: Vec<ButtonView> = Vec::with_capacity(page.buttons.len() + 1);
+        if page.parent.is_some() {
+            buttons.push(view(back_button()));
+        }
+        buttons.extend(page.buttons.iter().map(view));
+        LayoutMessage {
+            page_id: page.id.clone(),
+            rows: page.rows,
+            cols: page.cols,
+            buttons,
+        }
+    }
+
+    /// Hashes of user-imported images (builtin faces excluded).
+    pub fn image_hashes(&self) -> HashSet<String> {
+        self.pages
+            .iter()
+            .flat_map(|p| &p.buttons)
+            .filter_map(|b| match &b.face {
+                Face::Image { hash } => Some(hash.clone()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    pub fn sound_hashes(&self) -> HashSet<String> {
+        self.pages
+            .iter()
+            .flat_map(|p| &p.buttons)
+            .filter_map(|b| match &b.action {
+                ActionDef::Sound { hash, .. } => Some(hash.clone()),
+                _ => None,
+            })
+            .collect()
+    }
+}
+
+fn default_button(
+    id: &str,
+    slot: u16,
+    label: &str,
+    bg: &str,
+    mode: ButtonMode,
+    action: ActionDef,
+) -> ButtonDef {
+    ButtonDef {
+        id: id.into(),
+        slot,
+        label: label.into(),
+        face: Face::None,
+        bg: bg.into(),
+        fg: "#FFFFFF".into(),
+        mode,
+        action,
+        state: None,
+    }
+}
+
+/// The six built-in buttons as a single 3x5 page "main", with shortcuts
+/// adapted to the OS (macOS: `meta` instead of `ctrl`, Show desktop = `f11`).
+pub fn default_deck(os: TargetOs) -> DeckConfig {
+    use ButtonMode::{Hold, Tap};
+    let hk = |chord: &str| ActionDef::Hotkey {
+        chord: chord.into(),
+    };
+    let mac = os == TargetOs::MacOs;
+    let primary = |k: &str| hk(&format!("{}+{k}", if mac { "meta" } else { "ctrl" }));
+    DeckConfig {
+        version: 1,
+        home: "main".into(),
+        pages: vec![PageConfig {
+            id: "main".into(),
+            name: "Main".into(),
+            parent: None,
+            rows: 3,
+            cols: 5,
+            buttons: vec![
+                default_button("copy", 0, "Copy", "#1F2937", Tap, primary("c")),
+                default_button("paste", 1, "Paste", "#1F2937", Tap, primary("v")),
+                default_button("undo", 2, "Undo", "#1F2937", Tap, primary("z")),
+                default_button(
+                    "desktop",
+                    3,
+                    "Desktop",
+                    "#1E3A8A",
+                    Tap,
+                    hk(if mac { "f11" } else { "meta+d" }),
+                ),
+                default_button(
+                    "hello",
+                    4,
+                    "Hello",
+                    "#065F46",
+                    Tap,
+                    ActionDef::Text {
+                        text: "Xin chào từ DeckStudio".into(),
+                    },
+                ),
+                default_button("ptt", 5, "Talk", "#B91C1C", Hold, hk("f13")),
+            ],
+        }],
+    }
+}

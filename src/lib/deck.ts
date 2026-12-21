@@ -1,0 +1,742 @@
+// Deck model + pure editing helpers. Validation rules mirror `deckstudio-core::deck`
+// so errors show before saving; the backend stays the authority.
+
+export const BACK_ID = '__back'
+export const HISTORY_CAP = 100
+export const DEFAULT_FG = '#E8ECF4'
+
+export type Face =
+  | { kind: 'none' }
+  | { kind: 'image'; hash: string }
+  | { kind: 'glyph'; text: string }
+  | { kind: 'builtin'; name: string }
+
+export type MediaKey = 'playPause' | 'next' | 'prev' | 'mute' | 'volUp' | 'volDown'
+export type PageOp = 'goto' | 'open' | 'back'
+
+export type ActionDef =
+  | { type: 'hotkey'; chord: string }
+  | { type: 'text'; text: string }
+  | { type: 'launch'; target: string; args: string[] }
+  | { type: 'url'; url: string }
+  | { type: 'media'; key: MediaKey }
+  | { type: 'sound'; hash: string; volume: number }
+  | { type: 'page'; op: PageOp; target?: string | null }
+
+export interface ButtonDef {
+  id: string
+  slot: number
+  label: string
+  face: Face
+  bg: string
+  fg: string
+  mode: 'tap' | 'hold'
+  action: ActionDef
+  state: unknown
+}
+
+export interface PageConfig {
+  id: string
+  name: string
+  parent: string | null
+  rows: number
+  cols: number
+  buttons: ButtonDef[]
+}
+
+export interface DeckConfig {
+  version: number
+  home: string
+  pages: PageConfig[]
+}
+
+export interface Preset {
+  id: string
+  name: string
+  group: 'office' | 'stream'
+  face: Face
+  action: ActionDef
+  bg: string
+}
+
+export interface DeckIssue {
+  message: string
+  pageId?: string
+  buttonId?: string
+}
+
+// ---------------------------------------------------------------- validation
+
+const FORMAT_RANGES: [number, number][] = [
+  [0x00ad, 0x00ad],
+  [0x0600, 0x0605],
+  [0x061c, 0x061c],
+  [0x06dd, 0x06dd],
+  [0x070f, 0x070f],
+  [0x0890, 0x0891],
+  [0x08e2, 0x08e2],
+  [0x180e, 0x180e],
+  [0x200b, 0x200f],
+  [0x202a, 0x202e],
+  [0x2060, 0x2064],
+  [0x2066, 0x206f],
+  [0xfeff, 0xfeff],
+  [0xfff9, 0xfffb],
+  [0x110bd, 0x110bd],
+  [0x110cd, 0x110cd],
+  [0x13430, 0x1343f],
+  [0x1bca0, 0x1bca3],
+  [0x1d173, 0x1d17a],
+  [0xe0001, 0xe0001],
+  [0xe0020, 0xe007f],
+]
+
+function isFormatChar(c: number): boolean {
+  return FORMAT_RANGES.some(([a, b]) => c >= a && c <= b)
+}
+
+function glyphLen(s: string): number {
+  let count = 0
+  let joined = false
+  let pendingFlag = false
+  for (const ch of s) {
+    const c = ch.codePointAt(0)!
+    const attaches =
+      c === 0xfe0e ||
+      c === 0xfe0f ||
+      (c >= 0xe0020 && c <= 0xe007f) ||
+      (c >= 0x1f3fb && c <= 0x1f3ff) ||
+      (c >= 0x0300 && c <= 0x036f) ||
+      c === 0x20e3
+    if (c === 0x200d) {
+      joined = true
+      continue
+    }
+    if (attaches || joined) {
+      joined = false
+      continue
+    }
+    if (c >= 0x1f1e6 && c <= 0x1f1ff) {
+      if (pendingFlag) {
+        pendingFlag = false
+        continue
+      }
+      pendingFlag = true
+    } else {
+      pendingFlag = false
+    }
+    count++
+  }
+  return count
+}
+
+function glyphFormatOk(text: string): boolean {
+  let inTags = false
+  let prev = 0
+  for (const ch of text) {
+    const c = ch.codePointAt(0)!
+    if (c >= 0xe0020 && c <= 0xe007e) {
+      if (!(inTags || prev === 0x1f3f4)) return false
+      inTags = true
+    } else if (c === 0xe007f) {
+      if (!inTags) return false
+      inTags = false
+    } else if (inTags || (c !== 0x200d && isFormatChar(c))) {
+      return false
+    }
+    prev = c
+  }
+  return !inTags
+}
+
+/** Returns what is wrong with a URL, or null if it is a usable http(s) address. */
+export function checkHttpUrl(url: string): string | null {
+  if (/[\s\p{Cc}]/u.test(url)) return 'it contains whitespace or control characters'
+  for (const ch of url) {
+    if (isFormatChar(ch.codePointAt(0)!)) return 'it contains invisible formatting characters'
+  }
+  const lower = url.toLowerCase()
+  const rest = lower.startsWith('https://')
+    ? lower.slice(8)
+    : lower.startsWith('http://')
+      ? lower.slice(7)
+      : null
+  if (rest === null) return 'only http:// and https:// addresses can be opened'
+  const authority = rest.split(/[/?#]/)[0]
+  const at = authority.lastIndexOf('@')
+  const hostPort = at >= 0 ? authority.slice(at + 1) : authority
+  const host = hostPort.startsWith('[') ? hostPort.slice(1).split(']')[0] : hostPort.split(':')[0]
+  return host === '' ? 'it has no host name' : null
+}
+
+const NAMED_KEYS = new Set([
+  'enter',
+  'return',
+  'esc',
+  'escape',
+  'tab',
+  'space',
+  'backspace',
+  'delete',
+  'del',
+  'up',
+  'down',
+  'left',
+  'right',
+  'home',
+  'end',
+  'pageup',
+  'pagedown',
+])
+const MODIFIERS: Record<string, string> = {
+  ctrl: 'ctrl',
+  control: 'ctrl',
+  shift: 'shift',
+  alt: 'alt',
+  meta: 'meta',
+  win: 'meta',
+  cmd: 'meta',
+}
+
+/** `null` when the chord parses (same grammar as `keys::parse_chord`), else a reason. */
+export function checkChord(chord: string): string | null {
+  const err = `invalid key chord ${JSON.stringify(chord)}`
+  const parts = chord
+    .toLowerCase()
+    .split('+')
+    .map((s) => s.trim())
+  const last = parts[parts.length - 1]
+  const seen: string[] = []
+  for (const part of parts.slice(0, -1)) {
+    const m = MODIFIERS[part]
+    if (!m || seen.includes(m)) return err
+    seen.push(m)
+  }
+  let key: string | null = null
+  if (MODIFIERS[last]) key = MODIFIERS[last]
+  else if (/^f\d+$/.test(last) && Number(last.slice(1)) >= 1 && Number(last.slice(1)) <= 24)
+    key = last
+  else if (NAMED_KEYS.has(last)) key = last
+  else if ([...last].length === 1) key = last
+  if (key === null || seen.includes(key)) return err
+  return null
+}
+
+export function validateDeck(d: DeckConfig): DeckIssue[] {
+  const issues: DeckIssue[] = []
+  const add = (message: string, pageId?: string, buttonId?: string) =>
+    issues.push({ message, pageId, buttonId })
+
+  if (d.version !== 1) add(`unsupported deck version ${d.version} (expected 1)`)
+  if (d.pages.length === 0) {
+    add('deck has no pages')
+    return issues
+  }
+  const pages = new Map<string, PageConfig>()
+  for (const p of d.pages) {
+    if (pages.has(p.id)) add(`duplicate page id \`${p.id}\``, p.id)
+    else pages.set(p.id, p)
+  }
+  const home = pages.get(d.home)
+  if (!home) add(`home page \`${d.home}\` does not exist`)
+  else if (home.parent !== null) add(`home page \`${d.home}\` must not be a folder`, home.id)
+
+  for (const p of d.pages) {
+    if (p.parent !== null && !pages.has(p.parent)) {
+      add(`page \`${p.id}\`: parent \`${p.parent}\` does not exist`, p.id)
+    }
+  }
+  for (const p of d.pages) {
+    let cur: PageConfig | undefined = p
+    let cyclic = false
+    for (let i = 0; i <= d.pages.length; i++) {
+      const next: PageConfig | undefined = cur?.parent != null ? pages.get(cur.parent) : undefined
+      if (!next) {
+        cur = next
+        break
+      }
+      cur = next
+      if (cur.id === p.id) {
+        cyclic = true
+        break
+      }
+    }
+    if (cyclic || cur?.parent != null) add(`page \`${p.id}\` is part of a parent cycle`, p.id)
+  }
+
+  const ids = new Set<string>()
+  for (const p of d.pages) {
+    const ok = (n: number) => Number.isInteger(n) && n >= 1 && n <= 8
+    const gridOk = ok(p.rows) && ok(p.cols)
+    if (!gridOk) add(`page \`${p.id}\`: grid ${p.rows}x${p.cols} is outside 1..=8`, p.id)
+    const capacity = p.rows * p.cols
+    const slots = new Set<number>()
+    for (const b of p.buttons) {
+      if (b.id === BACK_ID) add(`button id \`${b.id}\` is reserved`, p.id, b.id)
+      else if (ids.has(b.id)) add(`duplicate button id \`${b.id}\``, p.id, b.id)
+      ids.add(b.id)
+      if (gridOk && b.slot >= capacity) {
+        add(`page \`${p.id}\`: button \`${b.id}\` slot ${b.slot} is outside the grid`, p.id, b.id)
+      }
+      if (p.parent !== null && b.slot === 0) {
+        add(
+          `page \`${p.id}\`: slot 0 is reserved for the Back button (button \`${b.id}\`)`,
+          p.id,
+          b.id,
+        )
+      }
+      if (slots.has(b.slot))
+        add(`page \`${p.id}\`: slot ${b.slot} is used by more than one button`, p.id, b.id)
+      slots.add(b.slot)
+      if (b.mode === 'hold' && b.action.type !== 'hotkey') {
+        add(`button \`${b.id}\`: hold mode requires a hotkey action`, p.id, b.id)
+      }
+      if (b.face.kind === 'glyph') {
+        const text = b.face.text
+        let reason: string | null = null
+        if (!glyphFormatOk(text)) reason = 'it contains invisible formatting characters'
+        else if (glyphLen(text) < 1 || glyphLen(text) > 4) reason = 'it must be 1 to 4 characters'
+        else if ([...text].length > 32) reason = 'it is too long'
+        if (reason) add(`button \`${b.id}\`: glyph is not allowed: ${reason}`, p.id, b.id)
+      }
+      validateAction(b, pages, (m) => add(m, p.id, b.id))
+    }
+  }
+  return issues
+}
+
+function validateAction(b: ButtonDef, pages: Map<string, PageConfig>, add: (m: string) => void) {
+  const a = b.action
+  switch (a.type) {
+    case 'hotkey': {
+      const reason = checkChord(a.chord)
+      if (reason) add(`button \`${b.id}\`: invalid hotkey \`${a.chord}\`: ${reason}`)
+      break
+    }
+    case 'url': {
+      const reason = checkHttpUrl(a.url)
+      if (reason) add(`button \`${b.id}\`: URL \`${a.url}\` is not allowed: ${reason}`)
+      break
+    }
+    case 'launch':
+      if (a.target.trim() === '') add(`button \`${b.id}\`: launch target is empty`)
+      break
+    case 'sound':
+      if (a.hash === '') add(`button \`${b.id}\`: choose a sound file`)
+      if (a.volume > 100) add(`button \`${b.id}\`: sound volume ${a.volume} is above 100`)
+      break
+    case 'page': {
+      if (a.op === 'back') {
+        if (a.target != null) add(`button \`${b.id}\`: \`back\` must not have a target`)
+        break
+      }
+      if (a.target == null) {
+        add(`button \`${b.id}\`: page action needs a target`)
+        break
+      }
+      const dest = pages.get(a.target)
+      if (!dest) add(`button \`${b.id}\`: target page \`${a.target}\` does not exist`)
+      else if (a.op === 'open' && dest.parent === null) {
+        add(`button \`${b.id}\`: \`open\` target \`${a.target}\` is not a folder`)
+      }
+      break
+    }
+    default:
+      break
+  }
+}
+
+// -------------------------------------------------------------------- chords
+
+const CODE_PUNCT: Record<string, string> = {
+  Minus: '-',
+  Equal: '=',
+  BracketLeft: '[',
+  BracketRight: ']',
+  Backslash: '\\',
+  Semicolon: ';',
+  Quote: "'",
+  Backquote: '`',
+  Comma: ',',
+  Period: '.',
+  Slash: '/',
+}
+const NAMED_EVENT_KEYS: Record<string, string> = {
+  ' ': 'space',
+  Enter: 'enter',
+  Escape: 'esc',
+  Tab: 'tab',
+  Backspace: 'backspace',
+  Delete: 'delete',
+  ArrowUp: 'up',
+  ArrowDown: 'down',
+  ArrowLeft: 'left',
+  ArrowRight: 'right',
+  Home: 'home',
+  End: 'end',
+  PageUp: 'pageup',
+  PageDown: 'pagedown',
+}
+
+export interface KeyEventLike {
+  key: string
+  code: string
+  ctrlKey: boolean
+  altKey: boolean
+  shiftKey: boolean
+  metaKey: boolean
+}
+
+/** Chord text for a keydown (`ctrl+shift+m`), or null while only modifiers are down. */
+export function chordFromKeyEvent(e: KeyEventLike): string | null {
+  let key: string | null = null
+  const fn = /^F(\d{1,2})$/.exec(e.key)
+  if (fn && Number(fn[1]) >= 1 && Number(fn[1]) <= 24) key = `f${Number(fn[1])}`
+  else if (NAMED_EVENT_KEYS[e.key]) key = NAMED_EVENT_KEYS[e.key]
+  else if (/^Key[A-Z]$/.test(e.code)) key = e.code.slice(3).toLowerCase()
+  else if (/^Digit\d$/.test(e.code)) key = e.code.slice(5)
+  else if (CODE_PUNCT[e.code]) key = CODE_PUNCT[e.code]
+  else if ([...e.key].length === 1) key = e.key.toLowerCase()
+  if (key === null) return null
+  const mods = [
+    e.ctrlKey && 'ctrl',
+    e.altKey && 'alt',
+    e.shiftKey && 'shift',
+    e.metaKey && 'meta',
+  ].filter(Boolean) as string[]
+  return [...mods, key].join('+')
+}
+
+// ------------------------------------------------------------------- editing
+
+export const findPage = (d: DeckConfig, id: string): PageConfig | undefined =>
+  d.pages.find((p) => p.id === id)
+
+const isFolder = (p: PageConfig) => p.parent !== null
+
+function mapPage(d: DeckConfig, pageId: string, f: (p: PageConfig) => PageConfig): DeckConfig {
+  return { ...d, pages: d.pages.map((p) => (p.id === pageId ? f(p) : p)) }
+}
+
+function slotAllowed(p: PageConfig, slot: number): boolean {
+  return (
+    Number.isInteger(slot) && slot >= 0 && slot < p.rows * p.cols && !(isFolder(p) && slot === 0)
+  )
+}
+
+export function allButtonIds(d: DeckConfig): Set<string> {
+  return new Set(d.pages.flatMap((p) => p.buttons.map((b) => b.id)))
+}
+
+/** Smallest unused id derived from `base` (trailing `-n` stripped). Never `__back`. */
+export function freshId(taken: Set<string>, base: string): string {
+  const stem = base.replace(/-\d+$/, '').replace(/^_+/, '') || 'btn'
+  for (let n = 1; ; n++) {
+    const id = n === 1 ? stem : `${stem}-${n}`
+    if (!taken.has(id) && id !== BACK_ID) return id
+  }
+}
+
+/** Puts `b` at `slot` (replacing what is there) with a fresh, deck-unique id. Returns `d` if the slot is not usable. */
+export function placeButton(d: DeckConfig, pageId: string, slot: number, b: ButtonDef): DeckConfig {
+  const page = findPage(d, pageId)
+  if (!page || !slotAllowed(page, slot)) return d
+  const replaced = page.buttons.find((x) => x.slot === slot)
+  const taken = allButtonIds(d)
+  if (replaced) taken.delete(replaced.id)
+  const placed: ButtonDef = { ...b, id: freshId(taken, b.id), slot }
+  return mapPage(d, pageId, (p) => ({
+    ...p,
+    buttons: [...p.buttons.filter((x) => x.slot !== slot), placed],
+  }))
+}
+
+export function removeButton(d: DeckConfig, pageId: string, slot: number): DeckConfig {
+  return mapPage(d, pageId, (p) => ({ ...p, buttons: p.buttons.filter((b) => b.slot !== slot) }))
+}
+
+/** Moves a button; swaps with the button at the destination if there is one. */
+export function moveButton(d: DeckConfig, pageId: string, from: number, to: number): DeckConfig {
+  const page = findPage(d, pageId)
+  if (!page || from === to || !slotAllowed(page, to)) return d
+  const src = page.buttons.find((b) => b.slot === from)
+  if (!src) return d
+  return mapPage(d, pageId, (p) => ({
+    ...p,
+    buttons: p.buttons.map((b) =>
+      b === src ? { ...b, slot: to } : b.slot === to ? { ...b, slot: from } : b,
+    ),
+  }))
+}
+
+/** Copies the button at `from` to an empty-or-replaced `to` with a new id. */
+export function copyButton(d: DeckConfig, pageId: string, from: number, to: number): DeckConfig {
+  const src = findPage(d, pageId)?.buttons.find((b) => b.slot === from)
+  return src && from !== to ? placeButton(d, pageId, to, src) : d
+}
+
+export function updateButton(
+  d: DeckConfig,
+  pageId: string,
+  slot: number,
+  patch: Partial<ButtonDef>,
+): DeckConfig {
+  return mapPage(d, pageId, (p) => ({
+    ...p,
+    buttons: p.buttons.map((b) =>
+      b.slot === slot ? { ...b, ...patch, id: b.id, slot: b.slot } : b,
+    ),
+  }))
+}
+
+function descendants(d: DeckConfig, pageId: string): Set<string> {
+  const out = new Set<string>()
+  let grew = true
+  while (grew) {
+    grew = false
+    for (const p of d.pages) {
+      if (p.parent !== null && (p.parent === pageId || out.has(p.parent)) && !out.has(p.id)) {
+        out.add(p.id)
+        grew = true
+      }
+    }
+  }
+  return out
+}
+
+export function reparentPage(
+  d: DeckConfig,
+  pageId: string,
+  parent: string | null,
+): DeckConfig | DeckIssue {
+  const page = findPage(d, pageId)
+  if (!page) return { message: `page \`${pageId}\` does not exist`, pageId }
+  if (parent === page.parent) return d
+  if (parent !== null) {
+    if (!findPage(d, parent)) return { message: `parent \`${parent}\` does not exist`, pageId }
+    if (parent === pageId || descendants(d, pageId).has(parent)) {
+      return { message: `Cannot move \`${page.name}\` into itself or one of its folders`, pageId }
+    }
+    if (pageId === d.home) {
+      return { message: 'The home page cannot be moved into a folder', pageId }
+    }
+    if (page.buttons.some((b) => b.slot === 0)) {
+      return {
+        message: `Slot 0 is reserved for the Back button on folders: move or remove the button in slot 0 of \`${page.name}\` first`,
+        pageId,
+      }
+    }
+  }
+  return mapPage(d, pageId, (p) => ({ ...p, parent }))
+}
+
+export function setGrid(
+  d: DeckConfig,
+  pageId: string,
+  rows: number,
+  cols: number,
+): DeckConfig | DeckIssue {
+  const page = findPage(d, pageId)
+  if (!page) return { message: `page \`${pageId}\` does not exist`, pageId }
+  const ok = (n: number) => Number.isInteger(n) && n >= 1 && n <= 8
+  if (!ok(rows) || !ok(cols))
+    return { message: 'The grid must be 1 to 8 rows by 1 to 8 columns', pageId }
+  const cap = rows * cols
+  const out = page.buttons.find((b) => b.slot >= cap)
+  if (out) {
+    return {
+      message: `Cannot shrink the grid: button \`${out.label || out.id}\` is in slot ${out.slot}`,
+      pageId,
+      buttonId: out.id,
+    }
+  }
+  return mapPage(d, pageId, (p) => ({ ...p, rows, cols }))
+}
+
+export function addPage(
+  d: DeckConfig,
+  parent: string | null,
+  name: string,
+): { deck: DeckConfig; id: string } {
+  const taken = new Set(d.pages.map((p) => p.id))
+  const id = freshId(taken, parent === null ? 'page' : 'folder')
+  const page: PageConfig = { id, name, parent, rows: 2, cols: 3, buttons: [] }
+  return { deck: { ...d, pages: [...d.pages, page] }, id }
+}
+
+/** Removes a page and its sub-folders. The home page cannot be deleted. */
+export function deletePage(d: DeckConfig, pageId: string): DeckConfig | DeckIssue {
+  if (pageId === d.home) return { message: 'The home page cannot be deleted', pageId }
+  const gone = descendants(d, pageId)
+  gone.add(pageId)
+  return { ...d, pages: d.pages.filter((p) => !gone.has(p.id)) }
+}
+
+export function renamePage(d: DeckConfig, pageId: string, name: string): DeckConfig {
+  return mapPage(d, pageId, (p) => ({ ...p, name }))
+}
+
+export function setHome(d: DeckConfig, pageId: string): DeckConfig | DeckIssue {
+  const p = findPage(d, pageId)
+  if (!p) return { message: `page \`${pageId}\` does not exist`, pageId }
+  if (p.parent !== null) return { message: 'A folder cannot be the home page', pageId }
+  return { ...d, home: pageId }
+}
+
+export function isIssue(r: DeckConfig | DeckIssue): r is DeckIssue {
+  return 'message' in r
+}
+
+// -------------------------------------------------------------------- presets
+
+export function filterPresets(p: Preset[], group: 'office' | 'stream', q: string): Preset[] {
+  const needle = q.trim().toLowerCase()
+  return p.filter(
+    (x) =>
+      x.group === group &&
+      (needle === '' ||
+        x.name.toLowerCase().includes(needle) ||
+        x.id.toLowerCase().includes(needle)),
+  )
+}
+
+export function buttonFromPreset(p: Preset): ButtonDef {
+  return {
+    id: p.id,
+    slot: 0,
+    label: p.name,
+    face: p.face,
+    bg: p.bg,
+    fg: DEFAULT_FG,
+    mode: 'tap',
+    action: p.action,
+    state: null,
+  }
+}
+
+/** Stable JSON: sorted keys, null/undefined fields dropped, so backend and local copies compare equal. */
+export function canonical(v: unknown): string {
+  const norm = (x: unknown): unknown => {
+    if (Array.isArray(x)) return x.map(norm)
+    if (x && typeof x === 'object') {
+      const o: Record<string, unknown> = {}
+      for (const k of Object.keys(x as object).sort()) {
+        const val = (x as Record<string, unknown>)[k]
+        if (val !== null && val !== undefined) o[k] = norm(val)
+      }
+      return o
+    }
+    return x
+  }
+  return JSON.stringify(norm(v))
+}
+
+// -------------------------------------------------------------------- history
+
+export class History {
+  private stack: DeckConfig[] = []
+  private index = -1
+  private lastKey: string | null = null
+
+  /** Records a new state. Pushes with the same `coalesceKey` in a row replace the top entry. */
+  push(d: DeckConfig, coalesceKey?: string): void {
+    if (
+      coalesceKey &&
+      coalesceKey === this.lastKey &&
+      this.index === this.stack.length - 1 &&
+      this.index > 0
+    ) {
+      this.stack[this.index] = d
+      return
+    }
+    this.stack = this.stack.slice(0, this.index + 1)
+    this.stack.push(d)
+    if (this.stack.length > HISTORY_CAP) this.stack.shift()
+    this.index = this.stack.length - 1
+    this.lastKey = coalesceKey ?? null
+  }
+
+  undo(): DeckConfig | null {
+    if (!this.canUndo) return null
+    this.lastKey = null
+    return this.stack[--this.index]
+  }
+
+  redo(): DeckConfig | null {
+    if (!this.canRedo) return null
+    this.lastKey = null
+    return this.stack[++this.index]
+  }
+
+  get canUndo(): boolean {
+    return this.index > 0
+  }
+
+  get canRedo(): boolean {
+    return this.index >= 0 && this.index < this.stack.length - 1
+  }
+
+  reset(d: DeckConfig): void {
+    this.stack = [d]
+    this.index = 0
+    this.lastKey = null
+  }
+}
+
+export const ACTION_TYPES: { type: ActionDef['type']; label: string }[] = [
+  { type: 'hotkey', label: 'Hotkey' },
+  { type: 'text', label: 'Type text' },
+  { type: 'launch', label: 'Launch app / file' },
+  { type: 'url', label: 'Open URL' },
+  { type: 'media', label: 'Media key' },
+  { type: 'sound', label: 'Play sound' },
+  { type: 'page', label: 'Page / folder' },
+]
+
+export function defaultAction(type: ActionDef['type'], deck: DeckConfig): ActionDef {
+  switch (type) {
+    case 'hotkey':
+      return { type, chord: '' }
+    case 'text':
+      return { type, text: '' }
+    case 'launch':
+      return { type, target: '', args: [] }
+    case 'url':
+      return { type, url: 'https://' }
+    case 'media':
+      return { type, key: 'playPause' }
+    case 'sound':
+      return { type, hash: '', volume: 100 }
+    case 'page':
+      return { type, op: 'goto', target: deck.home }
+  }
+}
+
+export type RemoteAction = 'ignore' | 'reload' | 'conflict'
+
+/**
+ * What to do when `deck-changed` fires and the stored deck (canonical JSON) was read.
+ * Our own save emits the event before `save_deck` returns, so a deck equal to the one being
+ * saved (or to the baseline) is never a foreign change.
+ */
+export function classifyRemote(
+  remote: string,
+  baseline: string,
+  pendingSave: string | null,
+  dirty: boolean,
+  lastSaved: string | null = null,
+): RemoteAction {
+  if (remote === baseline || remote === pendingSave || remote === lastSaved) return 'ignore'
+  return dirty ? 'conflict' : 'reload'
+}
+
+export function updateButtonById(
+  d: DeckConfig,
+  pageId: string,
+  buttonId: string,
+  patch: Partial<ButtonDef> | ((b: ButtonDef) => Partial<ButtonDef>),
+): DeckConfig {
+  const b = findPage(d, pageId)?.buttons.find((x) => x.id === buttonId)
+  if (!b) return d
+  return updateButton(d, pageId, b.slot, typeof patch === 'function' ? patch(b) : patch)
+}

@@ -1,0 +1,441 @@
+import { describe, expect, it } from 'vitest'
+import {
+  canonical,
+  classifyRemote,
+  updateButtonById,
+  chordFromKeyEvent,
+  filterPresets,
+  History,
+  moveButton,
+  placeButton,
+  removeButton,
+  reparentPage,
+  setGrid,
+  validateDeck,
+  type ButtonDef,
+  type DeckConfig,
+  type Preset,
+} from './deck'
+
+const btn = (id: string, slot: number, over: Partial<ButtonDef> = {}): ButtonDef => ({
+  id,
+  slot,
+  label: id,
+  face: { kind: 'none' },
+  bg: '#1F2937',
+  fg: '#E8ECF4',
+  mode: 'tap',
+  action: { type: 'text', text: 'hi' },
+  state: null,
+  ...over,
+})
+
+const deck = (): DeckConfig => ({
+  version: 1,
+  home: 'main',
+  pages: [
+    {
+      id: 'main',
+      name: 'Main',
+      parent: null,
+      rows: 2,
+      cols: 3,
+      buttons: [btn('a', 0), btn('b', 1)],
+    },
+    { id: 'f1', name: 'Folder', parent: 'main', rows: 2, cols: 3, buttons: [btn('c', 1)] },
+    { id: 'f2', name: 'Sub', parent: 'f1', rows: 2, cols: 3, buttons: [] },
+  ],
+})
+
+const msgs = (d: DeckConfig) => validateDeck(d).map((i) => i.message)
+
+describe('validateDeck', () => {
+  it('accepts a good deck', () => {
+    expect(validateDeck(deck())).toEqual([])
+  })
+
+  it('flags duplicate ids across pages, duplicate slots, slot out of range', () => {
+    const d = deck()
+    d.pages[1].buttons.push(btn('a', 2))
+    d.pages[0].buttons.push(btn('x', 1))
+    d.pages[0].buttons.push(btn('y', 9))
+    const m = msgs(d)
+    expect(m).toContain('duplicate button id `a`')
+    expect(m.some((x) => x.includes('slot 1 is used by more than one button'))).toBe(true)
+    expect(m.some((x) => x.includes('button `y` slot 9 is outside the grid'))).toBe(true)
+  })
+
+  it('reserves slot 0 on folders and the __back id', () => {
+    const d = deck()
+    d.pages[1].buttons.push(btn('z', 0))
+    d.pages[0].buttons.push(btn('__back', 5))
+    const m = msgs(d)
+    expect(m.some((x) => x.includes('slot 0 is reserved for the Back button (button `z`)'))).toBe(
+      true,
+    )
+    expect(m).toContain('button id `__back` is reserved')
+  })
+
+  it('checks grid size, hold mode, url, glyph, volume, chord', () => {
+    const d = deck()
+    d.pages[0].rows = 9
+    d.pages[0].buttons = [
+      btn('h', 0, { mode: 'hold' }),
+      btn('u', 1, { action: { type: 'url', url: 'javascript:alert(1)' } }),
+      btn('g', 2, { face: { kind: 'glyph', text: 'abcde' } }),
+      btn('v', 3, { action: { type: 'sound', hash: 'abc', volume: 101 } }),
+      btn('k', 4, { action: { type: 'hotkey', chord: 'ctrl+' } }),
+    ]
+    const m = msgs(d)
+    expect(m.some((x) => x.includes('grid 9x3 is outside 1..=8'))).toBe(true)
+    expect(m).toContain('button `h`: hold mode requires a hotkey action')
+    expect(m.some((x) => x.startsWith('button `u`: URL'))).toBe(true)
+    expect(m.some((x) => x.startsWith('button `g`: glyph is not allowed'))).toBe(true)
+    expect(m).toContain('button `v`: sound volume 101 is above 100')
+    expect(m.some((x) => x.startsWith('button `k`: invalid hotkey'))).toBe(true)
+  })
+
+  it('flags an empty sound hash with the same message as the backend', () => {
+    const d = deck()
+    d.pages[0].buttons[0] = btn('a', 0, { action: { type: 'sound', hash: '', volume: 80 } })
+    expect(msgs(d)).toContain('button `a`: choose a sound file')
+  })
+
+  it('accepts https URLs and flags http without a host', () => {
+    const d = deck()
+    d.pages[0].buttons = [
+      btn('ok', 0, { action: { type: 'url', url: 'https://example.com/x?y=1' } }),
+      btn('bad', 1, { action: { type: 'url', url: 'https://' } }),
+    ]
+    const m = msgs(d)
+    expect(m.some((x) => x.startsWith('button `ok`'))).toBe(false)
+    expect(m.some((x) => x.startsWith('button `bad`'))).toBe(true)
+  })
+
+  it('checks page actions', () => {
+    const d = deck()
+    d.pages[0].buttons = [
+      btn('p1', 0, { action: { type: 'page', op: 'goto', target: 'nope' } }),
+      btn('p2', 1, { action: { type: 'page', op: 'open', target: 'main' } }),
+      btn('p3', 2, { action: { type: 'page', op: 'goto', target: null } }),
+      btn('p4', 3, { action: { type: 'page', op: 'back', target: 'main' } }),
+      btn('p5', 4, { action: { type: 'page', op: 'open', target: 'f1' } }),
+    ]
+    const m = msgs(d)
+    expect(m).toContain('button `p1`: target page `nope` does not exist')
+    expect(m).toContain('button `p2`: `open` target `main` is not a folder')
+    expect(m).toContain('button `p3`: page action needs a target')
+    expect(m).toContain('button `p4`: `back` must not have a target')
+    expect(m.some((x) => x.startsWith('button `p5`'))).toBe(false)
+  })
+
+  it('checks home, parents and cycles', () => {
+    const d = deck()
+    d.home = 'f1'
+    expect(msgs(d)).toContain('home page `f1` must not be a folder')
+    const e = deck()
+    e.pages[0].parent = 'f2'
+    expect(msgs(e).some((x) => x.includes('parent cycle'))).toBe(true)
+    const f = deck()
+    f.pages[1].parent = 'ghost'
+    expect(msgs(f)).toContain('page `f1`: parent `ghost` does not exist')
+  })
+
+  it('names the page and button on each issue', () => {
+    const d = deck()
+    d.pages[1].buttons[0].mode = 'hold'
+    const [issue] = validateDeck(d)
+    expect(issue.pageId).toBe('f1')
+    expect(issue.buttonId).toBe('c')
+  })
+})
+
+describe('placeButton', () => {
+  it('adds a button at an empty slot with a fresh unique id', () => {
+    const d = placeButton(deck(), 'main', 4, btn('a', 0))
+    const added = d.pages[0].buttons.find((b) => b.slot === 4)!
+    expect(added.id).not.toBe('a')
+    const ids = d.pages.flatMap((p) => p.buttons.map((b) => b.id))
+    expect(new Set(ids).size).toBe(ids.length)
+  })
+
+  it('replaces the button at the slot', () => {
+    const d = placeButton(deck(), 'main', 0, btn('new', 9, { label: 'New' }))
+    expect(d.pages[0].buttons).toHaveLength(2)
+    const b = d.pages[0].buttons.find((x) => x.slot === 0)!
+    expect(b.label).toBe('New')
+    expect(b.slot).toBe(0)
+  })
+
+  it('never reuses an id taken on another page and does not mutate the input', () => {
+    const src = deck()
+    const d = placeButton(src, 'f2', 3, btn('c', 0))
+    expect(src.pages[2].buttons).toHaveLength(0)
+    const id = d.pages[2].buttons[0].id
+    expect(id).not.toBe('c')
+    const again = placeButton(d, 'f2', 4, btn('c', 0))
+    expect(new Set(again.pages[2].buttons.map((b) => b.id)).size).toBe(2)
+  })
+
+  it('refuses slot 0 on a folder and out-of-range slots', () => {
+    const src = deck()
+    expect(placeButton(src, 'f1', 0, btn('q', 0))).toBe(src)
+    expect(placeButton(src, 'main', 6, btn('q', 0))).toBe(src)
+  })
+})
+
+describe('moveButton / removeButton', () => {
+  it('moves into an empty slot', () => {
+    const d = moveButton(deck(), 'main', 0, 5)
+    expect(d.pages[0].buttons.find((b) => b.id === 'a')!.slot).toBe(5)
+  })
+
+  it('swaps when the target slot is occupied', () => {
+    const d = moveButton(deck(), 'main', 0, 1)
+    expect(d.pages[0].buttons.find((b) => b.id === 'a')!.slot).toBe(1)
+    expect(d.pages[0].buttons.find((b) => b.id === 'b')!.slot).toBe(0)
+  })
+
+  it('does not touch slot 0 on folders', () => {
+    const src = deck()
+    expect(moveButton(src, 'f1', 1, 0)).toBe(src)
+  })
+
+  it('is a no-op for an empty source or the same slot', () => {
+    const src = deck()
+    expect(moveButton(src, 'main', 4, 5)).toBe(src)
+    expect(moveButton(src, 'main', 0, 0)).toBe(src)
+  })
+
+  it('removes a button', () => {
+    expect(removeButton(deck(), 'main', 0).pages[0].buttons.map((b) => b.id)).toEqual(['b'])
+  })
+})
+
+describe('reparentPage', () => {
+  it('moves a folder under another page', () => {
+    const r = reparentPage(deck(), 'f2', 'main') as DeckConfig
+    expect(r.pages[2].parent).toBe('main')
+  })
+
+  it('blocks self and descendant parents (cycles)', () => {
+    expect(reparentPage(deck(), 'f1', 'f1')).toHaveProperty('message')
+    expect(reparentPage(deck(), 'f1', 'f2')).toHaveProperty('message')
+    expect(reparentPage(deck(), 'main', 'f2')).toHaveProperty('message')
+  })
+
+  it('blocks a page with a button in slot 0 from becoming a folder', () => {
+    const r = reparentPage(deck(), 'main', null)
+    expect(r).not.toHaveProperty('message')
+    const d = deck()
+    d.pages.push({ id: 'p2', name: 'P2', parent: null, rows: 1, cols: 2, buttons: [btn('z', 0)] })
+    const bad = reparentPage(d, 'p2', 'main')
+    expect(bad).toHaveProperty('message')
+  })
+
+  it('blocks making home a folder and unknown parents', () => {
+    expect(reparentPage(deck(), 'main', 'f1')).toHaveProperty('message')
+    expect(reparentPage(deck(), 'f1', 'ghost')).toHaveProperty('message')
+  })
+})
+
+describe('setGrid', () => {
+  it('resizes when all buttons still fit', () => {
+    const r = setGrid(deck(), 'main', 3, 3) as DeckConfig
+    expect(r.pages[0].rows).toBe(3)
+  })
+  it('rejects shrinking below a placed button, and bad sizes', () => {
+    expect(setGrid(deck(), 'f1', 1, 1)).toHaveProperty('message')
+    expect(setGrid(deck(), 'main', 0, 2)).toHaveProperty('message')
+    expect(setGrid(deck(), 'main', 2, 9)).toHaveProperty('message')
+  })
+})
+
+describe('chordFromKeyEvent', () => {
+  const ev = (
+    key: string,
+    code: string,
+    m: Partial<Record<'ctrlKey' | 'altKey' | 'shiftKey' | 'metaKey', boolean>> = {},
+  ) => ({
+    key,
+    code,
+    ctrlKey: false,
+    altKey: false,
+    shiftKey: false,
+    metaKey: false,
+    ...m,
+  })
+
+  it('builds ctrl+shift+m', () => {
+    expect(chordFromKeyEvent(ev('M', 'KeyM', { ctrlKey: true, shiftKey: true }))).toBe(
+      'ctrl+shift+m',
+    )
+  })
+  it('builds meta+=', () => {
+    expect(chordFromKeyEvent(ev('=', 'Equal', { metaKey: true }))).toBe('meta+=')
+  })
+  it('uses the physical key for shifted punctuation', () => {
+    expect(chordFromKeyEvent(ev('+', 'Equal', { ctrlKey: true, shiftKey: true }))).toBe(
+      'ctrl+shift+=',
+    )
+    expect(chordFromKeyEvent(ev('$', 'Digit4', { metaKey: true, shiftKey: true }))).toBe(
+      'shift+meta+4',
+    )
+  })
+  it('accepts a lone function key', () => {
+    expect(chordFromKeyEvent(ev('F13', 'F13'))).toBe('f13')
+  })
+  it('orders modifiers ctrl, alt, shift, meta', () => {
+    expect(
+      chordFromKeyEvent(
+        ev('a', 'KeyA', { metaKey: true, shiftKey: true, altKey: true, ctrlKey: true }),
+      ),
+    ).toBe('ctrl+alt+shift+meta+a')
+  })
+  it('maps named keys', () => {
+    expect(chordFromKeyEvent(ev(' ', 'Space', { ctrlKey: true }))).toBe('ctrl+space')
+    expect(chordFromKeyEvent(ev('ArrowUp', 'ArrowUp', { altKey: true }))).toBe('alt+up')
+    expect(chordFromKeyEvent(ev('PageDown', 'PageDown'))).toBe('pagedown')
+    expect(chordFromKeyEvent(ev('Escape', 'Escape'))).toBe('esc')
+    expect(chordFromKeyEvent(ev('Enter', 'Enter', { ctrlKey: true }))).toBe('ctrl+enter')
+  })
+  it('returns null while only a modifier is down or for unknown keys', () => {
+    expect(chordFromKeyEvent(ev('Control', 'ControlLeft', { ctrlKey: true }))).toBeNull()
+    expect(chordFromKeyEvent(ev('Shift', 'ShiftLeft', { shiftKey: true }))).toBeNull()
+    expect(chordFromKeyEvent(ev('Dead', 'KeyE'))).toBe('e')
+    expect(chordFromKeyEvent(ev('Unidentified', ''))).toBeNull()
+  })
+})
+
+describe('filterPresets', () => {
+  const p = (id: string, name: string, group: 'office' | 'stream'): Preset => ({
+    id,
+    name,
+    group,
+    face: { kind: 'builtin', name: id },
+    action: { type: 'text', text: '' },
+    bg: '#000000',
+  })
+  const all = [
+    p('copy', 'Copy', 'office'),
+    p('rec', 'Record start/stop', 'stream'),
+    p('cam', 'Camera (Zoom)', 'office'),
+  ]
+  it('filters by group', () => {
+    expect(filterPresets(all, 'office', '').map((x) => x.id)).toEqual(['copy', 'cam'])
+  })
+  it('matches name or id case-insensitively, trimmed', () => {
+    expect(filterPresets(all, 'office', '  ZOOM ').map((x) => x.id)).toEqual(['cam'])
+    expect(filterPresets(all, 'stream', 'rec').map((x) => x.id)).toEqual(['rec'])
+    expect(filterPresets(all, 'stream', 'zzz')).toEqual([])
+  })
+})
+
+describe('History', () => {
+  const d = (n: number): DeckConfig => ({ ...deck(), home: `h${n}` })
+
+  it('undoes and redoes', () => {
+    const h = new History()
+    h.push(d(0))
+    h.push(d(1))
+    h.push(d(2))
+    expect(h.undo()?.home).toBe('h1')
+    expect(h.undo()?.home).toBe('h0')
+    expect(h.undo()).toBeNull()
+    expect(h.redo()?.home).toBe('h1')
+    expect(h.redo()?.home).toBe('h2')
+    expect(h.redo()).toBeNull()
+  })
+
+  it('drops the redo branch on a new push', () => {
+    const h = new History()
+    h.push(d(0))
+    h.push(d(1))
+    h.undo()
+    h.push(d(5))
+    expect(h.canRedo).toBe(false)
+    expect(h.undo()?.home).toBe('h0')
+  })
+
+  it('caps at 100 entries', () => {
+    const h = new History()
+    for (let i = 0; i < 150; i++) h.push(d(i))
+    let n = 0
+    let last: DeckConfig | null = null
+    for (let r = h.undo(); r; r = h.undo()) {
+      n++
+      last = r
+    }
+    expect(n).toBe(99)
+    expect(last?.home).toBe('h50')
+  })
+
+  it('coalesces pushes with the same key', () => {
+    const h = new History()
+    h.push(d(0))
+    h.push(d(1), 'label')
+    h.push(d(2), 'label')
+    expect(h.undo()?.home).toBe('h0')
+  })
+
+  it('reports canUndo/canRedo and clears on reset', () => {
+    const h = new History()
+    h.push(d(0))
+    expect(h.canUndo).toBe(false)
+    h.push(d(1))
+    expect(h.canUndo).toBe(true)
+    h.reset(d(9))
+    expect(h.canUndo).toBe(false)
+    expect(h.canRedo).toBe(false)
+  })
+})
+
+describe('canonical', () => {
+  it('ignores key order and null/undefined fields', () => {
+    const a = { x: 1, y: { b: 2, a: null }, z: [1, { q: undefined, p: 3 }] }
+    const b = { z: [1, { p: 3 }], y: { b: 2 }, x: 1 }
+    expect(canonical(a)).toBe(canonical(b))
+  })
+})
+
+describe('defaultAction', () => {
+  it('builds valid empty-ish actions per type', async () => {
+    const { defaultAction } = await import('./deck')
+    const d = deck()
+    expect(defaultAction('page', d)).toEqual({ type: 'page', op: 'goto', target: 'main' })
+    expect(defaultAction('sound', d)).toEqual({ type: 'sound', hash: '', volume: 100 })
+    expect(defaultAction('media', d)).toEqual({ type: 'media', key: 'playPause' })
+  })
+})
+
+describe('classifyRemote', () => {
+  it('ignores our own save arriving before save_deck returns (dirty, pending)', () => {
+    // baseline = old deck, local edits dirty, event carries what we are saving
+    expect(classifyRemote('new', 'old', 'new', true)).toBe('ignore')
+  })
+  it('ignores an event equal to the baseline', () => {
+    expect(classifyRemote('old', 'old', null, false)).toBe('ignore')
+  })
+  it('flags a foreign change while dirty, reloads when clean', () => {
+    expect(classifyRemote('other', 'old', 'new', true)).toBe('conflict')
+    expect(classifyRemote('other', 'old', null, false)).toBe('reload')
+  })
+})
+
+describe('classifyRemote after the save returned', () => {
+  it('ignores our own event that resolves after pendingSave was cleared but before baseline caught up', () => {
+    expect(classifyRemote('new', 'old', null, true, 'new')).toBe('ignore')
+  })
+  it('still flags a different external write after our save', () => {
+    expect(classifyRemote('ext', 'new', null, true, 'new')).toBe('conflict')
+  })
+})
+
+describe('updateButtonById', () => {
+  it('patches by id even if the slot changed, with an object or a function', () => {
+    const moved = moveButton(deck(), 'main', 0, 5)
+    const r = updateButtonById(moved, 'main', 'a', (b) => ({ label: `${b.label}!` }))
+    expect(r.pages[0].buttons.find((b) => b.id === 'a')).toMatchObject({ slot: 5, label: 'a!' })
+    expect(updateButtonById(moved, 'main', 'gone', { label: 'x' })).toBe(moved)
+  })
+})

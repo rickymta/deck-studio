@@ -76,3 +76,30 @@ fn rejects_bad_input() {
         assert!(parse_chord(s).is_err(), "{s:?} should fail");
     }
 }
+
+#[test]
+fn preset_punctuation_and_function_keys() {
+    assert_eq!(
+        parse_chord("ctrl+=").unwrap(),
+        Chord {
+            modifiers: vec![Key::Ctrl],
+            key: Key::Char('=')
+        }
+    );
+    assert_eq!(
+        parse_chord("meta+-").unwrap(),
+        Chord {
+            modifiers: vec![Key::Meta],
+            key: Key::Char('-')
+        }
+    );
+    assert_eq!(
+        parse_chord("meta+shift+4").unwrap(),
+        Chord {
+            modifiers: vec![Key::Meta, Key::Shift],
+            key: Key::Char('4')
+        }
+    );
+    assert_eq!(parse_chord("f11").unwrap().key, Key::F(11));
+    assert_eq!(parse_chord("ctrl+meta+q").unwrap().key, Key::Char('q'));
+}

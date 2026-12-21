@@ -17,7 +17,7 @@ class FixturesTest {
         val dir = File(javaClass.classLoader!!.getResource("client.hello.json")!!.toURI()).parentFile!!
         val files = dir.listFiles { f -> f.name.endsWith(".json") }!!.sortedBy { it.name }
         assertTrue("crypto.vectors.json" in files.map { it.name })
-        assertEquals(23, files.size)
+        assertEquals(25, files.size)
         for (f in files) {
             if (f.name == "crypto.vectors.json") continue // not a message; see SessionCryptoTest
             val text = f.readText()
@@ -68,5 +68,14 @@ class FixturesTest {
     @Test fun unknownServerTypeDecodesToNull() {
         assertNull(Protocol.decodeServer("""{"type":"future","x":1}"""))
         assertNull(Protocol.decodeServer("not json"))
+    }
+
+    @Test fun unknownOrMissingFaceKindDecodesAsNone() {
+        fun face(f: String) = (Protocol.decodeServer(
+            """{"type":"layout","pageId":"p","rows":1,"cols":1,"buttons":[{"id":"a","slot":0,"label":"A",$f"bg":"#000","fg":"#fff"}]}""",
+        ) as Layout).buttons[0].face
+        assertEquals(FaceView.None, face(""""face":{"kind":"hologram","x":1},"""))
+        assertEquals(FaceView.None, face(""""face":{"text":"x"},"""))
+        assertEquals(FaceView.None, face(""))
     }
 }
