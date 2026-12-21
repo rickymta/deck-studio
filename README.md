@@ -143,3 +143,10 @@ everything else keeps working. Reminders do not need the agent or a connection: 
 settings and schedules one alarm (inexact, so it can be a few minutes late; there is no exact-alarm permission). The
 battery alert needs the app open (it watches while the app is alive). Verification:
 [docs/verification/2026-12-21-due-alerts.md](docs/verification/2026-12-21-due-alerts.md).
+
+## Releases
+
+Tagged releases (`vX.Y.Z`) are built and published by GitHub Actions: desktop installers for macOS, Windows
+and Linux plus the Android APK, with `SHA256SUMS.txt`. Builds are unsigned unless signing secrets are set.
+Cutting a release (`pnpm release patch`), the workflow, secrets and install notes:
+[docs/release.md](docs/release.md). Changes per version: [CHANGELOG.md](CHANGELOG.md).
