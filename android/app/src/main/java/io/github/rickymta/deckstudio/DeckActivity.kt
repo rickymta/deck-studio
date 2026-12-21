@@ -7,6 +7,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.text.TextUtils
 import android.util.DisplayMetrics
 import android.view.Gravity
 import android.view.View
@@ -263,19 +264,27 @@ class DeckActivity : Activity() {
         }
         root.addView(pager, match())
 
+        // Bottom-left, level with the page dots: inside the strip every slide reserves for them,
+        // so it never covers a card or the "updated N h ago" warning. Capped at the left half
+        // (minus the dots' half-width) so a long server error cannot run under the dots.
         latency = TextView(this).apply {
-            setTextColor(Color.LTGRAY)
-            setBackgroundColor(0x99000000.toInt())
-            textSize = 12f
-            setPadding(dp(8), dp(4), dp(8), dp(4))
+            setTextColor(0xFF8A93A6.toInt())
+            textSize = 11f
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+            includeFontPadding = false
+            maxWidth = resources.displayMetrics.widthPixels / 2 - dp(40)
         }
         root.addView(
             latency,
             FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT,
-                Gravity.TOP or Gravity.END,
-            ),
+                Gravity.BOTTOM or Gravity.START,
+            ).apply {
+                leftMargin = dp(14)
+                bottomMargin = dp(3)
+            },
         )
 
         val box = LinearLayout(this).apply {
