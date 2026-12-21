@@ -1083,6 +1083,20 @@ async fn no_weather_until_published_then_pushed() {
 }
 
 #[tokio::test]
+async fn clear_weather_reaches_live_sessions_and_new_ones_get_none() {
+    let h = start().await;
+    let (_p, mut s) = h.login("dev1").await;
+    h.state.publish_weather(weather(5.0));
+    assert_eq!(s.recv().await, ServerMessage::Weather(weather(5.0)));
+    h.state.clear_weather();
+    assert_eq!(s.recv().await, ServerMessage::WeatherClear {});
+    assert!(h.state.latest_weather().is_none());
+    // A phone that connects afterwards sees no weather at all.
+    let (_q, mut t) = h.login("dev2").await;
+    t.expect_silence(QUIET).await;
+}
+
+#[tokio::test]
 async fn stats_only_to_subscribed_sessions() {
     let h = start().await;
     let (_a, mut a) = h.login("dev1").await;

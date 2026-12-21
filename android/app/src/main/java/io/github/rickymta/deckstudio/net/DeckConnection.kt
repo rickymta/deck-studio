@@ -25,6 +25,7 @@ import io.github.rickymta.deckstudio.protocol.StatsHistory
 import io.github.rickymta.deckstudio.protocol.Subscribe
 import io.github.rickymta.deckstudio.protocol.TodoSet
 import io.github.rickymta.deckstudio.protocol.Weather
+import io.github.rickymta.deckstudio.protocol.WeatherClear
 import io.github.rickymta.deckstudio.protocol.Welcome
 import java.util.concurrent.atomic.AtomicBoolean
 import okhttp3.OkHttpClient
@@ -78,6 +79,7 @@ class DeckConnection(
         fun onStats(m: Stats) {}
         fun onStatsHistory(m: StatsHistory) {}
         fun onWeather(m: Weather) {}
+        fun onWeatherClear() {}
         fun onAgenda(m: Agenda) {}
     }
 
@@ -239,6 +241,7 @@ class DeckConnection(
                 is Stats -> listener.onStats(msg)
                 is StatsHistory -> listener.onStatsHistory(msg)
                 is Weather -> listener.onWeather(msg)
+                is WeatherClear -> listener.onWeatherClear()
                 is Agenda -> listener.onAgenda(msg)
                 else -> Unit
             }

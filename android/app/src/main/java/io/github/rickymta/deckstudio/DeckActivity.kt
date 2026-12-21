@@ -168,6 +168,8 @@ class DeckActivity : Activity() {
 
         override fun onWeather(m: Weather) = runOnUiThread { if (current()) agenda.setWeather(m) }
 
+        override fun onWeatherClear() = runOnUiThread { if (current()) agenda.setWeather(null) }
+
         override fun onAgenda(m: Agenda) = runOnUiThread { if (current()) agenda.setAgenda(m) }
 
         override fun onClosed(reason: String) = runOnUiThread { if (current()) handleClosed() }

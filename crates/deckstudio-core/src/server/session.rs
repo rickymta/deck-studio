@@ -95,10 +95,11 @@ pub(super) async fn session_loop<I, O>(
                 });
             }
             () = mailbox.notified() => {
-                if mailbox.take_weather()
-                    && let Some(w) = state.latest_weather()
-                {
-                    out.push(ServerMessage::Weather(w));
+                if mailbox.take_weather() {
+                    out.push(match state.latest_weather() {
+                        Some(w) => ServerMessage::Weather(w),
+                        None => ServerMessage::WeatherClear {},
+                    });
                 }
                 if let Some(s) = mailbox.take_stats() {
                     out.push(ServerMessage::Stats(s));

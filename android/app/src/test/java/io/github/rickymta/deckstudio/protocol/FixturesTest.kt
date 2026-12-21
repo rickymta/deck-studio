@@ -17,7 +17,7 @@ class FixturesTest {
         val dir = File(javaClass.classLoader!!.getResource("client.hello.json")!!.toURI()).parentFile!!
         val files = dir.listFiles { f -> f.name.endsWith(".json") }!!.sortedBy { it.name }
         assertTrue("crypto.vectors.json" in files.map { it.name })
-        assertEquals(22, files.size)
+        assertEquals(23, files.size)
         for (f in files) {
             if (f.name == "crypto.vectors.json") continue // not a message; see SessionCryptoTest
             val text = f.readText()
@@ -52,6 +52,10 @@ class FixturesTest {
         val m = Protocol.decodeServer(text) as Stats
         assertNull(m.gpu); assertNull(m.cpu.tempC); assertNull(m.cpu.clockMHz)
         assertTrue(m.disks.isEmpty())
+    }
+
+    @Test fun weatherClearDecodes() {
+        assertEquals(WeatherClear, Protocol.decodeServer("""{"type":"weatherClear"}"""))
     }
 
     @Test fun buttonModeDefaultsToTap() {

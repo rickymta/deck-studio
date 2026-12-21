@@ -189,6 +189,11 @@ data class Weather(
     val updatedAt: Long,
 ) : ServerMessage
 
+/** The agent dropped its cached weather (place cleared or changed): forget the shown one. */
+@Serializable
+@SerialName("weatherClear")
+data object WeatherClear : ServerMessage
+
 @Serializable
 data class Todo(
     val id: String,

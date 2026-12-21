@@ -88,6 +88,8 @@ pub enum ServerMessage {
         points: Vec<StatsPoint>,
     },
     Weather(WeatherMessage),
+    /// The cached weather no longer applies (place cleared or changed).
+    WeatherClear {},
     Agenda {
         todos: Vec<Todo>,
     },

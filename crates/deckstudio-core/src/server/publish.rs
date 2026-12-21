@@ -45,6 +45,17 @@ impl AgentState {
         }
     }
 
+    /// Drops the cached weather and tells every live session to forget it.
+    pub fn clear_weather(&self) {
+        *self
+            .weather
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+        for mailbox in self.mailboxes() {
+            mailbox.post_weather();
+        }
+    }
+
     /// The most recently published weather, if any.
     pub fn latest_weather(&self) -> Option<WeatherMessage> {
         self.weather

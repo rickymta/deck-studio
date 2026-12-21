@@ -46,6 +46,7 @@ Sizes:
 | agent → phone | `stats` | a `StatsSnapshot` (fields flattened next to `type`) | Every 1 s, only to sessions with `subscribe stats=true` |
 | agent → phone | `statsHistory` | `intervalMs`, `points[]` (≤ 720 `StatsPoint`) | Once, when a session switches to `subscribe stats=true` |
 | agent → phone | `weather` | `place {name,country}`, `current {tempC,code,windKmh,isDay}`, `daily[5] {date,code,maxC,minC}`, `updatedAt` (ms) | After `layout` if data exists; on every successful refresh |
+| agent → phone | `weatherClear` | — | The weather place was cleared or changed; forget the cached weather (a new `weather` follows if there is one). Older phones ignore the unknown type |
 | agent → phone | `agenda` | `todos[]` | After `layout`; whenever the list changes |
 | agent → phone | `pong` | `t` | Reply to `ping` |
 | agent → phone | `error` | `code`, `message` | Request rejected (see error table) |
