@@ -3,6 +3,7 @@ export interface ServerInfo {
   port: number
   connected: number
   error: string | null
+  agentId: string | null
 }
 
 /** `host:port` for each LAN address; empty when the server failed to start. */
