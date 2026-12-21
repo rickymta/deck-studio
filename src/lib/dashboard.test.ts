@@ -2,12 +2,15 @@ import { describe, expect, it } from 'vitest'
 import {
   canMove,
   canToggle,
+  formatDue,
   moveSlide,
   placeLabel,
   slideName,
   sortTodos,
+  validateAlerts,
   validateTodo,
   weatherLabel,
+  type AlertSettings,
   type SlideSetting,
 } from './dashboard'
 
@@ -78,35 +81,35 @@ describe('canToggle', () => {
 
 describe('validateTodo', () => {
   it('accepts a valid todo', () => {
-    expect(validateTodo('Buy milk', '', '')).toBeNull()
-    expect(validateTodo('Buy milk', 'x', '2026-12-31')).toBeNull()
+    expect(validateTodo('Buy milk', '', '', '')).toBeNull()
+    expect(validateTodo('Buy milk', 'x', '2026-12-31', '')).toBeNull()
   })
 
   it('rejects an empty or blank title', () => {
-    expect(validateTodo('', '', '')).toMatch(/title/i)
-    expect(validateTodo('   ', '', '')).toMatch(/title/i)
+    expect(validateTodo('', '', '', '')).toMatch(/title/i)
+    expect(validateTodo('   ', '', '', '')).toMatch(/title/i)
   })
 
   it('allows a 200 character title and rejects 201', () => {
-    expect(validateTodo('a'.repeat(200), '', '')).toBeNull()
-    expect(validateTodo('a'.repeat(201), '', '')).toMatch(/200/)
+    expect(validateTodo('a'.repeat(200), '', '', '')).toBeNull()
+    expect(validateTodo('a'.repeat(201), '', '', '')).toMatch(/200/)
   })
 
   it('limits the note to 1000 characters', () => {
-    expect(validateTodo('t', 'n'.repeat(1000), '')).toBeNull()
-    expect(validateTodo('t', 'n'.repeat(1001), '')).toMatch(/1000/)
+    expect(validateTodo('t', 'n'.repeat(1000), '', '')).toBeNull()
+    expect(validateTodo('t', 'n'.repeat(1001), '', '')).toMatch(/1000/)
   })
 
   it('rejects malformed or impossible due dates', () => {
-    expect(validateTodo('t', '', '2026-13-01')).toMatch(/date/i)
-    expect(validateTodo('t', '', '2026-02-30')).toMatch(/date/i)
-    expect(validateTodo('t', '', '31/12/2026')).toMatch(/date/i)
-    expect(validateTodo('t', '', '2026-1-1')).toMatch(/date/i)
+    expect(validateTodo('t', '', '2026-13-01', '')).toMatch(/date/i)
+    expect(validateTodo('t', '', '2026-02-30', '')).toMatch(/date/i)
+    expect(validateTodo('t', '', '31/12/2026', '')).toMatch(/date/i)
+    expect(validateTodo('t', '', '2026-1-1', '')).toMatch(/date/i)
   })
 
   it('accepts a leap day', () => {
-    expect(validateTodo('t', '', '2028-02-29')).toBeNull()
-    expect(validateTodo('t', '', '2027-02-29')).toMatch(/date/i)
+    expect(validateTodo('t', '', '2028-02-29', '')).toBeNull()
+    expect(validateTodo('t', '', '2027-02-29', '')).toMatch(/date/i)
   })
 })
 
@@ -181,5 +184,72 @@ describe('canMove', () => {
     expect(canMove(t, 0, -1)).toBe(false)
     expect(canMove(t, 3, 1)).toBe(false)
     expect(canMove(t, 9, -1)).toBe(false)
+  })
+})
+
+describe('validateTodo with dueTime', () => {
+  it('accepts date-only, date with time, and nothing', () => {
+    expect(validateTodo('A', '', '', '')).toBeNull()
+    expect(validateTodo('A', '', '2026-12-23', '')).toBeNull()
+    expect(validateTodo('A', '', '2026-12-23', '14:30')).toBeNull()
+  })
+
+  it('rejects a time without a date', () => {
+    expect(validateTodo('A', '', '', '14:30')).toBe('dueTime needs a due date')
+  })
+
+  it('rejects malformed times', () => {
+    const msg = 'dueTime must be HH:MM (00:00–23:59)'
+    expect(validateTodo('A', '', '2026-12-23', '24:00')).toBe(msg)
+    expect(validateTodo('A', '', '2026-12-23', '9:5')).toBe(msg)
+    expect(validateTodo('A', '', '2026-12-23', '12:60')).toBe(msg)
+  })
+})
+
+describe('validateAlerts', () => {
+  const ok: AlertSettings = {
+    todoReminders: true,
+    leadMinutes: 30,
+    dayTime: '09:00',
+    batteryAlerts: true,
+    batteryFirst: 20,
+    batterySecond: 10,
+  }
+
+  it('accepts the defaults', () => {
+    expect(validateAlerts(ok)).toBeNull()
+  })
+
+  it('rejects an out-of-set lead', () => {
+    expect(validateAlerts({ ...ok, leadMinutes: 45 as never })).toBe(
+      'leadMinutes must be one of 5, 15, 30, 60, 120',
+    )
+  })
+
+  it('rejects a bad day time', () => {
+    expect(validateAlerts({ ...ok, dayTime: '7:30' })).toBe('dayTime must be HH:MM')
+  })
+
+  it('rejects battery levels out of range or order', () => {
+    const msg = 'battery levels must satisfy 5 ≤ warn again < warn at ≤ 50'
+    expect(validateAlerts({ ...ok, batterySecond: 20 })).toBe(msg)
+    expect(validateAlerts({ ...ok, batterySecond: 25 })).toBe(msg)
+    expect(validateAlerts({ ...ok, batteryFirst: 51 })).toBe(msg)
+    expect(validateAlerts({ ...ok, batterySecond: 4 })).toBe(msg)
+    expect(validateAlerts({ ...ok, batteryFirst: 20.5 })).toBe(msg)
+  })
+})
+
+describe('formatDue', () => {
+  it('joins date and time', () => {
+    expect(formatDue('2026-12-23', '14:30')).toBe('2026-12-23 14:30')
+  })
+  it('shows the date alone without a time', () => {
+    expect(formatDue('2026-12-23', null)).toBe('2026-12-23')
+    expect(formatDue('2026-12-23', undefined)).toBe('2026-12-23')
+    expect(formatDue('2026-12-23', '')).toBe('2026-12-23')
+  })
+  it('is empty without a date', () => {
+    expect(formatDue(null, null)).toBe('')
   })
 })
