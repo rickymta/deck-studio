@@ -9,8 +9,10 @@
     <string name="bad_address">Invalid agent address: %1$s</string>
     <string name="pairing_required">Pairing required</string>
     <string name="auth_rejected">Rejected by agent: %1$s</string>
-    <string name="disconnected">Disconnected</string>
-    <string name="reconnect">Reconnect</string>
+    <string name="reconnecting">Reconnecting… (attempt %1$d)</string>
+    <string name="no_longer_paired">This phone is no longer paired with %1$s</string>
+    <string name="pairing_interrupted">Pairing was interrupted — scan the QR code again</string>
+    <string name="scan_again">Scan again</string>
     <string name="change_address">Change address</string>
     <string name="server_error">%1$s: %2$s</string>
     <string name="latency_ms">%1$d ms</string>
