@@ -42,7 +42,7 @@ Sizes:
 | agent → phone | `challenge` | `nonceS` | Reply to `hello` |
 | agent → phone | `welcome` | `agentName`, `agentVersion`, `agentId` | `auth` accepted; first encrypted frame |
 | agent → phone | `layout` | `pageId`, `rows`, `cols`, `buttons[]` (`id`, `slot`, `label`, `bg`, `fg`, `mode` = `"tap"` \| `"hold"`) | Grid to render |
-| agent → phone | `slides` | `order[]` of `overview`, `details`, `deck`, `agenda` (enabled slides only, in order) | After `layout`; whenever the user changes it |
+| agent → phone | `slides` | `order[]` of `details`, `deck`, `agenda` (enabled slides only, in order; a phone ignores ids it does not know, e.g. the retired `overview`) | After `layout`; whenever the user changes it |
 | agent → phone | `stats` | a `StatsSnapshot` (fields flattened next to `type`) | Every 1 s, only to sessions with `subscribe stats=true` |
 | agent → phone | `statsHistory` | `intervalMs`, `points[]` (≤ 720 `StatsPoint`) | Once, when a session switches to `subscribe stats=true` |
 | agent → phone | `weather` | `place {name,country}`, `current {tempC,code,windKmh,isDay}`, `daily[5] {date,code,maxC,minC}`, `updatedAt` (ms) | After `layout` if data exists; on every successful refresh |

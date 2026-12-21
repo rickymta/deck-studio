@@ -3,6 +3,8 @@
 Ngày: 2026-12-21 · Trạng thái: chờ duyệt · Thiết kế gốc: [2026-12-20-deckstudio-design.md](2026-12-20-deckstudio-design.md)
 Bản mẫu đã duyệt: [docs/design/2026-12-21-slides-mockup.html](../../design/2026-12-21-slides-mockup.html) (mở bằng trình duyệt)
 
+> **Ghi chú 2026-12-21 (theo yêu cầu người dùng):** slide **Tổng quan** (kiểu B) đã được gộp vào slide **Chi tiết** (kiểu A) và bị xoá; còn ba slide `details`, `deck`, `agenda`. Slide Chi tiết giữ biểu đồ mạng 1 giờ ("Last hour"). `dashboard.json` cũ còn `overview` được tự chuyển đổi khi nạp. Các đoạn dưới đây nói về bốn slide/Tổng quan là bản thiết kế gốc.
+
 ## 1. Ý tưởng và lý do
 
 Điện thoại cũ dựng cạnh màn hình hiện chỉ có một lưới nút. Người dùng muốn nó đồng thời là **màn hình

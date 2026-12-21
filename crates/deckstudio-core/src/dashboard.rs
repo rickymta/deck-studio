@@ -17,12 +17,7 @@ const FILE_VERSION: u32 = 1;
 const MAX_TITLE_CHARS: usize = 200;
 const MAX_NOTE_CHARS: usize = 1000;
 const EVENT_CAPACITY: usize = 32;
-const ALL_SLIDES: [SlideId; 4] = [
-    SlideId::Overview,
-    SlideId::Details,
-    SlideId::Deck,
-    SlideId::Agenda,
-];
+const ALL_SLIDES: [SlideId; 3] = [SlideId::Details, SlideId::Deck, SlideId::Agenda];
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -87,10 +82,63 @@ pub struct DashboardStore {
     events: broadcast::Sender<DashboardEvent>,
 }
 
+/// On-disk shape tolerant of slide ids that no longer exist.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RawData {
+    version: u32,
+    place: Option<SavedPlace>,
+    slides: Vec<RawSlide>,
+    todos: Vec<Todo>,
+}
+
+#[derive(Deserialize)]
+struct RawSlide {
+    id: String,
+    enabled: bool,
+}
+
+/// Migrates a slide list that may still contain the retired `overview` slide
+/// (folded into `details` on 2026-12-21): drops it, keeps the others' order and
+/// flags, appends missing ids enabled, and enables `details` if nothing is
+/// enabled. Returns the new list and whether anything changed.
+fn migrate_slides(raw: Vec<RawSlide>) -> Result<(Vec<SlideSetting>, bool), String> {
+    let mut changed = false;
+    let mut out: Vec<SlideSetting> = Vec::new();
+    for r in raw {
+        let id = match r.id.as_str() {
+            "overview" => {
+                changed = true;
+                continue;
+            }
+            "details" => SlideId::Details,
+            "deck" => SlideId::Deck,
+            "agenda" => SlideId::Agenda,
+            other => return Err(format!("unknown slide id {other:?}")),
+        };
+        out.push(SlideSetting {
+            id,
+            enabled: r.enabled,
+        });
+    }
+    for id in ALL_SLIDES {
+        if !out.iter().any(|s| s.id == id) && changed {
+            out.push(SlideSetting { id, enabled: true });
+        }
+    }
+    if changed
+        && !out.iter().any(|s| s.enabled)
+        && let Some(d) = out.iter_mut().find(|s| s.id == SlideId::Details)
+    {
+        d.enabled = true;
+    }
+    Ok((out, changed))
+}
+
 fn validate_slides(slides: &[SlideSetting]) -> Result<(), String> {
     let ids: HashSet<SlideId> = slides.iter().map(|s| s.id).collect();
     if slides.len() != ALL_SLIDES.len() || ids.len() != ALL_SLIDES.len() {
-        return Err("slides must list each of the 4 slide ids exactly once".into());
+        return Err("slides must list each of the 3 slide ids exactly once".into());
     }
     if !slides.iter().any(|s| s.enabled) {
         return Err("at least one slide must stay enabled".into());
@@ -166,11 +214,27 @@ impl DashboardStore {
                     path: path.clone(),
                     reason,
                 };
-                let data: Data = serde_json::from_str(&text).map_err(|e| corrupt(e.to_string()))?;
-                if data.version != FILE_VERSION {
-                    return Err(corrupt(format!("unsupported version {}", data.version)));
+                let raw: RawData =
+                    serde_json::from_str(&text).map_err(|e| corrupt(e.to_string()))?;
+                if raw.version != FILE_VERSION {
+                    return Err(corrupt(format!("unsupported version {}", raw.version)));
                 }
-                validate_slides(&data.slides).map_err(corrupt)?;
+                let (slides, migrated) = migrate_slides(raw.slides).map_err(corrupt)?;
+                validate_slides(&slides).map_err(corrupt)?;
+                let data = Data {
+                    version: raw.version,
+                    place: raw.place,
+                    slides,
+                    todos: raw.todos,
+                };
+                if migrated {
+                    // Persist the migrated form right away so the retired id is gone.
+                    // A failed write-back (read-only dir, full disk) must not stop the
+                    // agent: keep the migrated data in memory; the next mutation retries.
+                    if let Err(e) = write_atomic(&path, &data) {
+                        tracing::warn!("could not persist migrated dashboard.json: {e}");
+                    }
+                }
                 Ok(Self::with(Some(path), data))
             }
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
