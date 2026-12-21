@@ -152,6 +152,21 @@ fn output_under_64kb() {
     );
 }
 
+fn crc32(data: &[u8]) -> u32 {
+    let mut crc = 0xFFFF_FFFFu32;
+    for &b in data {
+        crc ^= u32::from(b);
+        for _ in 0..8 {
+            crc = if crc & 1 == 1 {
+                (crc >> 1) ^ 0xEDB8_8320
+            } else {
+                crc >> 1
+            };
+        }
+    }
+    !crc
+}
+
 #[test]
 fn decompression_bomb_is_rejected() {
     let (_d, store) = open();
@@ -159,7 +174,12 @@ fn decompression_bomb_is_rejected() {
     // IHDR width/height live at bytes 16..24; claim 100000x100000.
     png[16..20].copy_from_slice(&100_000u32.to_be_bytes());
     png[20..24].copy_from_slice(&100_000u32.to_be_bytes());
-    assert!(matches!(store.import(&png), Err(IconError::Decode(_))));
+    // Recompute the IHDR CRC (over type + data, bytes 12..29) so the decoder
+    // gets past the checksum and actually meets the size limit.
+    let crc = crc32(&png[12..29]);
+    png[29..33].copy_from_slice(&crc.to_be_bytes());
+    let err = store.import(&png).unwrap_err().to_string();
+    assert!(err.to_lowercase().contains("limit"), "{err}");
 }
 
 #[test]
@@ -197,13 +217,24 @@ fn exif_orientation_is_applied() {
 }
 
 #[test]
-fn gc_removes_stale_tmp_files() {
+fn gc_removes_only_stale_tmp_files() {
     let dir = tempfile::tempdir().unwrap();
     let icons = dir.path().join("icons");
     let store = IconStore::open(icons.clone()).unwrap();
-    std::fs::write(icons.join("0123456789abcdef.png.1.2.tmp"), b"x").unwrap();
+    let old = icons.join("0123456789abcdef.png.1.2.tmp");
+    let fresh = icons.join("fedcba9876543210.png.1.3.tmp");
+    std::fs::write(&old, b"x").unwrap();
+    std::fs::write(&fresh, b"x").unwrap();
+    let two_hours_ago = std::time::SystemTime::now() - std::time::Duration::from_secs(7200);
+    std::fs::File::options()
+        .write(true)
+        .open(&old)
+        .unwrap()
+        .set_modified(two_hours_ago)
+        .unwrap();
     store.gc(&HashSet::new()).unwrap();
-    assert!(std::fs::read_dir(&icons).unwrap().next().is_none());
+    assert!(!old.exists());
+    assert!(fresh.exists());
 }
 
 #[test]

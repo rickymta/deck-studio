@@ -20,6 +20,9 @@ pub const MAX_ICON_INPUT: usize = 10 * 1024 * 1024;
 pub const MAX_ICON_PNG: usize = 64 * 1024;
 
 /// Pixel-dimension and memory caps applied while decoding untrusted images.
+/// Temp files older than this are leftovers of a crashed write.
+const STALE_TMP_AGE: std::time::Duration = std::time::Duration::from_secs(3600);
+
 const MAX_DECODE_DIM: u32 = 8192;
 const MAX_DECODE_ALLOC: u64 = 512 * 1024 * 1024;
 
@@ -181,10 +184,13 @@ impl IconStore {
         let mut removed = 0;
         for entry in std::fs::read_dir(&self.dir).map_err(io)? {
             let path = entry.map_err(io)?.path();
-            if path.to_string_lossy().ends_with(".png.tmp")
-                || path.extension().is_some_and(|e| e == "tmp")
-            {
-                let _ = std::fs::remove_file(&path);
+            if path.extension().is_some_and(|e| e == "tmp") {
+                // Only abandoned temp files: a fresh one may belong to a
+                // concurrent import. Errors are irrelevant here.
+                let stale = entry_age(&path).is_some_and(|age| age >= STALE_TMP_AGE);
+                if stale {
+                    let _ = std::fs::remove_file(&path);
+                }
                 continue;
             }
             let stem = path.file_stem().and_then(|s| s.to_str());
@@ -206,6 +212,11 @@ impl IconStore {
     fn file(&self, hash: &str) -> PathBuf {
         self.dir.join(format!("{hash}.png"))
     }
+}
+
+fn entry_age(path: &Path) -> Option<std::time::Duration> {
+    let modified = std::fs::metadata(path).ok()?.modified().ok()?;
+    std::time::SystemTime::now().duration_since(modified).ok()
 }
 
 fn is_hash(s: &str) -> bool {
