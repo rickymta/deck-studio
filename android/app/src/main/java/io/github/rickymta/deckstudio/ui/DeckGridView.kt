@@ -14,6 +14,7 @@ import io.github.rickymta.deckstudio.protocol.Layout
 class DeckGridView(context: Context) : View(context) {
     var onButtonPress: (String) -> Unit = {}
     var onButtonRelease: (String) -> Unit = {}
+    var onButtonCancel: (String) -> Unit = {}
 
     private val density = resources.displayMetrics.density
     private val gap = 8f * density
@@ -38,7 +39,12 @@ class DeckGridView(context: Context) : View(context) {
             invalidate()
             onButtonRelease(it)
         },
-    )
+        onCancel = {
+            pressed -= it
+            invalidate()
+            onButtonCancel(it)
+        },
+    ).also { it.modeOf = ::modeOf }
 
     fun setLayout(m: Layout) {
         tracker.cancelAll()
@@ -48,6 +54,15 @@ class DeckGridView(context: Context) : View(context) {
     }
 
     fun cancelAll() = tracker.cancelAll()
+
+    /** "tap" | "hold" for a button of the current layout; null if unknown. */
+    fun modeOf(buttonId: String): String? = layout?.buttons?.firstOrNull { it.id == buttonId }?.mode
+
+    /** A touch became a swipe: send `cancel` for held non-hold buttons instead of releasing. */
+    fun cancelForSwipe() = tracker.cancelForSwipe()
+
+    /** True while a `mode=hold` button is held (swipes must be blocked). */
+    fun holdingHold(): Boolean = tracker.holdingHold(::modeOf)
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         super.onSizeChanged(w, h, oldw, oldh)

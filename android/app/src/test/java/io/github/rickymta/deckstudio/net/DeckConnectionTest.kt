@@ -3,7 +3,9 @@ package io.github.rickymta.deckstudio.net
 import io.github.rickymta.deckstudio.crypto.B64
 import io.github.rickymta.deckstudio.crypto.FrameCipher
 import io.github.rickymta.deckstudio.crypto.SessionCrypto
+import io.github.rickymta.deckstudio.protocol.Agenda
 import io.github.rickymta.deckstudio.protocol.Auth
+import io.github.rickymta.deckstudio.protocol.Stats
 import io.github.rickymta.deckstudio.protocol.Challenge
 import io.github.rickymta.deckstudio.protocol.Hello
 import io.github.rickymta.deckstudio.protocol.Layout
@@ -77,6 +79,8 @@ class DeckConnectionTest {
         override fun onServerError(code: String, message: String) { events.add("error:$code:$message") }
         override fun onAuthRejected(code: String) { events.add("rejected:$code") }
         override fun onClosed(reason: String) { events.add("closed:$reason") }
+        override fun onStats(m: Stats) { events.add("stats:${m.cpu.name}:${m.gpu}") }
+        override fun onAgenda(m: Agenda) { events.add("agenda:${m.todos.size}") }
     }
 
     private val agentListener = object : WebSocketListener() {
@@ -200,6 +204,43 @@ class DeckConnectionTest {
         var latency: String? = null
         repeat(3) { val e = events.poll(1, TimeUnit.SECONDS); if (e != null && e.startsWith("latency")) latency = e }
         assertEquals("latency:0", latency)
+    }
+
+    private fun fixture(name: String) =
+        java.io.File(javaClass.classLoader!!.getResource(name)!!.toURI()).readText()
+
+    @Test fun stats_and_agenda_reach_listener() {
+        startPaired()
+        nextAgentSaw(); nextAgentSaw()
+        assertEquals("welcome:DESKTOP-DEV", nextEvent())
+        assertEquals("layout:0", nextEvent())
+        agentSocket!!.send(sealS2c(fixture("server.stats-nulls.json")))
+        agentSocket!!.send(sealS2c(fixture("server.agenda.json")))
+        assertEquals("stats:Generic CPU:null", nextEvent())
+        assertEquals("agenda:2", nextEvent())
+    }
+
+    @Test fun cancel_subscribe_todoSet_are_encrypted_binary() {
+        startPaired()
+        nextAgentSaw(); nextAgentSaw()
+        assertEquals("welcome:DESKTOP-DEV", nextEvent())
+        assertTrue(conn!!.cancel("copy"))
+        assertTrue(conn!!.subscribe(true))
+        assertTrue(conn!!.todoSet("a1b2c3", true))
+        assertEquals("""{"type":"cancel","buttonId":"copy"}""", String(nextAgentSaw() as ByteArray))
+        assertEquals("""{"type":"subscribe","stats":true}""", String(nextAgentSaw() as ByteArray))
+        assertEquals("""{"type":"todoSet","id":"a1b2c3","done":true}""", String(nextAgentSaw() as ByteArray))
+    }
+
+    @Test fun unknown_encrypted_type_is_ignored() {
+        startPaired()
+        nextAgentSaw(); nextAgentSaw()
+        assertEquals("welcome:DESKTOP-DEV", nextEvent())
+        assertEquals("layout:0", nextEvent())
+        agentSocket!!.send(sealS2c("""{"type":"futureThing","x":1}"""))
+        agentSocket!!.send(sealS2c(fixture("server.agenda.json")))
+        assertEquals("agenda:2", nextEvent()) // connection survived, no close
+        assertTrue(conn!!.ping())
     }
 
     @Test fun unknown_device_reports_auth_rejected() {

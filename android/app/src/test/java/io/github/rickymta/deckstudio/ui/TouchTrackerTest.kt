@@ -1,11 +1,14 @@
 package io.github.rickymta.deckstudio.ui
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class TouchTrackerTest {
     private val events = mutableListOf<String>()
-    private val t = TouchTracker({ events += "P:$it" }, { events += "R:$it" })
+    private val t = TouchTracker({ events += "P:$it" }, { events += "R:$it" }, { events += "C:$it" })
+    private val modes = mapOf("a" to "tap", "h" to "hold")
 
     @Test fun downUp() {
         t.down(0, "a"); t.up(0)
@@ -35,5 +38,27 @@ class TouchTrackerTest {
     @Test fun downOnSamePointerReleasesStaleButton() {
         t.down(0, "a"); t.down(0, "b"); t.up(0)
         assertEquals(listOf("P:a", "R:a", "P:b", "R:b"), events)
+    }
+
+    @Test fun cancel_for_swipe_sends_cancel_not_release() {
+        t.modeOf = { modes[it] }
+        t.down(0, "a"); t.cancelForSwipe(); t.up(0)
+        assertEquals(listOf("P:a", "C:a"), events)
+    }
+
+    @Test fun cancel_for_swipe_keeps_hold_buttons_held() {
+        t.modeOf = { modes[it] }
+        t.down(0, "h"); t.down(1, "a"); t.cancelForSwipe(); t.up(0)
+        assertEquals(listOf("P:h", "P:a", "C:a", "R:h"), events)
+    }
+
+    @Test fun holding_hold_detects_mode() {
+        assertFalse(t.holdingHold { modes[it] })
+        t.down(0, "a")
+        assertFalse(t.holdingHold { modes[it] })
+        t.down(1, "h")
+        assertTrue(t.holdingHold { modes[it] })
+        t.up(1)
+        assertFalse(t.holdingHold { modes[it] })
     }
 }

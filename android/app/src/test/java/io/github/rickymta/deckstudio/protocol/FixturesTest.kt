@@ -2,6 +2,10 @@ package io.github.rickymta.deckstudio.protocol
 
 import java.io.File
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -13,7 +17,7 @@ class FixturesTest {
         val dir = File(javaClass.classLoader!!.getResource("client.hello.json")!!.toURI()).parentFile!!
         val files = dir.listFiles { f -> f.name.endsWith(".json") }!!.sortedBy { it.name }
         assertTrue("crypto.vectors.json" in files.map { it.name })
-        assertEquals(13, files.size)
+        assertEquals(22, files.size)
         for (f in files) {
             if (f.name == "crypto.vectors.json") continue // not a message; see SessionCryptoTest
             val text = f.readText()
@@ -21,10 +25,40 @@ class FixturesTest {
             val again = when {
                 f.name.startsWith("client.") -> Json.parseToJsonElement(Protocol.encode(Protocol.decodeClient(text)))
                 f.name.startsWith("server.") -> Json.parseToJsonElement(Protocol.encodeServer(Protocol.decodeServer(text)!!))
-                else -> fail("${f.name}: must start with client. or server.")
+                else -> { fail("${f.name}: must start with client. or server."); continue }
             }
-            assertEquals(f.name, original, again)
+            assertJsonEquals(f.name, original, again)
         }
+    }
+
+    private fun assertJsonEquals(path: String, a: JsonElement, b: JsonElement) {
+        when {
+            a is JsonObject && b is JsonObject -> {
+                assertEquals("$path keys", a.keys, b.keys)
+                for (k in a.keys) assertJsonEquals("$path.$k", a.getValue(k), b.getValue(k))
+            }
+            a is JsonArray && b is JsonArray -> {
+                assertEquals("$path size", a.size, b.size)
+                for (i in a.indices) assertJsonEquals("$path[$i]", a[i], b[i])
+            }
+            a is JsonPrimitive && b is JsonPrimitive && !a.isString && a.content.toDoubleOrNull() != null ->
+                assertEquals(path, a.content.toDouble(), b.content.toDouble(), 1e-4)
+            else -> assertEquals(path, a, b)
+        }
+    }
+
+    @Test fun statsWithNullsParses() {
+        val text = File(javaClass.classLoader!!.getResource("server.stats-nulls.json")!!.toURI()).readText()
+        val m = Protocol.decodeServer(text) as Stats
+        assertNull(m.gpu); assertNull(m.cpu.tempC); assertNull(m.cpu.clockMHz)
+        assertTrue(m.disks.isEmpty())
+    }
+
+    @Test fun buttonModeDefaultsToTap() {
+        val m = Protocol.decodeServer(
+            """{"type":"layout","pageId":"p","rows":1,"cols":1,"buttons":[{"id":"a","slot":0,"label":"A","bg":"#000","fg":"#fff"}]}""",
+        ) as Layout
+        assertEquals("tap", m.buttons[0].mode)
     }
 
     @Test fun unknownServerTypeDecodesToNull() {

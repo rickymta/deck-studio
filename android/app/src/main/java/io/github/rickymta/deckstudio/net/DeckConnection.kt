@@ -4,7 +4,9 @@ import android.os.SystemClock
 import io.github.rickymta.deckstudio.crypto.B64
 import io.github.rickymta.deckstudio.crypto.FrameCipher
 import io.github.rickymta.deckstudio.crypto.SessionCrypto
+import io.github.rickymta.deckstudio.protocol.Agenda
 import io.github.rickymta.deckstudio.protocol.Auth
+import io.github.rickymta.deckstudio.protocol.Cancel
 import io.github.rickymta.deckstudio.protocol.Challenge
 import io.github.rickymta.deckstudio.protocol.ClientMessage
 import io.github.rickymta.deckstudio.protocol.ErrorMsg
@@ -17,6 +19,12 @@ import io.github.rickymta.deckstudio.protocol.Press
 import io.github.rickymta.deckstudio.protocol.Protocol
 import io.github.rickymta.deckstudio.protocol.Release
 import io.github.rickymta.deckstudio.protocol.Screen
+import io.github.rickymta.deckstudio.protocol.Slides
+import io.github.rickymta.deckstudio.protocol.Stats
+import io.github.rickymta.deckstudio.protocol.StatsHistory
+import io.github.rickymta.deckstudio.protocol.Subscribe
+import io.github.rickymta.deckstudio.protocol.TodoSet
+import io.github.rickymta.deckstudio.protocol.Weather
 import io.github.rickymta.deckstudio.protocol.Welcome
 import java.util.concurrent.atomic.AtomicBoolean
 import okhttp3.OkHttpClient
@@ -66,6 +74,11 @@ class DeckConnection(
         /** pairingFailed, unknownDevice, authFailed or unsupportedProtocol; one onClosed follows. */
         fun onAuthRejected(code: String)
         fun onClosed(reason: String)
+        fun onSlides(m: Slides) {}
+        fun onStats(m: Stats) {}
+        fun onStatsHistory(m: StatsHistory) {}
+        fun onWeather(m: Weather) {}
+        fun onAgenda(m: Agenda) {}
     }
 
     private enum class Stage { AWAIT_PAIRED, AWAIT_CHALLENGE, AWAIT_WELCOME, READY, CLOSED }
@@ -95,6 +108,13 @@ class DeckConnection(
     fun release(buttonId: String): Boolean = sendEncrypted(Release(buttonId))
 
     fun ping(): Boolean = sendEncrypted(Ping(clock()))
+
+    /** Tells the agent a touch turned into a swipe: it undoes the press instead of running it. */
+    fun cancel(buttonId: String): Boolean = sendEncrypted(Cancel(buttonId))
+
+    fun subscribe(stats: Boolean): Boolean = sendEncrypted(Subscribe(stats))
+
+    fun todoSet(id: String, done: Boolean): Boolean = sendEncrypted(TodoSet(id, done))
 
     fun close() {
         socket?.close(1000, "bye")
@@ -215,6 +235,11 @@ class DeckConnection(
                 is Layout -> listener.onLayout(msg)
                 is Pong -> listener.onLatency(clock() - msg.t)
                 is ErrorMsg -> listener.onServerError(msg.code, msg.message)
+                is Slides -> listener.onSlides(msg)
+                is Stats -> listener.onStats(msg)
+                is StatsHistory -> listener.onStatsHistory(msg)
+                is Weather -> listener.onWeather(msg)
+                is Agenda -> listener.onAgenda(msg)
                 else -> Unit
             }
         }
