@@ -6,6 +6,7 @@ use tokio_util::sync::CancellationToken;
 
 use std::collections::VecDeque;
 use std::sync::Arc;
+use std::time::Duration;
 
 use super::{AgentState, Channel, Incoming, Outgoing, error, send_encrypted};
 use crate::crypto::b64e;
@@ -44,7 +45,12 @@ pub(super) async fn session_loop<I, O>(
         agent_version: state.agent_version.clone(),
         agent_id: state.devices.agent_id(),
     };
-    let layout = layout_message(state, session);
+    // Same rule for the live state: subscribe first, then read what the layout shows.
+    let mut live_rx = state.hub.subscribe();
+    let mut live_open = true;
+    // The live state the phone has been shown (by the layout or the last `state`).
+    let mut shown = LiveSnapshot::default();
+    let layout = layout_message(state, session, &mut shown);
     if !send_encrypted(state, &mut channel.tx, outgoing, &welcome).await
         || !send_encrypted(state, &mut channel.tx, outgoing, &layout).await
     {
@@ -74,6 +80,11 @@ pub(super) async fn session_loop<I, O>(
     let mut queue: VecDeque<ClientMessage> = VecDeque::new();
     // A deck change that arrived while the session state was away with an action.
     let mut relayout = false;
+    // A hub change waits here until `live_due`, so one session sends at most one `state`
+    // per `STATE_MIN_GAP`.
+    let mut live_pending = false;
+    let mut live_due = tokio::time::Instant::now();
+    let mut last_state_at: Option<tokio::time::Instant> = None;
     loop {
         let mut out: Vec<ServerMessage> = Vec::new();
         tokio::select! {
@@ -150,11 +161,11 @@ pub(super) async fn session_loop<I, O>(
             }
             done = async { flight.as_mut().expect("guarded").await }, if flight.is_some() => {
                 flight = None;
-                out.extend(finish_input(state, session, done));
+                out.extend(finish_input(state, session, &mut shown, done));
                 if relayout {
                     relayout = false;
                     state.dispatcher.release_all(session);
-                    out.push(layout_message(state, session));
+                    out.push(layout_message(state, session, &mut shown));
                 }
                 if let Some(next) = queue.pop_front() {
                     flight = Some(start_input(state, session, next));
@@ -170,9 +181,35 @@ pub(super) async fn session_loop<I, O>(
                 }
                 Ok(()) | Err(broadcast::error::RecvError::Lagged(_)) => {
                     state.dispatcher.release_all(session);
-                    out.push(layout_message(state, session));
+                    out.push(layout_message(state, session, &mut shown));
                 }
                 Err(broadcast::error::RecvError::Closed) => deck_open = false,
+            },
+            changed = live_rx.changed(), if live_open && !live_pending => match changed {
+                Ok(()) => {
+                    live_pending = true;
+                    let now = tokio::time::Instant::now();
+                    live_due = last_state_at.map_or(now, |t| (t + STATE_MIN_GAP).max(now));
+                }
+                Err(_) => live_open = false,
+            },
+            // Not while an action runs: the session state (and so the page) is away with it.
+            () = tokio::time::sleep_until(live_due), if live_pending && flight.is_none() => {
+                live_pending = false;
+                let now = live_rx.borrow_and_update().clone();
+                let deck = state.deck.get();
+                let icons = &state.icons;
+                let msg = deck.state_message(
+                    &session.page_id,
+                    &|face| icon_hash(icons, face),
+                    &shown,
+                    &now,
+                );
+                shown = now;
+                if let Some(msg) = msg {
+                    last_state_at = Some(tokio::time::Instant::now());
+                    out.push(msg);
+                }
             },
             ev = dash.recv(), if dash_open => match ev {
                 Ok(DashboardEvent::Agenda) => out.push(agenda_message(state)),
@@ -196,18 +233,28 @@ pub(super) async fn session_loop<I, O>(
     }
 }
 
-/// The layout of the page `session` is on (falls back to `home`, updating the session).
-fn layout_message(state: &AgentState, session: &mut DeviceSession) -> ServerMessage {
+/// At most one `state` per session in this time (a burst of changes becomes one message).
+const STATE_MIN_GAP: Duration = Duration::from_millis(50);
+
+fn icon_hash(icons: &crate::icon_store::IconStore, face: &Face) -> Option<String> {
+    match face {
+        Face::Builtin { name } => icons.builtin_hash(name),
+        _ => None,
+    }
+}
+
+/// The layout of the page `session` is on (falls back to `home`, updating the session),
+/// showing the live state of this moment; `shown` becomes that state.
+fn layout_message(
+    state: &AgentState,
+    session: &mut DeviceSession,
+    shown: &mut LiveSnapshot,
+) -> ServerMessage {
     let deck = state.dispatcher.sync_page(session);
     let icons = &state.icons;
-    let layout = deck.to_layout(
-        &session.page_id,
-        &|face| match face {
-            Face::Builtin { name } => icons.builtin_hash(name),
-            _ => None,
-        },
-        &LiveSnapshot::default(),
-    );
+    let live = state.hub.snapshot();
+    let layout = deck.to_layout(&session.page_id, &|face| icon_hash(icons, face), &live);
+    *shown = live;
     session.page_id.clone_from(&layout.page_id);
     ServerMessage::Layout(layout)
 }
@@ -293,6 +340,7 @@ fn start_input(state: &AgentState, session: &mut DeviceSession, msg: ClientMessa
 fn finish_input(
     state: &AgentState,
     session: &mut DeviceSession,
+    shown: &mut LiveSnapshot,
     done: Result<(SessionGuard, Outcome), tokio::sync::oneshot::error::RecvError>,
 ) -> Vec<ServerMessage> {
     let outcome = match done {
@@ -317,7 +365,7 @@ fn finish_input(
         Ok(Nav::Goto(_)) => {
             // Same rule as a deck save: nothing stays held across a page change.
             state.dispatcher.release_all(session);
-            vec![layout_message(state, session)]
+            vec![layout_message(state, session, shown)]
         }
         Err(DispatchError::UnknownButton(id)) => vec![error(
             ErrorCode::UnknownButton,

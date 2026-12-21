@@ -33,6 +33,7 @@ use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::{MaybeTlsStream, WebSocketStream, connect_async};
 
 use crate::deck::{ActionDef, DeckConfig, ObsOp, StateSource, parse_state_source};
+use crate::deck_store::DeckStore;
 use crate::live::{LiveHub, ObsSnapshot};
 use crate::obs_settings::{ObsSettings, ObsSettingsStore, SecretStore};
 
@@ -129,6 +130,25 @@ pub fn watched_from(deck: &DeckConfig) -> Watched {
         }
     }
     w
+}
+
+/// Keeps `tx` equal to [`watched_from`] of the saved deck: recomputed on every deck change
+/// (a missed event also just means "changed"), and the client is only woken when the set
+/// really differs. Must run inside a tokio runtime; abort the handle to stop.
+pub fn keep_watched_in_sync(deck: Arc<DeckStore>, tx: watch::Sender<Watched>) -> JoinHandle<()> {
+    let mut events = deck.subscribe();
+    tokio::spawn(async move {
+        while let Ok(()) | Err(broadcast::error::RecvError::Lagged(_)) = events.recv().await {
+            let now = watched_from(&deck.get());
+            tx.send_if_modified(|w| {
+                if *w == now {
+                    return false;
+                }
+                *w = now;
+                true
+            });
+        }
+    })
 }
 
 /// Timing knobs; `Default` is the spec (2 s doubling to 30 s, 5 s timeout).

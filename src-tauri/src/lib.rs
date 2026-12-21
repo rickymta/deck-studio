@@ -6,15 +6,18 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use deckstudio_audio::SystemAudio;
+use deckstudio_core::audio_watch::SystemAudioWatcher;
 use deckstudio_core::dashboard::DashboardStore;
 use deckstudio_core::deck_store::DeckStore;
-use deckstudio_core::devices::DeviceStore;
+use deckstudio_core::devices::{DeviceStore, StoreError};
 use deckstudio_core::discovery::{Advertiser, advertise};
-use deckstudio_core::dispatcher::{NoObs, SystemLauncher};
+use deckstudio_core::dispatcher::{ObsClientControl, SystemLauncher};
 use deckstudio_core::icon_store::IconStore;
 use deckstudio_core::input::{InputBackend, InputError};
 use deckstudio_core::launcher::Launcher;
 use deckstudio_core::live::LiveHub;
+use deckstudio_core::obs::{ObsClient, keep_watched_in_sync, watched_from};
+use deckstudio_core::obs_settings::{ObsSettingsStore, SecretStore};
 use deckstudio_core::pairing::PairingManager;
 use deckstudio_core::server::{AgentState, bind, serve};
 use deckstudio_input::EnigoBackend;
@@ -27,12 +30,26 @@ mod dashboard_cmd;
 mod deck_cmd;
 mod pairing_cmd;
 mod sampler;
+mod secret_store;
 mod tray;
 mod weather_task;
 
 use deck_cmd::DeckApi;
 
 const DEFAULT_PORT: u16 = 8787;
+/// How often the system volume and mute states are read.
+const AUDIO_POLL: Duration = Duration::from_millis(500);
+
+/// What the OBS settings commands (Task 7) work on: the connection, its settings, the
+/// password store and the live state everything writes to.
+#[derive(Clone)]
+#[allow(dead_code)] // read by the OBS settings commands
+struct ObsParts {
+    client: Arc<ObsClient>,
+    settings: Arc<ObsSettingsStore>,
+    secrets: Arc<dyn SecretStore>,
+    hub: Arc<LiveHub>,
+}
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -49,6 +66,9 @@ struct Agent {
     state: Option<AgentState>,
     /// Commands of the button editor; `None` when the agent failed to start.
     deck_api: Option<Arc<DeckApi>>,
+    /// OBS client, settings, password store and live hub; `None` when the agent failed to start.
+    #[allow(dead_code)] // read by the OBS settings commands
+    obs: Option<ObsParts>,
     port: u16,
     error: Option<String>,
     /// One HTTP client for every Open-Meteo request (`None` if TLS setup failed).
@@ -147,6 +167,7 @@ fn create_backend(_app_handle: &tauri::AppHandle) -> Result<EnigoBackend, InputE
 struct Started {
     state: AgentState,
     deck_api: Arc<DeckApi>,
+    obs: ObsParts,
     advertiser: Option<Advertiser>,
 }
 
@@ -178,6 +199,32 @@ fn start_server(port: u16, app_handle: &tauri::AppHandle) -> Result<Started, Str
         create_backend(app_handle).map_err(|e| format!("Cannot simulate keyboard input: {e}"))?,
     );
     let launcher: Arc<dyn Launcher> = Arc::new(SystemLauncher);
+    // A corrupt obs.json is reported (and left untouched) like deck.json.
+    let obs_settings = Arc::new(
+        ObsSettingsStore::load_or_create(config_dir.join("obs.json"))
+            .map_err(|e| obs_load_message(&e))?,
+    );
+    let secrets = secret_store::open_secret_store(config_dir.join("obs.secret"));
+    let hub = Arc::new(LiveHub::new());
+    let (watched_tx, watched_rx) = tokio::sync::watch::channel(watched_from(&deck.get()));
+    // The client and the watchers spawn tasks: create them inside the app's runtime.
+    let obs_client = tauri::async_runtime::block_on(async {
+        keep_watched_in_sync(deck.clone(), watched_tx);
+        ObsClient::spawn(
+            obs_settings.clone(),
+            secrets.clone(),
+            hub.clone(),
+            watched_rx,
+        )
+    });
+    let obs_control = Arc::new(ObsClientControl::new(
+        obs_client.clone(),
+        tauri::async_runtime::handle().inner().clone(),
+    ));
+    let audio = Arc::new(SystemAudio::new());
+    tauri::async_runtime::block_on(async {
+        SystemAudioWatcher::spawn(audio.clone(), hub.clone(), AUDIO_POLL);
+    });
     let addr = SocketAddr::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED), port);
     let listener = tauri::async_runtime::block_on(bind(addr)).map_err(|e| e.to_string())?;
     let name = gethostname::gethostname().to_string_lossy().into_owned();
@@ -188,10 +235,9 @@ fn start_server(port: u16, app_handle: &tauri::AppHandle) -> Result<Started, Str
         launcher.clone(),
         sounds.clone(),
         sound_store.clone(),
-        // Stand-ins until the OBS client and the audio watcher are wired in.
-        Arc::new(LiveHub::new()),
-        Arc::new(NoObs),
-        Arc::new(SystemAudio::new()),
+        hub.clone(),
+        obs_control,
+        audio,
         Arc::new(devices),
         Arc::new(PairingManager::new()),
         Arc::new(dashboard),
@@ -222,8 +268,25 @@ fn start_server(port: u16, app_handle: &tauri::AppHandle) -> Result<Started, Str
     Ok(Started {
         state,
         deck_api,
+        obs: ObsParts {
+            client: obs_client,
+            settings: obs_settings,
+            secrets,
+            hub,
+        },
         advertiser,
     })
+}
+
+/// The message shown in the UI when `obs.json` cannot be opened.
+fn obs_load_message(e: &StoreError) -> String {
+    match e {
+        StoreError::Corrupt { path, reason } => format!(
+            "obs.json is corrupt: {reason} — fix or delete the file at {}",
+            path.display()
+        ),
+        other => other.to_string(),
+    }
 }
 
 /// Forwards agent events to the UI as `devices-changed`.
@@ -312,10 +375,11 @@ pub fn run() {
         .setup(|app| {
             let port = port_from_env();
             let mut http = None;
-            let (state, deck_api, advertiser, error) = match start_server(port, app.handle()) {
+            let (state, deck_api, obs, advertiser, error) = match start_server(port, app.handle()) {
                 Ok(Started {
                     state,
                     deck_api,
+                    obs,
                     advertiser,
                 }) => {
                     forward_events(app.handle().clone(), &state);
@@ -333,18 +397,19 @@ pub fn run() {
                         }
                         Err(e) => tracing::error!("weather disabled, no HTTP client: {e}"),
                     }
-                    (Some(state), Some(deck_api), advertiser, None)
+                    (Some(state), Some(deck_api), Some(obs), advertiser, None)
                 }
                 Err(message) => {
                     tracing::error!("{message}");
                     eprintln!("deckstudio: {message}");
-                    (None, None, None, Some(message))
+                    (None, None, None, None, Some(message))
                 }
             };
             tray::setup(app.handle(), state.as_ref())?;
             app.manage(Agent {
                 state,
                 deck_api,
+                obs,
                 port,
                 error,
                 http,

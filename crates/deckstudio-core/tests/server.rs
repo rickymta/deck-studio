@@ -1318,9 +1318,19 @@ fn release_on(page: &str, id: &str) -> ClientMessage {
     }
 }
 
+/// Ping and wait for the pong; `state` pushes (the hub changed under an action) may
+/// come in between.
 async fn sync(session: &mut Session, t: u64) {
     session.send(&ClientMessage::Ping { t }).await;
-    assert_eq!(session.recv().await, ServerMessage::Pong { t });
+    loop {
+        match session.recv().await {
+            ServerMessage::State { .. } => {}
+            other => {
+                assert_eq!(other, ServerMessage::Pong { t });
+                return;
+            }
+        }
+    }
 }
 
 async fn expect_layout(session: &mut Session) -> deckstudio_core::protocol::LayoutMessage {
@@ -1811,4 +1821,193 @@ async fn slider_drag_behind_a_slow_action_is_coalesced() {
     gated.open();
     eventually_long(|| h.rig.audio.last_set_volume() == Some(100)).await;
     sync(&mut s, 2).await;
+}
+
+// ------------------------------------------------------------------ live state
+
+mod live_state {
+    use super::*;
+    use deckstudio_core::deck::{ActionDef, DeckConfig, ObsOp, PageOp, SystemOp};
+    use deckstudio_core::live::AudioSnapshot;
+    use deckstudio_core::protocol::{ButtonMode, ButtonState};
+    use support::rig::{button, goto, page};
+
+    /// `main`: speaker mute, volume slider, a jump to `other`. `other`: a record button.
+    fn live_deck(_: &str) -> DeckConfig {
+        DeckConfig {
+            version: 1,
+            home: "main".into(),
+            pages: vec![
+                page(
+                    "main",
+                    None,
+                    vec![
+                        button(
+                            "mute",
+                            1,
+                            ButtonMode::Tap,
+                            ActionDef::System { op: SystemOp::Mute },
+                        ),
+                        button(
+                            "vol",
+                            2,
+                            ButtonMode::Slider,
+                            ActionDef::System {
+                                op: SystemOp::Volume,
+                            },
+                        ),
+                        button("go", 3, ButtonMode::Tap, goto(PageOp::Goto, Some("other"))),
+                    ],
+                ),
+                page(
+                    "other",
+                    None,
+                    vec![
+                        button(
+                            "rec",
+                            1,
+                            ButtonMode::Tap,
+                            ActionDef::Obs {
+                                op: ObsOp::ToggleRecord,
+                                scene: None,
+                                source: None,
+                            },
+                        ),
+                        button("back", 2, ButtonMode::Tap, goto(PageOp::Goto, Some("main"))),
+                    ],
+                ),
+            ],
+        }
+    }
+
+    async fn start_live() -> Harness {
+        let rig = Rig::build(
+            None,
+            Arc::new(deckstudio_core::launcher::RecordingLauncher::default()),
+            live_deck,
+        );
+        let input = rig.backend.clone();
+        start_rig(Arc::new(DeviceStore::in_memory()), rig, input, |s| s).await
+    }
+
+    fn audio(volume: u8, muted: bool) -> AudioSnapshot {
+        AudioSnapshot {
+            available: true,
+            volume,
+            muted,
+            mic_muted: false,
+        }
+    }
+
+    async fn expect_state(session: &mut Session) -> Vec<ButtonState> {
+        match session.recv().await {
+            ServerMessage::State { buttons } => buttons,
+            other => panic!("expected state, got {other:?}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn session_receives_state_when_hub_changes() {
+        let h = start_live().await;
+        let (_, mut session) = h.login("dev1").await;
+        h.rig.hub.update_audio(audio(40, true));
+        let buttons = expect_state(&mut session).await;
+        let ids: Vec<&str> = buttons.iter().map(|b| b.id.as_str()).collect();
+        assert_eq!(ids, ["mute", "vol"], "only buttons that changed");
+        let mute = &buttons[0];
+        assert!(mute.on && !mute.unavailable);
+        assert_eq!(buttons[1].level, Some(40));
+        session.expect_silence(Duration::from_millis(150)).await;
+    }
+
+    #[tokio::test]
+    async fn no_state_for_buttons_on_other_pages() {
+        let h = start_live().await;
+        let (_, mut session) = h.login("dev1").await;
+        // `rec` lives on `other`; the phone is on `main`.
+        h.rig.hub.update_obs(|o| {
+            o.connected = true;
+            o.recording = true;
+        });
+        session.expect_silence(Duration::from_millis(200)).await;
+        // Going there shows the live state in the layout itself, with no extra `state`.
+        session.send(&press("go")).await;
+        session.send(&release("go")).await;
+        match session.recv().await {
+            ServerMessage::Layout(l) => {
+                assert_eq!(l.page_id, "other");
+                let rec = l.buttons.iter().find(|b| b.id == "rec").unwrap();
+                assert!(rec.on && !rec.unavailable);
+            }
+            other => panic!("expected layout, got {other:?}"),
+        }
+        session.expect_silence(Duration::from_millis(150)).await;
+        // Now `rec` is on the current page.
+        h.rig.hub.update_obs(|o| o.recording = false);
+        let buttons = expect_state(&mut session).await;
+        assert_eq!(buttons.len(), 1);
+        assert_eq!(buttons[0].id, "rec");
+        assert!(!buttons[0].on);
+    }
+
+    #[tokio::test]
+    async fn layout_after_save_reflects_live_state() {
+        let h = start_live().await;
+        let (_, mut session) = h.login("dev1").await;
+        h.rig.hub.update_audio(audio(70, true));
+        expect_state(&mut session).await;
+        // Saving the deck re-sends the layout, built from the live state of that moment.
+        h.rig.deck.save(h.rig.deck.get()).unwrap();
+        match session.recv().await {
+            ServerMessage::Layout(l) => {
+                let mute = l.buttons.iter().find(|b| b.id == "mute").unwrap();
+                assert!(mute.on);
+                let vol = l.buttons.iter().find(|b| b.id == "vol").unwrap();
+                assert_eq!(vol.level, Some(70));
+            }
+            other => panic!("expected layout, got {other:?}"),
+        }
+        // The layout already carried it: no state for what the session has shown.
+        session.expect_silence(Duration::from_millis(150)).await;
+    }
+
+    #[tokio::test]
+    async fn state_bursts_are_coalesced() {
+        let h = start_live().await;
+        let (_, mut session) = h.login("dev1").await;
+        // 100 changes, 2 ms apart (~200 ms): at most one `state` per 50 ms may go out.
+        let hub = h.rig.hub.clone();
+        let burst = tokio::spawn(async move {
+            for v in 1..=100u8 {
+                hub.update_audio(audio(v, false));
+                tokio::time::sleep(Duration::from_millis(2)).await;
+            }
+        });
+        let mut states = Vec::new();
+        let start = Instant::now();
+        while let Some(m) = session.try_recv(Duration::from_millis(300)).await {
+            match m {
+                ServerMessage::State { buttons } => states.push((start.elapsed(), buttons)),
+                other => panic!("unexpected {other:?}"),
+            }
+        }
+        burst.await.unwrap();
+        assert!(!states.is_empty());
+        // A 2 ms sleep takes ~2-15 ms, so the burst lasts at least 200 ms: allow slack.
+        assert!(
+            states.len() <= 12,
+            "{} state messages for one burst",
+            states.len()
+        );
+        for w in states.windows(2) {
+            assert!(
+                w[1].0 - w[0].0 >= Duration::from_millis(40),
+                "two states {:?} apart",
+                w[1].0 - w[0].0
+            );
+        }
+        // The last one carries the final value.
+        let last = &states.last().unwrap().1;
+        assert!(last.iter().any(|b| b.id == "vol" && b.level == Some(100)));
+    }
 }
