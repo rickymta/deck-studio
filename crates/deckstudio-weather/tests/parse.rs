@@ -94,12 +94,24 @@ fn backoff_doubles_to_15_min() {
 }
 
 #[test]
+fn geocode_language_is_the_primary_subtag_or_english() {
+    use deckstudio_weather::geocode_language;
+    assert_eq!(geocode_language("vi-VN"), "vi");
+    assert_eq!(geocode_language("EN_us"), "en");
+    assert_eq!(geocode_language("fr"), "fr");
+    for bad in ["", "x", "12", "english-long", "v&i", "../"] {
+        assert_eq!(geocode_language(bad), "en", "{bad}");
+    }
+}
+
+#[test]
 fn urls_encode_query_and_timezone() {
-    let g = geocode_url("Hà Nội");
+    let g = geocode_url("Hà Nội", "vi");
     assert_eq!(
         g,
         "https://geocoding-api.open-meteo.com/v1/search?name=H%C3%A0%20N%E1%BB%99i&count=5&language=vi&format=json"
     );
+    assert!(geocode_url("Paris", "fr").contains("&language=fr&"));
     let f = forecast_url(&place());
     assert!(f.starts_with(
         "https://api.open-meteo.com/v1/forecast?latitude=21.0245&longitude=105.84117&"
@@ -114,7 +126,7 @@ fn urls_encode_query_and_timezone() {
 #[ignore = "calls the live Open-Meteo API"]
 async fn live_search_hanoi() {
     let client = build_client().unwrap();
-    let r = deckstudio_weather::search_places(&client, "Hanoi")
+    let r = deckstudio_weather::search_places(&client, "Hanoi", "en")
         .await
         .unwrap();
     assert!(!r.is_empty());

@@ -50,10 +50,23 @@ fn percent_encode(s: &str) -> String {
     out
 }
 
-pub fn geocode_url(query: &str) -> String {
+/// Reduces a BCP 47 tag such as `vi-VN` to the 2-3 letter language code the geocoder
+/// accepts; anything unusable falls back to `en`.
+pub fn geocode_language(tag: &str) -> String {
+    let primary = tag.split(['-', '_']).next().unwrap_or("");
+    if (2..=3).contains(&primary.len()) && primary.chars().all(|c| c.is_ascii_alphabetic()) {
+        primary.to_ascii_lowercase()
+    } else {
+        "en".to_string()
+    }
+}
+
+/// `language` is passed through [`geocode_language`], so any UI locale string is safe.
+pub fn geocode_url(query: &str, language: &str) -> String {
     format!(
-        "https://geocoding-api.open-meteo.com/v1/search?name={}&count=5&language=vi&format=json",
-        percent_encode(query)
+        "https://geocoding-api.open-meteo.com/v1/search?name={}&count=5&language={}&format=json",
+        percent_encode(query),
+        geocode_language(language)
     )
 }
 
@@ -212,8 +225,9 @@ async fn get_text(client: &reqwest::Client, url: &str) -> Result<String, Weather
 pub async fn search_places(
     client: &reqwest::Client,
     query: &str,
+    language: &str,
 ) -> Result<Vec<PlaceCandidate>, WeatherError> {
-    parse_geocode(&get_text(client, &geocode_url(query)).await?)
+    parse_geocode(&get_text(client, &geocode_url(query, language)).await?)
 }
 
 pub async fn fetch_forecast(

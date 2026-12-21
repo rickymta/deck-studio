@@ -58,6 +58,7 @@ fn err(e: impl std::fmt::Display) -> String {
 pub async fn search_places(
     agent: State<'_, Agent>,
     query: String,
+    language: Option<String>,
 ) -> Result<Vec<PlaceView>, String> {
     let query = query.trim();
     if query.is_empty() {
@@ -67,7 +68,7 @@ pub async fn search_places(
         .http
         .clone()
         .ok_or("The HTTP client is not available.")?;
-    geocode(&client, query)
+    geocode(&client, query, language.as_deref().unwrap_or("en"))
         .await
         .map(|v| v.into_iter().map(PlaceView::from).collect())
         .map_err(err)

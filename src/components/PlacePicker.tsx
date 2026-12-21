@@ -43,7 +43,7 @@ export default function PlacePicker() {
     if (q === '') return
     let active = true
     const timer = setTimeout(() => {
-      invoke<PlaceView[]>('search_places', { query: q })
+      invoke<PlaceView[]>('search_places', { query: q, language: navigator.language })
         .then((found) => {
           if (!active) return
           setResults(found.slice(0, MAX_RESULTS))

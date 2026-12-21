@@ -71,7 +71,7 @@ cancelled, and while a `hold` button is held the slide never changes.
 - Live numbers are sent once a second, only to phones that are on the Overview or Details slide; the agent keeps a
   60 min history (720 points × 5 s) that is sent when a phone opens one of those slides. Sensors that cannot be read
   (no NVIDIA GPU, no CPU temperature, no disk) show "—".
-- Weather comes from [Open-Meteo](https://open-meteo.com) (no API key). The agent sends only the city's coordinates over
-  HTTPS, refreshes every 15 min and when the city changes, keeps the last data when a refresh fails, and retries after 1 min
+- Weather comes from [Open-Meteo](https://open-meteo.com) (no API key). The agent sends HTTPS requests to Open-Meteo containing the saved city's coordinates and timezone for the forecast, and the
+  name you type (plus the UI language) when you search for a city. It refreshes every 15 min and when the city changes, keeps the last data when a refresh fails, and retries after 1 min
   (doubling up to 15 min). Units are °C and km/h; the forecast is the 5 days starting tomorrow.
 - Verification: [docs/verification/2026-12-21-slides.md](docs/verification/2026-12-21-slides.md).
