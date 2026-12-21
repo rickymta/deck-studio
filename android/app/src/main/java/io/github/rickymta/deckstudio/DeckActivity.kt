@@ -3,6 +3,8 @@ package io.github.rickymta.deckstudio
 import android.app.Activity
 import android.graphics.Color
 import android.graphics.Typeface
+import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -15,10 +17,10 @@ import android.widget.Button
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
+import io.github.rickymta.deckstudio.crypto.B64
+import io.github.rickymta.deckstudio.net.Credentials
 import io.github.rickymta.deckstudio.net.DeckConnection
-import io.github.rickymta.deckstudio.protocol.Hello
 import io.github.rickymta.deckstudio.protocol.Layout
-import io.github.rickymta.deckstudio.protocol.Protocol
 import io.github.rickymta.deckstudio.protocol.Screen
 import io.github.rickymta.deckstudio.protocol.Welcome
 import io.github.rickymta.deckstudio.ui.DeckGridView
@@ -117,14 +119,21 @@ class DeckActivity : Activity(), DeckConnection.Listener {
         val host = intent.getStringExtra(EXTRA_HOST).orEmpty()
         val port = intent.getIntExtra(EXTRA_PORT, 8787)
         val dm = DisplayMetrics().also { windowManager.defaultDisplay.getRealMetrics(it) }
-        val hello = Hello(
-            protocol = Protocol.VERSION,
-            deviceId = DeviceIdentity.deviceId(this),
-            appVersion = BuildConfig.VERSION_NAME,
-            screen = Screen(dm.widthPixels, dm.heightPixels),
-        )
+        val credentials = temporaryCredentials()
+        if (credentials == null) {
+            showDisconnected(getString(R.string.pairing_required))
+            return
+        }
         try {
-            val c = DeckConnection(client, AgentAddress.wsUrl(host, port), hello, this)
+            val c = DeckConnection(
+                client,
+                AgentAddress.wsUrl(host, port),
+                DeviceIdentity.deviceId(this),
+                BuildConfig.VERSION_NAME,
+                Screen(dm.widthPixels, dm.heightPixels),
+                credentials,
+                this,
+            )
             conn = c
             c.connect()
         } catch (e: IllegalArgumentException) {
@@ -133,8 +142,28 @@ class DeckActivity : Activity(), DeckConnection.Listener {
         }
     }
 
+    // TODO(Task 11): replace with QR scanning + AgentStore. For now an optional intent extra
+    // carries either a deckstudio://pair URI (pairing) or a base64url token (already paired).
+    private fun temporaryCredentials(): Credentials? {
+        val raw = intent.getStringExtra(EXTRA_CREDENTIAL)?.trim().orEmpty()
+        if (raw.isEmpty()) return null
+        val uriSecret = Uri.parse(raw).takeIf { it.scheme == "deckstudio" }?.getQueryParameter("secret")
+        if (uriSecret != null) {
+            val secret = B64.decode(uriSecret) ?: return null
+            return Credentials.Pairing(secret, Build.MODEL)
+        }
+        return B64.decode(raw)?.let { Credentials.Paired(it) }
+    }
+
     // Listener callbacks arrive on OkHttp threads; `conn` identity is not checked because a
     // superseded connection was closed first and its late onClosed is guarded below.
+    // TODO(Task 11): persist the token in AgentStore.
+    override fun onPaired(agentId: String, token: ByteArray) = Unit
+
+    override fun onAuthRejected(code: String) = runOnUiThread {
+        if (!destroyed) showDisconnected(getString(R.string.auth_rejected, code))
+    }
+
     override fun onWelcome(m: Welcome) = runOnUiThread {
         if (destroyed) return@runOnUiThread
         handler.removeCallbacks(pinger)
@@ -206,6 +235,7 @@ class DeckActivity : Activity(), DeckConnection.Listener {
     companion object {
         const val EXTRA_HOST = "host"
         const val EXTRA_PORT = "port"
+        const val EXTRA_CREDENTIAL = "credential" // TODO(Task 11): temporary
         private const val PING_MS = 2000L
     }
 }

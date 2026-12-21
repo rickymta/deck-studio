@@ -7,6 +7,8 @@
     <string name="error_host">Enter the agent address</string>
     <string name="error_port">Port must be 1–65535</string>
     <string name="bad_address">Invalid agent address: %1$s</string>
+    <string name="pairing_required">Pairing required</string>
+    <string name="auth_rejected">Rejected by agent: %1$s</string>
     <string name="disconnected">Disconnected</string>
     <string name="reconnect">Reconnect</string>
     <string name="change_address">Change address</string>
