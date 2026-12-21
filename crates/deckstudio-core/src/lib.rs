@@ -3,6 +3,7 @@
 pub mod crypto;
 pub mod dashboard;
 pub mod deck;
+pub mod deck_store;
 pub mod devices;
 pub mod discovery;
 pub mod dispatcher;
