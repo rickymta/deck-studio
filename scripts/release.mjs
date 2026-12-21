@@ -258,6 +258,7 @@ console.log(
 );
 for (const f of Object.keys(files))
   console.log(`  sửa  ${f.replace(ROOT + '/', '')}: version ${current} -> ${next}`);
+console.log(`  android versionCode ${androidCode(current)} -> ${androidCode(next)}`);
 console.log(
   `  ${existsSync(CHANGELOG) ? 'sửa ' : 'tạo '} CHANGELOG.md (từ ${section.prevTag ?? 'đầu lịch sử'}):\n`,
 );
