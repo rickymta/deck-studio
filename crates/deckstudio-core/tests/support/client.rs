@@ -140,6 +140,30 @@ impl Session {
         (self.recv().await, self.recv().await)
     }
 
+    /// Reads what follows `layout` on a fresh session with no weather yet: `slides`, `agenda`.
+    pub async fn read_slides_and_agenda(&mut self) -> (ServerMessage, ServerMessage) {
+        (self.recv().await, self.recv().await)
+    }
+
+    /// Next message within `wait`, or `None` if nothing arrives (panics if the socket closes).
+    pub async fn try_recv(&mut self, wait: Duration) -> Option<ServerMessage> {
+        let frame = tokio::time::timeout(wait, self.ws.next()).await.ok()?;
+        match frame.expect("socket closed").expect("ws error") {
+            Message::Binary(b) => {
+                let plain = self.s2c.open(&b).expect("server frame failed to decrypt");
+                Some(serde_json::from_slice(&plain).unwrap())
+            }
+            other => panic!("unexpected frame: {other:?}"),
+        }
+    }
+
+    /// Asserts nothing is pushed within `wait`.
+    pub async fn expect_silence(&mut self, wait: Duration) {
+        if let Some(m) = self.try_recv(wait).await {
+            panic!("expected silence, got {m:?}");
+        }
+    }
+
     pub async fn expect_closed(&mut self) {
         expect_closed(&mut self.ws).await;
     }
@@ -205,6 +229,9 @@ impl Phone {
             "{welcome:?}"
         );
         assert!(matches!(layout, ServerMessage::Layout(_)), "{layout:?}");
+        let (slides, agenda) = session.read_slides_and_agenda().await;
+        assert!(matches!(slides, ServerMessage::Slides { .. }), "{slides:?}");
+        assert!(matches!(agenda, ServerMessage::Agenda { .. }), "{agenda:?}");
         session
     }
 }

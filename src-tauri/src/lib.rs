@@ -5,6 +5,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use deckstudio_core::dashboard::DashboardStore;
 use deckstudio_core::devices::DeviceStore;
 use deckstudio_core::discovery::{Advertiser, advertise};
 use deckstudio_core::input::InputError;
@@ -136,6 +137,11 @@ fn start_server(
         .join("DeckStudio")
         .join("devices.json");
     let devices = DeviceStore::load_or_create(devices_path).map_err(|e| e.to_string())?;
+    let dashboard_path = dirs::config_dir()
+        .ok_or_else(|| "Cannot find the user configuration folder".to_owned())?
+        .join("DeckStudio")
+        .join("dashboard.json");
+    let dashboard = DashboardStore::load_or_create(dashboard_path).map_err(|e| e.to_string())?;
     let backend =
         create_backend(app_handle).map_err(|e| format!("Cannot simulate keyboard input: {e}"))?;
     let addr = SocketAddr::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED), port);
@@ -146,6 +152,7 @@ fn start_server(
         Arc::new(backend),
         Arc::new(devices),
         Arc::new(PairingManager::new()),
+        Arc::new(dashboard),
         name.clone(),
         env!("CARGO_PKG_VERSION").to_string(),
     );
