@@ -217,6 +217,9 @@ fn start_server(port: u16, app_handle: &tauri::AppHandle) -> Result<Started, Str
             }
         };
     let secrets = secret_store::open_secret_store(config_dir.join("obs.secret"));
+    // Bind before spawning any background task: a failed bind must not leave watchers behind.
+    let addr = SocketAddr::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED), port);
+    let listener = tauri::async_runtime::block_on(bind(addr)).map_err(|e| e.to_string())?;
     let hub = Arc::new(LiveHub::new());
     let (watched_tx, watched_rx) = tokio::sync::watch::channel(watched_from(&deck.get()));
     // The client and the watchers spawn tasks: create them inside the app's runtime.
@@ -238,8 +241,6 @@ fn start_server(port: u16, app_handle: &tauri::AppHandle) -> Result<Started, Str
         SystemAudioWatcher::spawn(audio.clone(), hub.clone(), AUDIO_POLL);
     });
     let audio_control = audio.clone();
-    let addr = SocketAddr::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED), port);
-    let listener = tauri::async_runtime::block_on(bind(addr)).map_err(|e| e.to_string())?;
     let name = gethostname::gethostname().to_string_lossy().into_owned();
     let state = AgentState::new(
         deck.clone(),

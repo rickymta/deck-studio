@@ -763,3 +763,20 @@ fn slider_rejects_state_source() {
     assert_eq!(err, DeckError::SliderHasStateSource("v".into()));
     assert!(err.to_string().contains("`v`"));
 }
+
+#[test]
+fn system_button_rejects_explicit_state_source() {
+    for op in [SystemOp::Mute, SystemOp::MicMute] {
+        let mut b = btn("m", 0, ActionDef::System { op });
+        b.state = Some(StateDef {
+            source: Some("obs.recording".into()),
+            ..StateDef::default()
+        });
+        let err = single(b).validate().unwrap_err();
+        assert_eq!(err, DeckError::SystemHasStateSource("m".into()));
+        assert_eq!(
+            err.to_string(),
+            "button `m`: a system button has its own state and cannot have a state source"
+        );
+    }
+}

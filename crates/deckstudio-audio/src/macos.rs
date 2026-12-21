@@ -4,7 +4,7 @@ use std::process::{Command, Stdio};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-use crate::AudioError;
+use crate::{AudioError, AudioReadout};
 
 /// Input volume used to un-mute the mic when the earlier level is unknown.
 const DEFAULT_MIC_LEVEL: u8 = 75;
@@ -33,7 +33,7 @@ impl Backend {
         Self::with_runner(Box::new(|script| osascript(script, SCRIPT_TIMEOUT)))
     }
 
-    fn with_runner(run: Runner) -> Self {
+    pub(crate) fn with_runner(run: Runner) -> Self {
         Self {
             run,
             mic_level: Mutex::new(None),
@@ -42,6 +42,23 @@ impl Backend {
 
     fn settings(&self) -> Result<Settings, AudioError> {
         parse_settings(&(self.run)(GET_SETTINGS)?)
+    }
+
+    /// Everything from ONE `get volume settings` spawn.
+    pub(crate) fn read_all(&self) -> AudioReadout {
+        match self.settings() {
+            Ok(s) => AudioReadout {
+                speakers: match (s.output, s.muted) {
+                    (Some(v), Some(m)) => Ok((v, m)),
+                    _ => Err(AudioError::NoDevice),
+                },
+                mic_muted: s.input.map(|i| i == 0).ok_or(AudioError::NoDevice),
+            },
+            Err(e) => AudioReadout {
+                speakers: Err(e.clone()),
+                mic_muted: Err(e),
+            },
+        }
     }
 
     pub(crate) fn volume(&self) -> Result<u8, AudioError> {
@@ -294,6 +311,15 @@ mod tests {
     fn reads_use_one_settings_call() {
         let (b, log, _) = fake(10);
         assert_eq!(b.volume().unwrap(), 50);
+        assert_eq!(log.lock().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn read_all_uses_one_settings_call() {
+        let (b, log, _) = fake(0);
+        let r = b.read_all();
+        assert_eq!(r.speakers, Ok((50, false)));
+        assert_eq!(r.mic_muted, Ok(true));
         assert_eq!(log.lock().unwrap().len(), 1);
     }
 

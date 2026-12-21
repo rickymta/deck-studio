@@ -265,6 +265,8 @@ pub enum DeckError {
     BadStateSource { button: String, value: String },
     #[error("button `{0}`: a slider button cannot have a state source")]
     SliderHasStateSource(String),
+    #[error("button `{0}`: a system button has its own state and cannot have a state source")]
+    SystemHasStateSource(String),
     #[error("button `{button}`: state color `{color}` must look like #RRGGBB")]
     BadStateColor { button: String, color: String },
 }
@@ -587,6 +589,9 @@ impl DeckConfig {
             if let Some(src) = &st.source {
                 if b.mode == ButtonMode::Slider {
                     return Err(DeckError::SliderHasStateSource(b.id.clone()));
+                }
+                if matches!(b.action, ActionDef::System { .. }) {
+                    return Err(DeckError::SystemHasStateSource(b.id.clone()));
                 }
                 parse_state_source(src).map_err(|_| DeckError::BadStateSource {
                     button: b.id.clone(),

@@ -142,6 +142,9 @@ impl ObsParts {
 
     /// Saving notifies the client, which reconnects with the new settings.
     pub fn save_settings(&self, enabled: bool, host: String, port: u16) -> Result<(), String> {
+        if self.settings_error.is_some() {
+            return Err("obs.json is corrupt — fix or delete it first".to_owned());
+        }
         let (host, port) = clean_endpoint(&host, port)?;
         self.settings
             .save(ObsSettings {
@@ -548,6 +551,17 @@ mod tests {
         assert!(r.parts.save_settings(true, "  ".into(), 4455).is_err());
         assert!(r.parts.save_settings(true, "h".into(), 0).is_err());
         assert_eq!(r.parts.settings.get().host, "localhost");
+    }
+
+    #[tokio::test]
+    async fn save_settings_refuses_while_obs_json_is_corrupt() {
+        let r = rig(None, None).await;
+        let mut parts = r.parts.clone();
+        parts.settings_error = Some("obs.json is corrupt".into());
+        let before = parts.settings.get();
+        let err = parts.save_settings(true, "other".into(), 4456).unwrap_err();
+        assert_eq!(err, "obs.json is corrupt — fix or delete it first");
+        assert_eq!(parts.settings.get(), before);
     }
 
     #[tokio::test]

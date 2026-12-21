@@ -543,6 +543,15 @@ describe('obs / system / state validation (parity with Rust)', () => {
     expect(msgs(withBtn(vol({ state: { onBg: '#112233', onLabel: 'x' } })))).toEqual([])
   })
 
+  it('a system button cannot have a state source', () => {
+    for (const op of ['mute', 'micMute'] as const) {
+      const b = btn('m', 0, { action: { type: 'system', op }, state: { source: 'obs.recording' } })
+      expect(msgs(withBtn(b))).toEqual([
+        'button `m`: a system button has its own state and cannot have a state source',
+      ])
+    }
+  })
+
   it('onBg hex', () => {
     const c = (onBg: string) => msgs(withBtn(btn('k', 0, { state: { onBg } })))
     expect(c('#B91C1C')).toEqual([])

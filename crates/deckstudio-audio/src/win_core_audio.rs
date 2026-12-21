@@ -221,11 +221,21 @@ fn endpoint(flow: EDataFlow, role: ERole) -> Result<Endpoint, AudioError> {
         let device = enumerator
             .GetDefaultAudioEndpoint(flow, role)
             .map_err(map_err)?;
-        let raw = device.GetId().map_err(map_err)?;
-        let id = raw.to_string().ok();
-        // SAFETY: `GetId` documents the string as CoTaskMem-allocated and
-        // owned by the caller; `raw` is not used afterwards.
-        CoTaskMemFree(Some(raw.0.cast_const().cast()));
+        // A device whose id cannot be read still works; it just counts as a
+        // different device (`None`), so a failed `GetId` never fails the command.
+        let id = match device.GetId() {
+            Ok(raw) => {
+                let id = raw.to_string().ok();
+                // SAFETY: `GetId` documents the string as CoTaskMem-allocated
+                // and owned by the caller; `raw` is not used afterwards.
+                CoTaskMemFree(Some(raw.0.cast_const().cast()));
+                id
+            }
+            Err(e) => {
+                tracing::debug!("cannot read the audio device id: {e}");
+                None
+            }
+        };
         let volume: IAudioEndpointVolume = device.Activate(CLSCTX_ALL, None).map_err(map_err)?;
         Ok(Endpoint { volume, id })
     }

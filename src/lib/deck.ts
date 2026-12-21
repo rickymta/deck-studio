@@ -452,6 +452,12 @@ function validateModeAndState(b: ButtonDef, add: (m: string) => void) {
       add(`button \`${b.id}\`: a slider button cannot have a state source`)
       return
     }
+    if (b.action.type === 'system') {
+      add(
+        `button \`${b.id}\`: a system button has its own state and cannot have a state source`,
+      )
+      return
+    }
     if (parseStateSource(st.source) === null) {
       add(`button \`${b.id}\`: state source \`${st.source}\` is not valid`)
       return

@@ -53,6 +53,7 @@ export default function StateEditor({
 }) {
   const st: StateDef = button.state ?? {}
   const slider = button.mode === 'slider'
+  const system = button.action.type === 'system'
   const src = stateSourceKind(st.source)
   const set = onChange
   const hasFace = st.onFace != null
@@ -63,9 +64,13 @@ export default function StateEditor({
   return (
     <fieldset>
       <legend className="text-xs uppercase tracking-wide text-zinc-400">State</legend>
-      {slider ? (
+      {slider || system ? (
         <div className="mt-1 text-xs text-zinc-500">
-          <p>A volume slider follows the system volume; it has no on/off source.</p>
+          <p>
+            {slider
+              ? 'A volume slider follows the system volume; it has no on/off source.'
+              : 'System buttons follow the system audio state; they have no on/off source.'}
+          </p>
           {st.source != null && (
             <button
               type="button"

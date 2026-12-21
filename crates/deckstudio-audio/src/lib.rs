@@ -29,6 +29,15 @@ pub enum AudioError {
     Backend(String),
 }
 
+/// One poll of the system audio. Speakers (volume and mute together) and the
+/// microphone succeed or fail independently.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AudioReadout {
+    /// `(volume 0..=100, muted)`.
+    pub speakers: Result<(u8, bool), AudioError>,
+    pub mic_muted: Result<bool, AudioError>,
+}
+
 /// Volume is 0..=100. Every call is synchronous and may block briefly, so
 /// async callers use `spawn_blocking`. Implementations never panic.
 pub trait AudioControl: Send + Sync {
@@ -38,6 +47,15 @@ pub trait AudioControl: Send + Sync {
     fn set_muted(&self, m: bool) -> Result<(), AudioError>;
     fn mic_muted(&self) -> Result<bool, AudioError>;
     fn set_mic_muted(&self, m: bool) -> Result<(), AudioError>;
+
+    /// Reads everything at once. The default calls the single reads; a backend
+    /// where each read is costly (macOS spawns a process) overrides it.
+    fn read_all(&self) -> AudioReadout {
+        AudioReadout {
+            speakers: self.volume().and_then(|v| Ok((v, self.muted()?))),
+            mic_muted: self.mic_muted(),
+        }
+    }
 }
 
 // ------------------------------------------------------------ real backend
@@ -82,6 +100,10 @@ impl AudioControl for SystemAudio {
     }
     fn set_mic_muted(&self, m: bool) -> Result<(), AudioError> {
         self.inner.set_mic_muted(m)
+    }
+    #[cfg(target_os = "macos")]
+    fn read_all(&self) -> AudioReadout {
+        self.inner.read_all()
     }
 }
 
@@ -131,7 +153,8 @@ struct FakeState {
     last_set_mic_muted: Option<bool>,
 }
 
-/// In-memory [`AudioControl`] for tests. Starts at volume 50, nothing muted.
+/// Test/support double (not a real backend): in-memory [`AudioControl`]. Its
+/// `read_all` is the trait default, so per-op failures apply to each part. Starts at volume 50, nothing muted.
 /// While an error is set (for everything, or for one [`FakeOp`]) the call
 /// fails and the state stays untouched. Successful `set_*` calls are
 /// recorded (`last_set_*`) so tests can tell "never called" from "called".
@@ -262,6 +285,29 @@ fn scalar_to_percent(s: f32) -> u8 {
 #[cfg_attr(not(any(windows, test)), allow(dead_code))]
 fn percent_to_scalar(p: u8) -> f32 {
     f32::from(p.min(100)) / 100.0
+}
+
+#[cfg(all(test, target_os = "macos"))]
+mod macos_tests {
+    use super::*;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    #[test]
+    fn system_read_all_spawns_osascript_once() {
+        let calls = Arc::new(AtomicUsize::new(0));
+        let c = calls.clone();
+        let sys = SystemAudio {
+            inner: backend::Backend::with_runner(Box::new(move |_| {
+                c.fetch_add(1, Ordering::SeqCst);
+                Ok("output volume:30, input volume:0, alert volume:100, output muted:true".into())
+            })),
+        };
+        let r = sys.read_all();
+        assert_eq!(r.speakers, Ok((30, true)));
+        assert_eq!(r.mic_muted, Ok(true));
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+    }
 }
 
 #[cfg(test)]

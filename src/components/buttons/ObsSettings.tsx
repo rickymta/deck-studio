@@ -224,7 +224,7 @@ function Form() {
         </button>
         {test && test !== 'running' && test.ok && (
           <span role="status" className="text-sm text-emerald-400">
-            Connected — OBS WebSocket {test.version}
+            Connected — OBS {test.version}
           </span>
         )}
       </div>

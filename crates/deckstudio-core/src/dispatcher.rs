@@ -22,7 +22,7 @@ pub trait ObsControl: Send + Sync {
     fn command(&self, c: ObsCommand) -> Result<(), String>;
 }
 
-/// An [`ObsControl`] for when OBS is not wired in: every command fails.
+/// Test/support double: an [`ObsControl`] for when OBS is not wired in; every command fails.
 pub struct NoObs;
 
 impl ObsControl for NoObs {

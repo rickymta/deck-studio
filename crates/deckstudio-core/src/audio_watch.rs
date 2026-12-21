@@ -44,8 +44,8 @@ impl SystemAudioWatcher {
 /// (no device, unsupported, backend error) is unavailable, the other keeps working.
 pub fn read_audio(audio: &dyn AudioControl) -> AudioSnapshot {
     let mut snap = AudioSnapshot::default();
-    let speakers = || -> Result<(u8, bool), AudioError> { Ok((audio.volume()?, audio.muted()?)) };
-    match speakers() {
+    let readout = audio.read_all();
+    match readout.speakers {
         Ok((volume, muted)) => {
             snap.available = true;
             snap.volume = volume;
@@ -53,7 +53,7 @@ pub fn read_audio(audio: &dyn AudioControl) -> AudioSnapshot {
         }
         Err(e) => log_unavailable("speakers", &e),
     }
-    match audio.mic_muted() {
+    match readout.mic_muted {
         Ok(m) => {
             snap.mic_available = true;
             snap.mic_muted = m;
