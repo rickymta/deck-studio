@@ -927,6 +927,7 @@ dependencies = [
 name = "deckstudio-desktop"
 version = "0.1.0"
 dependencies = [
+ "base64 0.23.1",
  "deckstudio-core",
  "deckstudio-input",
  "deckstudio-sensors",
@@ -934,6 +935,7 @@ dependencies = [
  "deckstudio-weather",
  "dirs 6.0.0",
  "gethostname",
+ "image",
  "local-ip-address",
  "qrcode",
  "reqwest",
@@ -942,6 +944,7 @@ dependencies = [
  "tauri",
  "tauri-build",
  "tauri-plugin-autostart",
+ "tempfile",
  "tokio",
  "tracing",
  "tracing-subscriber",

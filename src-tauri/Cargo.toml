@@ -20,6 +20,7 @@ deckstudio-sensors.workspace = true
 deckstudio-sound.workspace = true
 deckstudio-weather.workspace = true
 reqwest.workspace = true
+base64.workspace = true
 dirs.workspace = true
 gethostname.workspace = true
 local-ip-address.workspace = true
@@ -34,3 +35,7 @@ tracing-subscriber.workspace = true
 
 [lints]
 workspace = true
+
+[dev-dependencies]
+image.workspace = true
+tempfile.workspace = true

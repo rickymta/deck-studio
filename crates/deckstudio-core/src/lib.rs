@@ -15,6 +15,7 @@ pub mod launcher;
 pub mod netfilter;
 pub mod pairing;
 pub mod persist;
+pub mod presets;
 pub mod protocol;
 mod push;
 pub mod server;
