@@ -1,0 +1,232 @@
+//! System volume, speaker mute and microphone mute.
+//!
+//! Callers use the [`AudioControl`] trait; [`SystemAudio`] is the real
+//! backend (Windows Core Audio, macOS `osascript`, unsupported elsewhere) and
+//! [`FakeAudio`] is an in-memory stand-in for tests of other crates.
+
+use std::sync::Mutex;
+
+use thiserror::Error;
+
+#[cfg(target_os = "macos")]
+mod macos;
+#[cfg(windows)]
+mod windows;
+
+#[cfg(target_os = "macos")]
+use macos as backend;
+#[cfg(windows)]
+use windows as backend;
+
+#[derive(Debug, Clone, PartialEq, Eq, Error)]
+pub enum AudioError {
+    #[error("system audio is not supported on this platform")]
+    Unsupported,
+    #[error("no audio device available")]
+    NoDevice,
+    #[error("audio backend error: {0}")]
+    Backend(String),
+}
+
+/// Volume is 0..=100. Every call is synchronous and may block briefly, so
+/// async callers use `spawn_blocking`. Implementations never panic.
+pub trait AudioControl: Send + Sync {
+    fn volume(&self) -> Result<u8, AudioError>;
+    fn set_volume(&self, v: u8) -> Result<(), AudioError>;
+    fn muted(&self) -> Result<bool, AudioError>;
+    fn set_muted(&self, m: bool) -> Result<(), AudioError>;
+    fn mic_muted(&self) -> Result<bool, AudioError>;
+    fn set_mic_muted(&self, m: bool) -> Result<(), AudioError>;
+}
+
+// ------------------------------------------------------------ real backend
+
+/// The machine's real default speaker and microphone.
+pub struct SystemAudio {
+    #[cfg(any(windows, target_os = "macos"))]
+    inner: backend::Backend,
+}
+
+impl SystemAudio {
+    pub fn new() -> Self {
+        Self {
+            #[cfg(any(windows, target_os = "macos"))]
+            inner: backend::Backend::new(),
+        }
+    }
+}
+
+impl Default for SystemAudio {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+#[cfg(any(windows, target_os = "macos"))]
+impl AudioControl for SystemAudio {
+    fn volume(&self) -> Result<u8, AudioError> {
+        self.inner.volume()
+    }
+    fn set_volume(&self, v: u8) -> Result<(), AudioError> {
+        self.inner.set_volume(v.min(100))
+    }
+    fn muted(&self) -> Result<bool, AudioError> {
+        self.inner.muted()
+    }
+    fn set_muted(&self, m: bool) -> Result<(), AudioError> {
+        self.inner.set_muted(m)
+    }
+    fn mic_muted(&self) -> Result<bool, AudioError> {
+        self.inner.mic_muted()
+    }
+    fn set_mic_muted(&self, m: bool) -> Result<(), AudioError> {
+        self.inner.set_mic_muted(m)
+    }
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
+impl AudioControl for SystemAudio {
+    fn volume(&self) -> Result<u8, AudioError> {
+        Err(AudioError::Unsupported)
+    }
+    fn set_volume(&self, _: u8) -> Result<(), AudioError> {
+        Err(AudioError::Unsupported)
+    }
+    fn muted(&self) -> Result<bool, AudioError> {
+        Err(AudioError::Unsupported)
+    }
+    fn set_muted(&self, _: bool) -> Result<(), AudioError> {
+        Err(AudioError::Unsupported)
+    }
+    fn mic_muted(&self) -> Result<bool, AudioError> {
+        Err(AudioError::Unsupported)
+    }
+    fn set_mic_muted(&self, _: bool) -> Result<(), AudioError> {
+        Err(AudioError::Unsupported)
+    }
+}
+
+// ------------------------------------------------------------------- fake
+
+struct FakeState {
+    volume: u8,
+    muted: bool,
+    mic_muted: bool,
+    error: Option<AudioError>,
+}
+
+/// In-memory [`AudioControl`] for tests. Starts at volume 50, nothing muted.
+/// While an error is set, every call fails and the state stays untouched.
+pub struct FakeAudio {
+    state: Mutex<FakeState>,
+}
+
+impl FakeAudio {
+    pub fn new() -> Self {
+        Self {
+            state: Mutex::new(FakeState {
+                volume: 50,
+                muted: false,
+                mic_muted: false,
+                error: None,
+            }),
+        }
+    }
+
+    /// `true` makes every call fail with `Backend("fake failure")`.
+    pub fn set_fail(&self, fail: bool) {
+        self.set_error(fail.then(|| AudioError::Backend("fake failure".into())));
+    }
+
+    /// Makes every call fail with this error, or works again for `None`.
+    pub fn set_error(&self, error: Option<AudioError>) {
+        self.lock().error = error;
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, FakeState> {
+        self.state.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn read<T>(&self, f: impl FnOnce(&FakeState) -> T) -> Result<T, AudioError> {
+        let s = self.lock();
+        match &s.error {
+            Some(e) => Err(e.clone()),
+            None => Ok(f(&s)),
+        }
+    }
+
+    fn write(&self, f: impl FnOnce(&mut FakeState)) -> Result<(), AudioError> {
+        let mut s = self.lock();
+        match &s.error {
+            Some(e) => Err(e.clone()),
+            None => {
+                f(&mut s);
+                Ok(())
+            }
+        }
+    }
+}
+
+impl Default for FakeAudio {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl AudioControl for FakeAudio {
+    fn volume(&self) -> Result<u8, AudioError> {
+        self.read(|s| s.volume)
+    }
+    fn set_volume(&self, v: u8) -> Result<(), AudioError> {
+        self.write(|s| s.volume = v.min(100))
+    }
+    fn muted(&self) -> Result<bool, AudioError> {
+        self.read(|s| s.muted)
+    }
+    fn set_muted(&self, m: bool) -> Result<(), AudioError> {
+        self.write(|s| s.muted = m)
+    }
+    fn mic_muted(&self) -> Result<bool, AudioError> {
+        self.read(|s| s.mic_muted)
+    }
+    fn set_mic_muted(&self, m: bool) -> Result<(), AudioError> {
+        self.write(|s| s.mic_muted = m)
+    }
+}
+
+// ---------------------------------------------------------------- helpers
+
+/// Core Audio scalar (0.0..=1.0) to percent, rounded; out-of-range and NaN
+/// are clamped.
+#[cfg_attr(not(any(windows, test)), allow(dead_code))]
+fn scalar_to_percent(s: f32) -> u8 {
+    if s.is_nan() {
+        return 0;
+    }
+    (s.clamp(0.0, 1.0) * 100.0).round() as u8
+}
+
+#[cfg_attr(not(any(windows, test)), allow(dead_code))]
+fn percent_to_scalar(p: u8) -> f32 {
+    f32::from(p.min(100)) / 100.0
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn scalar_percent_conversion_rounds_and_clamps() {
+        assert_eq!(scalar_to_percent(0.0), 0);
+        assert_eq!(scalar_to_percent(0.495), 50);
+        assert_eq!(scalar_to_percent(0.994), 99);
+        assert_eq!(scalar_to_percent(1.0), 100);
+        assert_eq!(scalar_to_percent(1.7), 100);
+        assert_eq!(scalar_to_percent(-0.2), 0);
+        assert_eq!(scalar_to_percent(f32::NAN), 0);
+        for p in 0..=100u8 {
+            assert_eq!(scalar_to_percent(percent_to_scalar(p)), p);
+        }
+        assert_eq!(percent_to_scalar(200), 1.0);
+    }
+}
