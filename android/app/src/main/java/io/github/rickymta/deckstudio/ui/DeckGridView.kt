@@ -68,6 +68,7 @@ class DeckGridView(context: Context) : View(context) {
             invalidate()
             if (slider.isOpen()) scheduleTick()
         },
+        touchSlop = android.view.ViewConfiguration.get(context).scaledTouchSlop.toFloat(),
     )
     private var tickScheduled = false
     private val tick = Runnable {
@@ -91,6 +92,13 @@ class DeckGridView(context: Context) : View(context) {
     fun applyState(m: State) {
         val l = layout ?: return
         layout = StateMerge.apply(l, m, slider::acceptRemote)
+        val open = slider.openId
+        if (open != null) {
+            val s = m.buttons.firstOrNull { it.id == open }
+            if (s != null) {
+                if (s.unavailable) slider.close() else s.level?.let { slider.remoteLevel(open, it) }
+            }
+        }
         invalidate()
     }
 
@@ -99,7 +107,12 @@ class DeckGridView(context: Context) : View(context) {
         // Other page or other buttons: touches on the old one are cancelled (not released, which
         // would run the action) and still carry the old pageId because `layout` is replaced after.
         if (LayoutChange.requiresCancel(layout, m)) tracker.cancelAllForLayoutChange()
-        layout = m
+        // A level the finger owns (dragging or just released) is not overwritten by the new layout.
+        val old = layout
+        layout = if (old == null) m else m.copy(buttons = m.buttons.map { b ->
+            val prev = old.buttons.firstOrNull { it.id == b.id }
+            if (prev != null && !slider.acceptRemote(b.id)) b.copy(level = prev.level) else b
+        })
         rebuildGeometry()
         invalidate()
     }
@@ -169,17 +182,15 @@ class DeckGridView(context: Context) : View(context) {
         // and that touch presses nothing.
         if (slider.down(pid, x, y) == SliderController.Down.CONSUMED) return
         val b = buttonAt(x, y)
-        if (b == null || b.unavailable) {
-            tracker.down(pid, null)
-            return
+        when (TouchRouting.routeDown(b)) {
+            TouchRouting.Route.NONE -> tracker.down(pid, null)
+            TouchRouting.Route.SLIDER -> {
+                val g = geometry ?: return
+                slider.open(b!!.id, g.rowBox(b.slot), b.level ?: 0, pid, x) // a tap only opens
+                performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+            }
+            TouchRouting.Route.PRESS -> tracker.down(pid, b!!.id)
         }
-        if (b.mode == "slider") {
-            val g = geometry ?: return
-            slider.open(b.id, g.rowBox(b.slot), b.level ?: 0, pid) // a tap only opens
-            performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
-            return
-        }
-        tracker.down(pid, b.id)
     }
 
     override fun onDetachedFromWindow() {

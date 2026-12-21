@@ -81,6 +81,7 @@ class DeckConnectionTest {
         override fun onClosed(reason: String) { events.add("closed:$reason") }
         override fun onStats(m: Stats) { events.add("stats:${m.cpu.name}:${m.gpu}") }
         override fun onAgenda(m: Agenda) { events.add("agenda:${m.todos.size}") }
+        override fun onState(m: io.github.rickymta.deckstudio.protocol.State) { events.add("state:${m.buttons.size}") }
         override fun onIcon(m: io.github.rickymta.deckstudio.protocol.Icon) { events.add("icon:${m.hash}:${m.png}") }
     }
 
@@ -255,6 +256,15 @@ class DeckConnectionTest {
         assertTrue(conn!!.setLevel("vol", null, 7))
         assertEquals(fixtureCompact("client.setLevel.json"), String(nextAgentSaw() as ByteArray))
         assertEquals("""{"type":"setLevel","buttonId":"vol","value":7}""", String(nextAgentSaw() as ByteArray))
+    }
+
+    @Test fun state_reaches_listener() {
+        startPaired()
+        nextAgentSaw(); nextAgentSaw()
+        assertEquals("welcome:DESKTOP-DEV", nextEvent())
+        assertEquals("layout:0", nextEvent())
+        agentSocket!!.send(sealS2c(fixture("server.state.json")))
+        assertEquals("state:3", nextEvent())
     }
 
     @Test fun icon_reaches_listener() {

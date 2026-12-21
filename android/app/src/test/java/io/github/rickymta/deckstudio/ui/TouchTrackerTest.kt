@@ -94,6 +94,7 @@ class TouchTrackerTest {
             now = { now },
             send = { id, v -> sent += "$id=$v" },
             onChange = { changes++ },
+            touchSlop = 8f,
         )
         val row = Box(10f, 100f, 210f, 150f) // 200 px wide, valueAt(x) = (x-10)/2 %
     }
@@ -108,6 +109,37 @@ class TouchTrackerTest {
         r.c.up(0)
         assertFalse(r.c.dragging())
         assertEquals(listOf("vol=50"), r.sent) // move to x=110 -> 50
+    }
+
+    @Test fun openingFingerIgnoresMovesWithinTouchSlop() {
+        val r = Rig()
+        r.c.open("vol", r.row, 50, pointer = 0, x = 100f)
+        r.c.move(0, 101f, 120f); r.c.move(0, 98f, 120f)
+        assertEquals(emptyList<String>(), r.sent)
+        r.c.move(0, 120f, 120f) // > 8 px away
+        assertEquals(listOf("vol=55"), r.sent)
+    }
+
+    @Test fun routeDownUnavailableTapStillPressesUnavailableSliderDoesNothing() {
+        fun b(mode: String, un: Boolean) = io.github.rickymta.deckstudio.protocol.ButtonView("a", 0, "a", bg = "#000", fg = "#fff", mode = mode, unavailable = un)
+        assertEquals(TouchRouting.Route.PRESS, TouchRouting.routeDown(b("tap", true)))
+        assertEquals(TouchRouting.Route.PRESS, TouchRouting.routeDown(b("hold", true)))
+        assertEquals(TouchRouting.Route.NONE, TouchRouting.routeDown(b("slider", true)))
+        assertEquals(TouchRouting.Route.SLIDER, TouchRouting.routeDown(b("slider", false)))
+        assertEquals(TouchRouting.Route.NONE, TouchRouting.routeDown(null))
+    }
+
+    @Test fun remoteLevelRefreshesOpenOverlayOnlyWhenAccepted() {
+        val r = Rig()
+        r.c.open("vol", r.row, 50, pointer = 0, x = 100f)
+        r.c.remoteLevel("vol", 20)
+        assertEquals(50, r.c.level)  // finger down
+        r.c.up(0)
+        r.c.remoteLevel("vol", 20)
+        assertEquals(50, r.c.level)  // grace
+        r.now += 1500
+        r.c.remoteLevel("vol", 20)
+        assertEquals(20, r.c.level)
     }
 
     @Test fun tapWithoutMoveOnlyOpens() {

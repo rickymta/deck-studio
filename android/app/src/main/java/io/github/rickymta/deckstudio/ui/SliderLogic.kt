@@ -1,5 +1,7 @@
 package io.github.rickymta.deckstudio.ui
 
+import io.github.rickymta.deckstudio.protocol.ButtonView
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /** Pure slider logic: value mapping, 20 Hz throttle, "no snapping back" hold. Clock injected. */
@@ -60,6 +62,18 @@ object SliderLogic {
     }
 }
 
+/** Where a finger-down on a grid cell goes. */
+object TouchRouting {
+    enum class Route { SLIDER, PRESS, NONE }
+
+    /** An unavailable slider never opens; every other button presses (the agent decides). */
+    fun routeDown(b: ButtonView?): Route = when {
+        b == null -> Route.NONE
+        b.mode == "slider" -> if (b.unavailable) Route.NONE else Route.SLIDER
+        else -> Route.PRESS
+    }
+}
+
 /**
  * State of the slider overlay: which slider row is open, the finger on it, the throttle and the
  * auto-close. Pure (clock and effects injected); the View only translates geometry and draws.
@@ -69,6 +83,8 @@ class SliderController(
     private val send: (buttonId: String, value: Int) -> Unit,
     private val onChange: () -> Unit,
     private val idleCloseMs: Long = 1500,
+    private val holdGraceMs: Long = 1500,
+    private val touchSlop: Float = 0f,
 ) {
     enum class Down { NOT_OPEN, CONSUMED }
 
@@ -81,6 +97,8 @@ class SliderController(
         private set
 
     private var pointer: Int? = null
+    private var openX = 0f
+    private var slopPassed = true
     private var lastTouch = 0L
     private var throttle = SliderLogic.Throttle(50, now)
     private val holds = HashMap<String, SliderLogic.Hold>()
@@ -89,13 +107,15 @@ class SliderController(
     fun dragging() = pointer != null
 
     /** Opens the row for [id]; [pointer] is the finger that opened it (it only moves, never sets by tapping). */
-    fun open(id: String, row: Box, currentLevel: Int, pointer: Int) {
+    fun open(id: String, row: Box, currentLevel: Int, pointer: Int, x: Float = 0f) {
         close()
         openId = id
         this.row = row
         level = currentLevel
         throttle = SliderLogic.Throttle(50, now)
         beginDrag(pointer)
+        openX = x
+        slopPassed = false // the opening finger must move past the touch slop before it sets anything
         onChange()
     }
 
@@ -109,6 +129,7 @@ class SliderController(
             return Down.CONSUMED
         }
         beginDrag(pointerId)
+        slopPassed = true
         set(x)
         return Down.CONSUMED
     }
@@ -116,6 +137,10 @@ class SliderController(
     fun move(pointerId: Int, x: Float, y: Float) {
         if (pointerId != pointer || openId == null) return
         lastTouch = now()
+        if (!slopPassed) {
+            if (abs(x - openX) <= touchSlop) return
+            slopPassed = true
+        }
         set(x)
     }
 
@@ -142,6 +167,13 @@ class SliderController(
     /** A new layout arrived: send the last value (old page's id is still the layout's) and close. */
     fun layoutChanged() = close()
 
+    /** Shows the agent's level on the open overlay when the finger does not own the value. */
+    fun remoteLevel(id: String, v: Int) {
+        if (openId != id || pointer != null || !acceptRemote(id)) return
+        level = v
+        onChange()
+    }
+
     fun acceptRemote(id: String): Boolean = holds[id]?.acceptRemote() ?: true
 
     fun close() {
@@ -157,7 +189,7 @@ class SliderController(
     private fun beginDrag(p: Int) {
         pointer = p
         lastTouch = now()
-        openId?.let { holds.getOrPut(it) { SliderLogic.Hold(idleCloseMs, now) }.dragging() }
+        openId?.let { holds.getOrPut(it) { SliderLogic.Hold(holdGraceMs, now) }.dragging() }
     }
 
     private fun endDrag() {
