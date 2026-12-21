@@ -94,9 +94,18 @@
   "name": "Lock screen",
   "group": "office",
   "face": "lock",
-  "hotkey": {
-   "windows": "meta+l",
-   "macos": "ctrl+meta+q"
+  "osAction": {
+   "windows": {
+    "type": "launch",
+    "target": "rundll32.exe",
+    "args": [
+     "user32.dll,LockWorkStation"
+    ]
+   },
+   "macos": {
+    "type": "hotkey",
+    "chord": "ctrl+meta+q"
+   }
   }
  },
  {

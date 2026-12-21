@@ -12,7 +12,7 @@ use std::sync::{Arc, Mutex};
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
-use deckstudio_core::deck::{ActionDef, DeckConfig, check_http_url, current_os};
+use deckstudio_core::deck::{ActionDef, DeckConfig, Face, check_http_url, current_os};
 use deckstudio_core::deck_store::{DeckSaveError, DeckStore};
 use deckstudio_core::devices::StoreError;
 use deckstudio_core::icon_store::{IconStore, MAX_ICON_INPUT};
@@ -60,6 +60,9 @@ pub struct DeckApi {
     /// save so a save between "import" and "assign to a button" cannot delete them.
     imported_icons: Mutex<HashSet<String>>,
     imported_sounds: Mutex<HashSet<String>>,
+    /// Serialises save+clean-up and import+register, so a clean-up never works from a
+    /// stale deck and never sees a file whose import is not registered yet.
+    gate: Mutex<()>,
 }
 
 impl DeckApi {
@@ -80,6 +83,7 @@ impl DeckApi {
             sounds,
             imported_icons: Mutex::default(),
             imported_sounds: Mutex::default(),
+            gate: Mutex::new(()),
         }
     }
 
@@ -89,12 +93,16 @@ impl DeckApi {
 
     /// Validates and stores the deck, then deletes images and sounds no button uses.
     pub fn save_deck(&self, deck: DeckConfig) -> Result<(), String> {
-        let mut keep_icons = deck.image_hashes();
-        let mut keep_sounds = deck.sound_hashes();
+        let _gate = lock(&self.gate);
+        self.check_files(&deck)?;
         self.deck.save(deck).map_err(|e| match e {
             DeckSaveError::Invalid(e) => e.to_string(),
             DeckSaveError::Store(e) => format!("Cannot save the deck: {e}"),
         })?;
+        // Keep-sets come from what is stored now (not from the argument).
+        let stored = self.deck.get();
+        let mut keep_icons = stored.image_hashes();
+        let mut keep_sounds = stored.sound_hashes();
         keep_icons.extend(lock(&self.imported_icons).iter().cloned());
         keep_sounds.extend(lock(&self.imported_sounds).iter().cloned());
         // Clean-up failures must not fail a save that already succeeded.
@@ -107,9 +115,32 @@ impl DeckApi {
         Ok(())
     }
 
+    /// Rejects buttons whose sound or image file does not exist (they would silently
+    /// do nothing / draw nothing on the phone). The "Play sound" preset is a template
+    /// with an empty hash: the user must pick a file before saving.
+    fn check_files(&self, deck: &DeckConfig) -> Result<(), String> {
+        for b in deck.pages.iter().flat_map(|p| &p.buttons) {
+            if let ActionDef::Sound { hash, .. } = &b.action {
+                if hash.is_empty() {
+                    return Err(format!("button `{}`: choose a sound file", b.id));
+                }
+                if self.sound_store.path(hash).is_none() {
+                    return Err(format!("button `{}`: sound file is missing", b.id));
+                }
+            }
+            if let Face::Image { hash } = &b.face
+                && self.icons.get(hash).is_none()
+            {
+                return Err(format!("button `{}`: image is missing", b.id));
+            }
+        }
+        Ok(())
+    }
+
     /// Imports the image at `path` (picked in the UI's file dialog); returns its hash.
     pub fn import_icon(&self, path: &Path) -> Result<String, String> {
         let bytes = read_regular_file(path, MAX_ICON_INPUT)?;
+        let _gate = lock(&self.gate);
         let hash = self
             .icons
             .import(&bytes)
@@ -121,6 +152,7 @@ impl DeckApi {
     /// Imports the WAV/MP3/OGG file at `path`; returns its hash.
     pub fn import_sound(&self, path: &Path) -> Result<String, String> {
         let bytes = read_regular_file(path, MAX_SOUND_BYTES)?;
+        let _gate = lock(&self.gate);
         let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("");
         let hash = self
             .sound_store
@@ -490,6 +522,119 @@ mod tests {
         std::fs::write(&stale, b"old").unwrap();
         r.api.save_deck(deck_of(vec![])).unwrap();
         assert!(!stale.exists());
+    }
+
+    #[test]
+    fn save_deck_rejects_missing_sound_and_image_files() {
+        let r = rig();
+        let before = r.api.get_deck();
+        let snd = |h: &str| ActionDef::Sound {
+            hash: h.into(),
+            volume: 100,
+        };
+        let err = r
+            .api
+            .save_deck(deck_of(vec![button("boom", Face::None, snd(""))]))
+            .unwrap_err();
+        assert!(
+            err.contains("`boom`") && err.contains("choose a sound file"),
+            "{err}"
+        );
+        let err = r
+            .api
+            .save_deck(deck_of(vec![button(
+                "boom",
+                Face::None,
+                snd("0123456789abcdef"),
+            )]))
+            .unwrap_err();
+        assert!(
+            err.contains("`boom`") && err.contains("sound file is missing"),
+            "{err}"
+        );
+        let err = r
+            .api
+            .save_deck(deck_of(vec![button(
+                "pic",
+                Face::Image {
+                    hash: "0123456789abcdef".into(),
+                },
+                text("x"),
+            )]))
+            .unwrap_err();
+        assert!(
+            err.contains("`pic`") && err.contains("image is missing"),
+            "{err}"
+        );
+        assert_eq!(r.api.get_deck(), before);
+
+        // Existing files (imported sound, imported image, builtin image) are accepted.
+        let sound = r.api.import_sound(&wav_file(&r.dir, "b.wav")).unwrap();
+        let img = r.api.import_icon(&png_file(&r.dir, "a.png", 5)).unwrap();
+        let builtin = r.api.icons.builtin_hash("copy").unwrap();
+        let mut b2 = button("b2", Face::Image { hash: builtin }, text("x"));
+        b2.slot = 2;
+        r.api
+            .save_deck(deck_of(vec![
+                button("s", Face::Image { hash: img }, snd(&sound)),
+                b2,
+            ]))
+            .unwrap();
+    }
+
+    #[test]
+    fn concurrent_saves_never_delete_files_the_stored_deck_uses() {
+        let r = Arc::new(rig());
+        let img = r.api.import_icon(&png_file(&r.dir, "a.png", 7)).unwrap();
+        // As in a later session: the import is no longer protected by the pending set.
+        r.api.imported_icons.lock().unwrap().clear();
+        let with = deck_of(vec![button(
+            "p",
+            Face::Image { hash: img.clone() },
+            text("x"),
+        )]);
+        let without = deck_of(vec![]);
+        for _ in 0..150 {
+            let handles: Vec<_> = [with.clone(), without.clone(), with.clone(), without.clone()]
+                .into_iter()
+                .map(|d| {
+                    let r = r.clone();
+                    std::thread::spawn(move || {
+                        let _ = r.api.save_deck(d);
+                    })
+                })
+                .collect();
+            for h in handles {
+                h.join().unwrap();
+            }
+            if r.api.get_deck().image_hashes().contains(&img) {
+                assert!(r.api.icon_data(&img).is_ok(), "stored deck lost its icon");
+            } else {
+                // Re-create it for the next round (re-import is idempotent by hash).
+                let again = r.api.import_icon(&r.dir.join("a.png")).unwrap();
+                assert_eq!(again, img);
+                r.api.imported_icons.lock().unwrap().clear();
+            }
+        }
+    }
+
+    #[test]
+    fn an_import_racing_a_save_is_never_collected() {
+        let r = Arc::new(rig());
+        let saver = {
+            let r = r.clone();
+            std::thread::spawn(move || {
+                for _ in 0..300 {
+                    r.api.save_deck(deck_of(vec![])).unwrap();
+                }
+            })
+        };
+        for i in 0..40u8 {
+            let path = png_file(&r.dir, &format!("i{i}.png"), i);
+            let hash = r.api.import_icon(&path).unwrap();
+            assert!(r.api.icon_data(&hash).is_ok(), "import {i} was collected");
+        }
+        saver.join().unwrap();
     }
 
     // -- imports

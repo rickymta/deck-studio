@@ -153,6 +153,20 @@ mod tests {
         }
     }
 
+    /// "Play sound" is a template: its empty hash must be filled with a real file before
+    /// the deck can be saved (`save_deck` rejects it). It is the only such preset.
+    #[test]
+    fn only_play_sound_is_an_unfinished_template() {
+        for os in ALL_OS {
+            let empty: Vec<_> = presets(os)
+                .into_iter()
+                .filter(|p| matches!(&p.action, ActionDef::Sound { hash, .. } if hash.is_empty()))
+                .map(|p| p.id)
+                .collect();
+            assert_eq!(empty, ["play-sound"], "{os:?}");
+        }
+    }
+
     #[test]
     fn presets_have_unique_ids_and_known_builtin_faces() {
         let dir = tempfile::tempdir().unwrap();
@@ -187,6 +201,14 @@ mod tests {
         assert_eq!(hotkey(&mac, "zoom-out"), "meta+-");
         assert_eq!(hotkey(&win, "screenshot"), "meta+shift+s");
         assert_eq!(hotkey(&mac, "lock-screen"), "ctrl+meta+q");
+        // Win+L cannot be synthesised (winlogon handles it): Windows calls the API instead.
+        assert_eq!(
+            get(&win, "lock-screen").action,
+            ActionDef::Launch {
+                target: "rundll32.exe".into(),
+                args: vec!["user32.dll,LockWorkStation".into()],
+            }
+        );
         assert!(matches!(
             get(&win, "open-calculator").action,
             ActionDef::Launch { ref target, .. } if target == "calc.exe"
