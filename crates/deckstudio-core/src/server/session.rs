@@ -352,6 +352,8 @@ fn handle_message(
         ClientMessage::Press { .. }
         | ClientMessage::Release { .. }
         | ClientMessage::Cancel { .. } => None,
+        // Applied by the dispatcher in a later task; ignored until then.
+        ClientMessage::SetLevel { .. } => None,
         ClientMessage::IconGet { hash } => Some(match state.icons.get(&hash) {
             Some(png) => ServerMessage::Icon {
                 hash,

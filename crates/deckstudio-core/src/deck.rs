@@ -550,6 +550,7 @@ impl DeckConfig {
             mode: b.mode,
             on: false,
             unavailable: false,
+            level: None,
         };
         let mut buttons: Vec<ButtonView> = Vec::with_capacity(page.buttons.len() + 1);
         if page.parent.is_some() {

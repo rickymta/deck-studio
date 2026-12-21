@@ -69,6 +69,13 @@ pub enum ClientMessage {
         id: String,
         done: bool,
     },
+    /// Slider moved: `value` is 0-100. A stale `page_id` makes the agent ignore it.
+    SetLevel {
+        button_id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        page_id: Option<String>,
+        value: u8,
+    },
 }
 
 /// Messages sent by the agent.
@@ -108,6 +115,10 @@ pub enum ServerMessage {
     Pong {
         t: u64,
     },
+    /// Live state of buttons whose state changed (only the changed ones).
+    State {
+        buttons: Vec<ButtonState>,
+    },
     /// Answer to `iconGet`: `png` is base64url (no padding).
     Icon {
         hash: String,
@@ -145,6 +156,27 @@ pub struct ButtonView {
     /// Reserved for wave B (action cannot run right now).
     #[serde(default)]
     pub unavailable: bool,
+    /// Slider position 0-100 (slider buttons only).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub level: Option<u8>,
+}
+
+/// Live state of one button, sent in `state`. `face`/`bg`/`label` are the
+/// "on" look and only present while the button is on.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ButtonState {
+    pub id: String,
+    pub on: bool,
+    pub unavailable: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub level: Option<u8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub face: Option<FaceView>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bg: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
 }
 
 /// What a button shows besides its label.
@@ -166,6 +198,7 @@ pub enum FaceView {
 pub enum ButtonMode {
     Tap,
     Hold,
+    Slider,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]

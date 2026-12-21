@@ -31,7 +31,7 @@ fn every_fixture_round_trips() {
         assert_eq!(again, original, "{name}");
         seen += 1;
     }
-    assert_eq!(seen, 24);
+    assert_eq!(seen, 26);
 }
 
 #[test]
@@ -123,4 +123,68 @@ fn layout_button_without_face_defaults() {
     let b: deckstudio_core::protocol::ButtonView = serde_json::from_str(json).unwrap();
     assert_eq!(b.face, deckstudio_core::protocol::FaceView::None);
     assert!(!b.on && !b.unavailable);
+}
+
+#[test]
+fn state_round_trips_with_optional_fields_omitted() {
+    use deckstudio_core::protocol::ButtonState;
+    let m = ServerMessage::State {
+        buttons: vec![ButtonState {
+            id: "rec".into(),
+            on: true,
+            unavailable: false,
+            level: None,
+            face: None,
+            bg: None,
+            label: None,
+        }],
+    };
+    let v = serde_json::to_value(&m).unwrap();
+    assert_eq!(
+        v,
+        serde_json::json!({"type":"state","buttons":[{"id":"rec","on":true,"unavailable":false}]})
+    );
+    assert_eq!(serde_json::from_value::<ServerMessage>(v).unwrap(), m);
+}
+
+#[test]
+fn set_level_decodes_with_and_without_page_id() {
+    let m: ClientMessage =
+        serde_json::from_str(r#"{"type":"setLevel","buttonId":"vol","value":42}"#).unwrap();
+    assert_eq!(
+        m,
+        ClientMessage::SetLevel {
+            button_id: "vol".into(),
+            page_id: None,
+            value: 42
+        }
+    );
+    let m: ClientMessage =
+        serde_json::from_str(r#"{"type":"setLevel","buttonId":"vol","pageId":"main","value":7}"#)
+            .unwrap();
+    assert_eq!(
+        m,
+        ClientMessage::SetLevel {
+            button_id: "vol".into(),
+            page_id: Some("main".into()),
+            value: 7
+        }
+    );
+}
+
+#[test]
+fn slider_mode_serialises_as_slider() {
+    assert_eq!(serde_json::to_value(ButtonMode::Slider).unwrap(), "slider");
+    assert_eq!(
+        serde_json::from_str::<ButtonMode>("\"slider\"").unwrap(),
+        ButtonMode::Slider
+    );
+}
+
+#[test]
+fn button_view_level_defaults_to_none() {
+    let json = r##"{"id":"a","slot":0,"label":"A","bg":"#000000","fg":"#FFFFFF","mode":"tap"}"##;
+    let b: deckstudio_core::protocol::ButtonView = serde_json::from_str(json).unwrap();
+    assert_eq!(b.level, None);
+    assert!(!serde_json::to_string(&b).unwrap().contains("level"));
 }
