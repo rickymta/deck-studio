@@ -9,16 +9,18 @@ const KINDS: ['slides'] = ['slides']
 export default function SlideOrder() {
   const [slides, setSlides] = useState<SlideSetting[]>([])
   const [failure, setFailure] = useState<string | null>(null)
+  const [loadError, setLoadError] = useState<string | null>(null)
+  const [liveError, setLiveError] = useState<string | null>(null)
 
   const load = useCallback(() => {
     invoke<SlideSetting[]>('get_slides')
       .then((next) => {
         setSlides(next)
-        setFailure(null)
+        setLoadError(null)
       })
-      .catch((e: unknown) => setFailure(String(e)))
+      .catch((e: unknown) => setLoadError(String(e)))
   }, [])
-  useDashboardChanged(KINDS, load, setFailure)
+  useDashboardChanged(KINDS, load, setLiveError)
 
   const save = (next: SlideSetting[]) => {
     invoke('set_slides', { slides: next })
@@ -44,6 +46,8 @@ export default function SlideOrder() {
     <section className="mt-8">
       <h2 className="text-sm uppercase tracking-wide text-zinc-400">Phone slides</h2>
       <Alert message={failure} />
+      <Alert message={loadError} />
+      <Alert message={liveError} />
       <ul className="mt-2 divide-y divide-zinc-800">
         {slides.map((slide, i) => (
           <li key={slide.id} className="flex items-center gap-3 py-2">

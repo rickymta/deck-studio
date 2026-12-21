@@ -21,6 +21,8 @@ export default function PlacePicker() {
   const [query, setQuery] = useState('')
   const [results, setResults] = useState<PlaceView[]>([])
   const [failure, setFailure] = useState<string | null>(null)
+  const [loadError, setLoadError] = useState<string | null>(null)
+  const [liveError, setLiveError] = useState<string | null>(null)
 
   const load = useCallback(() => {
     Promise.all([
@@ -30,11 +32,11 @@ export default function PlacePicker() {
       .then(([p, w]) => {
         setPlace(p)
         setWeather(w)
-        setFailure(null)
+        setLoadError(null)
       })
-      .catch((e: unknown) => setFailure(String(e)))
+      .catch((e: unknown) => setLoadError(String(e)))
   }, [])
-  useDashboardChanged(KINDS, load, setFailure)
+  useDashboardChanged(KINDS, load, setLiveError)
 
   useEffect(() => {
     const q = query.trim()
@@ -89,6 +91,8 @@ export default function PlacePicker() {
     <section className="mt-8">
       <h2 className="text-sm uppercase tracking-wide text-zinc-400">Weather city</h2>
       <Alert message={failure} />
+      <Alert message={loadError} />
+      <Alert message={liveError} />
       {place ? (
         <div className="mt-2 flex items-center gap-3">
           <div className="flex-1">

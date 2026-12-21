@@ -18,6 +18,8 @@ interface Draft {
 export default function TodoEditor() {
   const [todos, setTodos] = useState<Todo[]>([])
   const [failure, setFailure] = useState<string | null>(null)
+  const [loadError, setLoadError] = useState<string | null>(null)
+  const [liveError, setLiveError] = useState<string | null>(null)
   const [draft, setDraft] = useState<Draft>({ title: '', note: '', due: '' })
   const [editing, setEditing] = useState<{ id: string; draft: Draft } | null>(null)
   const [busy, setBusy] = useState(false)
@@ -27,11 +29,11 @@ export default function TodoEditor() {
     invoke<Todo[]>('list_todos')
       .then((next) => {
         setTodos(next)
-        setFailure(null)
+        setLoadError(null)
       })
-      .catch((e: unknown) => setFailure(String(e)))
+      .catch((e: unknown) => setLoadError(String(e)))
   }, [])
-  useDashboardChanged(KINDS, load, setFailure)
+  useDashboardChanged(KINDS, load, setLiveError)
 
   const run = (p: Promise<unknown>, after?: () => void) =>
     p
@@ -104,6 +106,8 @@ export default function TodoEditor() {
     <section className="mt-8">
       <h2 className="text-sm uppercase tracking-wide text-zinc-400">To-dos</h2>
       <Alert message={failure} />
+      <Alert message={loadError} />
+      <Alert message={liveError} />
       <form
         className="mt-2 space-y-2"
         onSubmit={(e) => {
