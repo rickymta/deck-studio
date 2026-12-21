@@ -8,6 +8,7 @@ pub mod devices;
 pub mod discovery;
 pub mod dispatcher;
 pub mod history;
+pub mod icon_store;
 pub mod input;
 pub mod keys;
 pub mod layout;
