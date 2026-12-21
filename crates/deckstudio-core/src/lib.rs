@@ -2,6 +2,7 @@
 
 pub mod crypto;
 pub mod devices;
+pub mod discovery;
 pub mod dispatcher;
 pub mod input;
 pub mod keys;

@@ -17,6 +17,7 @@ base64.workspace = true
 futures-util.workspace = true
 hkdf.workspace = true
 hmac.workspace = true
+mdns-sd.workspace = true
 rand.workspace = true
 serde.workspace = true
 serde_json.workspace = true
