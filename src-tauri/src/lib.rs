@@ -21,6 +21,7 @@ use serde::Serialize;
 use tauri::{Emitter, Manager, State};
 use tokio::sync::broadcast::error::RecvError;
 
+mod alerts_task;
 mod dashboard_cmd;
 mod deck_cmd;
 mod pairing_cmd;
@@ -317,6 +318,14 @@ pub fn run() {
                     forward_deck_events(app.handle().clone(), &state);
                     forward_dashboard_events(app.handle().clone(), &state);
                     sampler::spawn(state.clone());
+                    match dirs::config_dir() {
+                        Some(dir) => alerts_task::spawn(
+                            app.handle().clone(),
+                            state.clone(),
+                            dir.join("DeckStudio"),
+                        ),
+                        None => tracing::error!("alerts disabled, no configuration folder"),
+                    }
                     match deckstudio_weather::build_client() {
                         Ok(client) => {
                             weather_task::spawn(
@@ -350,6 +359,7 @@ pub fn run() {
             Ok(())
         })
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_autostart::init(
             tauri_plugin_autostart::MacosLauncher::LaunchAgent,
             None,
@@ -381,6 +391,8 @@ pub fn run() {
             dashboard_cmd::reorder_todos,
             dashboard_cmd::get_slides,
             dashboard_cmd::set_slides,
+            alerts_task::get_alerts,
+            alerts_task::set_alerts,
             deck_cmd::get_deck,
             deck_cmd::save_deck,
             deck_cmd::import_icon,
