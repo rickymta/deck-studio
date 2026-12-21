@@ -56,6 +56,12 @@ class AgendaLogicTest {
         assertNull(AgendaLogic.dueLabel("garbage"))
     }
 
+    @Test fun dueLabelWithTime() {
+        assertEquals("Due 23/12 14:30", AgendaLogic.dueLabel("2026-12-23", "14:30"))
+        assertEquals("Due 23/12", AgendaLogic.dueLabel("2026-12-23", null))
+        assertNull(AgendaLogic.dueLabel(null, "14:30"))
+    }
+
     @Test fun dayOfWeekOfIsoDate() {
         assertEquals(java.util.Calendar.MONDAY, AgendaLogic.dayOfWeek("2026-12-21"))
         assertEquals(java.util.Calendar.TUESDAY, AgendaLogic.dayOfWeek("2026-12-22"))
