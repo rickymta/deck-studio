@@ -21,10 +21,33 @@ class AgentSession(private val store: AgentStore, private var pending: PairingUr
         data object WrongAgent : WelcomeResult
     }
 
-    /** Address to dial: the QR's while pairing, otherwise the saved one. Null if nothing known. */
+    /** mDNS result not yet proven by a `welcome`; dialed once, never written to the store directly. */
+    private var candidate: Pair<String, Int>? = null
+
+    /** The candidate being dialed right now; persisted only if the agent welcomes us there. */
+    private var dialed: Pair<String, Int>? = null
+
+    /** A LAN peer can advertise any agent id, so a discovered address is only a dial hint. */
     @Synchronized
-    fun address(): Pair<String, Int>? =
-        pending?.let { it.host to it.port } ?: store.load()?.let { it.host to it.port }
+    fun offerCandidate(host: String, port: Int) {
+        candidate = host to port
+    }
+
+    /**
+     * Address to dial: the QR's while pairing, else a discovered candidate (used for this one
+     * attempt), else the saved one. Null if nothing known.
+     */
+    @Synchronized
+    fun address(): Pair<String, Int>? {
+        dialed = null
+        pending?.let { return it.host to it.port }
+        candidate?.let {
+            candidate = null
+            dialed = it
+            return it
+        }
+        return store.load()?.let { it.host to it.port }
+    }
 
     /**
      * The pairing secret is handed out at most once: whatever happens to that attempt (success,
@@ -55,7 +78,14 @@ class AgentSession(private val store: AgentStore, private var pending: PairingUr
     fun onWelcome(agentId: String, agentName: String): WelcomeResult {
         val saved = store.load() ?: return WelcomeResult.WrongAgent
         if (saved.agentId != agentId) return WelcomeResult.WrongAgent
-        if (saved.agentName != agentName) store.save(saved.copy(agentName = agentName))
+        val address = dialed
+        dialed = null
+        var updated = saved
+        if (updated.agentName != agentName) updated = updated.copy(agentName = agentName)
+        if (address != null && address != (saved.host to saved.port)) {
+            updated = updated.copy(host = address.first, port = address.second)
+        }
+        if (updated != saved) store.save(updated)
         return WelcomeResult.Ok
     }
 }

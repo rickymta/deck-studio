@@ -124,4 +124,39 @@ class AgentStoreTest {
         assertEquals(AgentSession.PairResult.WrongAgent, s.onPaired("AGENT", ByteArray(32)))
         assertNull(store.load())
     }
+
+    // ---- discovered address is only a candidate until the agent proves itself ----
+    @Test fun candidateIsDialedButNotPersistedUntilWelcome() {
+        val store = MemoryAgentStore()
+        store.save(agent("A", host = "1.1.1.1"))
+        val s = AgentSession(store, null)
+        s.offerCandidate("9.9.9.9", 9000)
+        assertEquals("9.9.9.9" to 9000, s.address())
+        assertEquals("1.1.1.1", store.load()!!.host) // nothing written yet
+        assertEquals(AgentSession.WelcomeResult.Ok, s.onWelcome("A", "PC"))
+        assertEquals("9.9.9.9", store.load()!!.host)
+        assertEquals(9000, store.load()!!.port)
+        assertArrayEquals(ByteArray(32) { 9 }, store.load()!!.token)
+    }
+
+    @Test fun candidateIsDroppedWhenTheAttemptFailsWithoutWelcome() {
+        val store = MemoryAgentStore()
+        store.save(agent("A", host = "1.1.1.1"))
+        val s = AgentSession(store, null)
+        s.offerCandidate("9.9.9.9", 9000)
+        assertEquals("9.9.9.9" to 9000, s.address())
+        // connection failed / rejected: the next dial falls back to the saved address
+        assertEquals("1.1.1.1" to 8787, s.address())
+        assertEquals("1.1.1.1", store.load()!!.host)
+    }
+
+    @Test fun welcomeFromWrongAgentOnCandidateDoesNotPersistIt() {
+        val store = MemoryAgentStore()
+        store.save(agent("A", host = "1.1.1.1"))
+        val s = AgentSession(store, null)
+        s.offerCandidate("9.9.9.9", 9000)
+        s.address()
+        assertEquals(AgentSession.WelcomeResult.WrongAgent, s.onWelcome("EVIL", "x"))
+        assertEquals("1.1.1.1", store.load()!!.host)
+    }
 }

@@ -144,7 +144,7 @@ class DeckActivity : Activity() {
             scheduler,
             finder,
             agent = { store.load()?.let { it.agentId to (it.host to it.port) } },
-            updateAddress = { h, p -> store.updateAddress(h, p) },
+            candidate = { h, p -> session.offerCandidate(h, p) },
             dial = { if (!destroyed && !paused && !terminal) connect() },
             onWaiting = { showOverlay(getString(R.string.reconnecting, it), null, true) },
         )
@@ -329,10 +329,9 @@ class DeckActivity : Activity() {
         when (action) {
             Action.PairAgain -> {
                 actionBtn.setText(R.string.pair_again)
-                actionBtn.setOnClickListener {
-                    store.clear()
-                    finish()
-                }
+                // Keep the stored agent: a successful re-pairing replaces it, and an attacker's
+                // "unknownDevice" must not be able to wipe a still-valid token.
+                actionBtn.setOnClickListener { finish() }
             }
             Action.ScanAgain -> {
                 actionBtn.setText(R.string.scan_again)

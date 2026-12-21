@@ -27,11 +27,11 @@ class ReconnectLoopTest {
     private val disc = FakeDiscovery()
     private val policy = ReconnectPolicy(Random(9))
     private var dials = 0
-    private var updated: Pair<String, Int>? = null
+    private var candidate: Pair<String, Int>? = null
     private val loop = ReconnectLoop(
         policy, sched, disc,
         agent = { "abc" to ("10.0.0.2" to 8787) },
-        updateAddress = { h, p -> updated = h to p },
+        candidate = { h, p -> candidate = h to p },
         dial = { dials++ },
         onWaiting = {},
     )
@@ -49,22 +49,22 @@ class ReconnectLoopTest {
         assertEquals(0, dials)
         disc.cb!!(null) // 5 s timeout, nothing found
         assertEquals(1, dials)
-        assertNull(updated)
+        assertNull(candidate)
     }
 
     @Test
-    fun foundAtNewAddressUpdatesThenDials() {
+    fun foundAtNewAddressOnlyOffersACandidateThenDials() {
         failTwice()
         disc.cb!!(FoundService("10.0.0.9", 9000, mapOf("id" to "abc", "v" to "2")))
-        assertEquals("10.0.0.9" to 9000, updated)
+        assertEquals("10.0.0.9" to 9000, candidate)
         assertEquals(1, dials)
     }
 
     @Test
-    fun foundAtSameAddressDoesNotUpdate() {
+    fun foundAtSameAddressOffersNoCandidate() {
         failTwice()
         disc.cb!!(FoundService("10.0.0.2", 8787, mapOf("id" to "abc", "v" to "2")))
-        assertNull(updated)
+        assertNull(candidate)
         assertEquals(1, dials)
     }
 
