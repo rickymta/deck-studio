@@ -1,0 +1,20 @@
+[package]
+name = "deckstudio-sound"
+description = "DeckStudio sound store and per-button sound player"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+rodio = { workspace = true }
+sha2.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
