@@ -292,16 +292,22 @@ impl Dispatcher {
         if live_view(&button, &self.hub.snapshot()).unavailable {
             return Ok(());
         }
+        let value = value.min(100);
         self.audio
-            .set_volume(value.min(100))
-            .map_err(|e| DispatchError::System(e.to_string()))?;
-        self.publish_audio();
+            .set_volume(value)
+            .map_err(|e| self.audio_err(&e))?;
+        // No read-back: a drag sends many of these. The watcher corrects any drift.
+        let mut audio = self.hub.snapshot().audio;
+        audio.volume = value;
+        self.hub.update_audio(audio);
         Ok(())
     }
 
     /// Runs a `system` action: toggles are computed from the value read right now.
     fn run_system(&self, op: SystemOp) -> Result<(), DispatchError> {
-        let fail = |e: deckstudio_audio::AudioError| DispatchError::System(e.to_string());
+        // Two phones pressing mute at once may both read the same value and both set the
+        // opposite one: the result is a single toggle, which is benign.
+        let fail = |e: deckstudio_audio::AudioError| self.audio_err(&e);
         match op {
             SystemOp::Mute => {
                 let now = self.audio.muted().map_err(fail)?;
@@ -318,6 +324,18 @@ impl Dispatcher {
         Ok(())
     }
 
+    /// Turns a failed audio call into an error; a device that is gone also darkens the
+    /// audio buttons at once (a plain backend error only gets reported).
+    fn audio_err(&self, e: &deckstudio_audio::AudioError) -> DispatchError {
+        if matches!(
+            e,
+            deckstudio_audio::AudioError::NoDevice | deckstudio_audio::AudioError::Unsupported
+        ) {
+            self.hub.update_audio(AudioSnapshot::default());
+        }
+        DispatchError::System(e.to_string())
+    }
+
     /// Reads the audio state back and puts it in the hub at once (the watcher's next read
     /// would be up to 500 ms later). A failed read means the device is gone.
     fn publish_audio(&self) {
@@ -329,11 +347,19 @@ impl Dispatcher {
                 mic_muted: self.audio.mic_muted()?,
             })
         };
-        let snapshot = read().unwrap_or_else(|e| {
-            tracing::warn!("reading the audio state back failed: {e}");
-            AudioSnapshot::default()
-        });
-        self.hub.update_audio(snapshot);
+        match read() {
+            Ok(snapshot) => self.hub.update_audio(snapshot),
+            Err(e) => {
+                tracing::warn!("reading the audio state back failed: {e}");
+                if matches!(
+                    e,
+                    deckstudio_audio::AudioError::NoDevice
+                        | deckstudio_audio::AudioError::Unsupported
+                ) {
+                    self.hub.update_audio(AudioSnapshot::default());
+                }
+            }
+        }
     }
 
     /// Drops a press that turned out to be a swipe: a tap button runs nothing, a hold button

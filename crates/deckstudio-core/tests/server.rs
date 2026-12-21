@@ -1765,3 +1765,50 @@ async fn set_level_over_the_wire() {
     );
     sync(&mut s, 2).await;
 }
+
+#[tokio::test]
+async fn slider_drag_behind_a_slow_action_is_coalesced() {
+    use deckstudio_core::deck::{ActionDef, SystemOp};
+    use deckstudio_core::protocol::ButtonMode;
+    let rig = Rig::with_deck(deck_with(vec![
+        support::rig::button("ptt", 0, ButtonMode::Hold, support::rig::hotkey("f13")),
+        support::rig::button(
+            "vol",
+            1,
+            ButtonMode::Slider,
+            ActionDef::System {
+                op: SystemOp::Volume,
+            },
+        ),
+    ]));
+    rig.hub.update_audio(deckstudio_core::live::AudioSnapshot {
+        available: true,
+        volume: 50,
+        muted: false,
+        mic_muted: false,
+    });
+    let gated = Arc::new(GatedBackend::new(rig.backend.clone()));
+    let h = start_rig(
+        Arc::new(DeviceStore::in_memory()),
+        rig,
+        gated.clone(),
+        |s| s,
+    )
+    .await;
+    let (_, mut s) = h.login("dev1").await;
+    s.send(&press("ptt")).await; // blocks in the gate
+    eventually_long(|| gated.entered.load(Ordering::SeqCst)).await;
+    // Far more than the 64-message queue: coalesced into one, the session stays open.
+    for v in 1..=100u8 {
+        s.send(&set_level("vol", v)).await;
+    }
+    sync(&mut s, 1).await;
+    assert_eq!(
+        h.rig.audio.last_set_volume(),
+        None,
+        "nothing runs behind the gate"
+    );
+    gated.open();
+    eventually_long(|| h.rig.audio.last_set_volume() == Some(100)).await;
+    sync(&mut s, 2).await;
+}

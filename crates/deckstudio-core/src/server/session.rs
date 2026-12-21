@@ -113,6 +113,8 @@ pub(super) async fn session_loop<I, O>(
                         // Strict order per session: one action at a time, the rest wait.
                         if flight.is_none() {
                             flight = Some(start_input(state, session, msg));
+                        } else if coalesce_level(&mut queue, &msg) {
+                            // Merged into the queued slider message: last value wins.
                         } else if queue.len() >= MAX_QUEUED_INPUT {
                             // Never drop a queued release silently: end the session instead
                             // (its drop releases whatever is held).
@@ -212,6 +214,32 @@ fn layout_message(state: &AgentState, session: &mut DeviceSession) -> ServerMess
 
 /// Most press/release/cancel messages kept waiting behind one slow action.
 const MAX_QUEUED_INPUT: usize = 64;
+
+/// A slider drag sends many `setLevel` and each one costs a blocking audio call: when the
+/// newest queued message is a `setLevel` for the same button, `msg` replaces its value
+/// instead of queueing (order against press/release is kept). True when merged.
+fn coalesce_level(queue: &mut VecDeque<ClientMessage>, msg: &ClientMessage) -> bool {
+    let (
+        ClientMessage::SetLevel {
+            button_id,
+            page_id,
+            value,
+        },
+        Some(ClientMessage::SetLevel {
+            button_id: last_button,
+            page_id: last_page,
+            value: last_value,
+        }),
+    ) = (msg, queue.back_mut())
+    else {
+        return false;
+    };
+    if button_id != last_button || page_id != last_page {
+        return false;
+    }
+    *last_value = *value;
+    true
+}
 
 type Outcome = std::thread::Result<Result<Nav, DispatchError>>;
 

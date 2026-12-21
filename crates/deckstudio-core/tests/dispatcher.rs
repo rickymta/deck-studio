@@ -555,25 +555,24 @@ mod live_actions {
 
     #[test]
     fn obs_buttons_map_every_op() {
-        let mut set = obs_button("scene", ObsOp::SetScene);
-        let mut mute = obs_button("mute", ObsOp::ToggleMute);
-        let mut item = obs_button("item", ObsOp::ToggleSource);
-        let stream = obs_button("stream", ObsOp::ToggleStream);
-        for (b, sc, so) in [
-            (&mut set, Some("Main:1"), None),
-            (&mut mute, None, Some("Mic/é")),
-            (&mut item, Some("Main"), Some("Cam")),
-        ] {
-            b.action = match &b.action {
-                ActionDef::Obs { op, .. } => ActionDef::Obs {
-                    op: *op,
-                    scene: sc.map(Into::into),
-                    source: so.map(Into::into),
+        let with = |id: &str, op, scene: Option<&str>, source: Option<&str>| {
+            button(
+                id,
+                0,
+                Tap,
+                ActionDef::Obs {
+                    op,
+                    scene: scene.map(Into::into),
+                    source: source.map(Into::into),
                 },
-                _ => unreachable!(),
-            };
-        }
-        let r = rig_with(vec![set, mute, item, stream]);
+            )
+        };
+        let r = rig_with(vec![
+            with("scene", ObsOp::SetScene, Some("Main:1"), None),
+            with("mute", ObsOp::ToggleMute, None, Some("Mic/é")),
+            with("item", ObsOp::ToggleSource, Some("Main"), Some("Cam")),
+            obs_button("stream", ObsOp::ToggleStream),
+        ]);
         connect(&r);
         let mut s = DeviceSession::new("p");
         for id in ["scene", "mute", "item", "stream"] {
@@ -804,6 +803,33 @@ mod live_actions {
         let mut s = DeviceSession::new("p");
         r.dispatcher.set_level(&mut s, None, "vol", 10).unwrap();
         assert_eq!(r.audio.last_set_volume(), None);
+    }
+
+    #[test]
+    fn set_level_updates_hub_without_reading_back() {
+        let r = rig_with(vec![sys("vol", SystemOp::Volume)]);
+        audio_on(&r);
+        // Reads would fail, yet the hub gets the value just set.
+        r.audio
+            .set_op_error(deckstudio_audio::FakeOp::Volume, Some(AudioError::NoDevice));
+        let mut s = DeviceSession::new("p");
+        r.dispatcher.set_level(&mut s, None, "vol", 64).unwrap();
+        let a = r.hub.snapshot().audio;
+        assert!(a.available);
+        assert_eq!(a.volume, 64);
+    }
+
+    #[test]
+    fn no_device_marks_unavailable_but_backend_error_does_not() {
+        let r = rig_with(vec![sys("vol", SystemOp::Volume)]);
+        audio_on(&r);
+        let mut s = DeviceSession::new("p");
+        r.audio.set_error(Some(AudioError::Backend("x".into())));
+        assert!(r.dispatcher.set_level(&mut s, None, "vol", 1).is_err());
+        assert!(r.hub.snapshot().audio.available);
+        r.audio.set_error(Some(AudioError::NoDevice));
+        assert!(r.dispatcher.set_level(&mut s, None, "vol", 1).is_err());
+        assert!(!r.hub.snapshot().audio.available);
     }
 
     #[test]
