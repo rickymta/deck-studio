@@ -860,9 +860,10 @@ impl DeckConfig {
                 let bg = after
                     .bg
                     .or_else(|| st.and_then(|s| s.on_bg.as_ref()).map(|_| b.bg.clone()));
+                // Back to the base label when a live/on label goes away.
                 let label = after.label.or_else(|| {
-                    st.and_then(|s| s.on_label.as_ref())
-                        .map(|_| b.label.clone())
+                    (before.label.is_some() || st.is_some_and(|s| s.on_label.is_some()))
+                        .then(|| b.label.clone())
                 });
                 Some(ButtonState {
                     id: b.id.clone(),

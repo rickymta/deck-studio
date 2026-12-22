@@ -385,7 +385,10 @@ fn finish_input(
             | DispatchError::Launch(_)
             | DispatchError::Sound(_)
             | DispatchError::Obs(_)
-            | DispatchError::System(_)),
+            | DispatchError::System(_)
+            | DispatchError::Command(_)
+            | DispatchError::Power(_)
+            | DispatchError::Brightness(_)),
         ) => {
             // The detail (paths, user names) stays on the computer.
             tracing::warn!("button action failed: {e}");

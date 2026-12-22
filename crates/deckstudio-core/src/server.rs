@@ -157,6 +157,17 @@ impl AgentState {
         }
     }
 
+    /// Wires the real `command`, `power`, `brightness` and `timer` effects in. Call right
+    /// after [`AgentState::new`], before the state is cloned.
+    #[must_use]
+    pub fn with_actions(mut self, actions: crate::dispatcher::Actions) -> Self {
+        match Arc::get_mut(&mut self.dispatcher) {
+            Some(d) => d.install(actions),
+            None => tracing::error!("with_actions called after the state was cloned; ignored"),
+        }
+        self
+    }
+
     /// How long each handshake step may wait for the phone's message. Default 5 s.
     #[must_use]
     pub fn with_hello_timeout(mut self, d: Duration) -> Self {

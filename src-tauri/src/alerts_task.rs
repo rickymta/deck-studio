@@ -136,7 +136,7 @@ impl BatteryWatches {
 }
 
 /// Shows notifications through the OS notification centre.
-struct TauriNotify(tauri::AppHandle);
+pub struct TauriNotify(pub tauri::AppHandle);
 
 impl Notify for TauriNotify {
     fn notify(&self, title: &str, body: &str) {

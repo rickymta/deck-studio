@@ -4,6 +4,7 @@
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use deckstudio_core::history::HISTORY_INTERVAL_MS;
+use deckstudio_core::monitor::MonitorFeed;
 use deckstudio_core::protocol::StatsPoint;
 use deckstudio_core::server::AgentState;
 use deckstudio_sensors::{SensorSource, SystemSource};
@@ -12,6 +13,8 @@ use deckstudio_sensors::{SensorSource, SystemSource};
 pub const TICK_MS: u64 = 1000;
 /// Longest the thread sleeps without looking at the shutdown flag.
 const SHUTDOWN_POLL: Duration = Duration::from_millis(200);
+/// `monitor` buttons get new readings at most this often.
+const MONITOR_GAP_MS: u64 = 2000;
 
 /// What is due at `elapsed_ms` since the sampler started (a multiple of [`TICK_MS`]):
 /// `(history, stats)`. History is every 5 s regardless of subscribers; live stats every
@@ -52,6 +55,7 @@ fn run(state: &AgentState, mut source: impl SensorSource) {
     let start = Instant::now();
     let tick = Duration::from_millis(TICK_MS);
     let mut n: u64 = 0;
+    let mut feed = MonitorFeed::new(state.hub().clone(), MONITOR_GAP_MS);
     loop {
         n += 1;
         let deadline = start + tick * u32::try_from(n).unwrap_or(u32::MAX);
@@ -61,10 +65,15 @@ fn run(state: &AgentState, mut source: impl SensorSource) {
         // After a long suspend (laptop sleep) skip the missed ticks instead of bursting.
         n = n.max(start.elapsed().as_millis() as u64 / TICK_MS);
         let (history, stats) = due_ticks(n * TICK_MS, state.stats_subscribers());
-        if !history && !stats {
+        // The `monitor` buttons need readings whenever a phone is connected.
+        let monitor = state.connected() > 0 && feed.due(n * TICK_MS);
+        if !history && !stats && !monitor {
             continue;
         }
         let snapshot = source.sample(now_ms());
+        if monitor {
+            feed.offer(&snapshot, n * TICK_MS);
+        }
         if history {
             state.push_history(StatsPoint::from_snapshot(&snapshot));
         }

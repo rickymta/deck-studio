@@ -1,13 +1,15 @@
 //! Live state: what OBS and the system audio are doing right now, and how
 //! that changes the look of the deck buttons.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use tokio::sync::watch;
 
 use crate::deck::{
-    ActionDef, ButtonDef, DeckConfig, Face, ObsOp, StateSource, SystemOp, parse_state_source,
+    ActionDef, ButtonDef, DeckConfig, Face, Metric, ObsOp, StateSource, SystemOp,
+    parse_state_source,
 };
+use crate::monitor::{MonitorReadings, monitor_label};
 use crate::protocol::ServerMessage;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -33,10 +35,30 @@ pub struct AudioSnapshot {
     pub mic_muted: bool,
 }
 
+/// What a timer button shows. `running`: counting down `remaining_s`. `flash` > 0: it has
+/// finished and is blinking (odd = on, even = off, 1..=[`TIMER_FLASH_TICKS`]).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct TimerView {
+    pub remaining_s: u32,
+    pub running: bool,
+    pub flash: u8,
+}
+
+/// Ticks (seconds) a finished timer blinks: 5 on/off pairs.
+pub const TIMER_FLASH_TICKS: u8 = 10;
+
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct LiveSnapshot {
     pub obs: ObsSnapshot,
     pub audio: AudioSnapshot,
+    /// Latest rounded computer readings (`None` until the sampler has published once).
+    pub monitor: Option<MonitorReadings>,
+    /// Timer buttons that are running or blinking, by button id.
+    pub timers: BTreeMap<String, TimerView>,
+    /// `command` buttons whose process is running, by button id.
+    pub running: BTreeSet<String>,
+    /// The screen brightness can be changed (probed once at start; Windows only).
+    pub brightness_available: bool,
 }
 
 /// The single place OBS and audio watchers write to and sessions read from.
@@ -81,6 +103,47 @@ impl LiveHub {
         });
     }
 
+    pub fn update_monitor(&self, m: Option<MonitorReadings>) {
+        self.tx.send_if_modified(|s| {
+            if s.monitor == m {
+                return false;
+            }
+            s.monitor = m;
+            true
+        });
+    }
+
+    pub fn update_timers(&self, t: BTreeMap<String, TimerView>) {
+        self.tx.send_if_modified(|s| {
+            if s.timers == t {
+                return false;
+            }
+            s.timers = t;
+            true
+        });
+    }
+
+    /// Marks the `command` button `id` as running or finished.
+    pub fn update_running(&self, id: &str, running: bool) {
+        self.tx.send_if_modified(|s| {
+            if running {
+                s.running.insert(id.to_owned())
+            } else {
+                s.running.remove(id)
+            }
+        });
+    }
+
+    pub fn set_brightness_available(&self, available: bool) {
+        self.tx.send_if_modified(|s| {
+            if s.brightness_available == available {
+                return false;
+            }
+            s.brightness_available = available;
+            true
+        });
+    }
+
     pub fn snapshot(&self) -> LiveSnapshot {
         self.tx.borrow().clone()
     }
@@ -103,6 +166,10 @@ enum Source {
     Speaker,
     Mic,
     Volume,
+    Monitor(Metric),
+    Timer,
+    Command,
+    Brightness,
 }
 
 enum ObsSource {
@@ -145,13 +212,23 @@ fn source_of(b: &ButtonDef) -> Option<Source> {
             SystemOp::Mute => Source::Speaker,
             SystemOp::MicMute => Source::Mic,
         }),
+        ActionDef::Monitor { metric } => Some(Source::Monitor(*metric)),
+        ActionDef::Timer { .. } => Some(Source::Timer),
+        ActionDef::Command { .. } => Some(Source::Command),
+        ActionDef::Brightness { .. } => Some(Source::Brightness),
         _ => None,
     }
+}
+
+/// `mm:ss` of `secs`.
+fn clock_text(secs: u32) -> String {
+    format!("{:02}:{:02}", secs / 60, secs % 60)
 }
 
 /// Pure: what `b` should look like given `s`.
 pub fn live_view(b: &ButtonDef, s: &LiveSnapshot) -> LiveView {
     let mut v = LiveView::default();
+    let mut dynamic_label = None;
     let on = match source_of(b) {
         None => false,
         Some(Source::Obs(src)) => {
@@ -180,12 +257,35 @@ pub fn live_view(b: &ButtonDef, s: &LiveSnapshot) -> LiveView {
             v.level = Some(if s.audio.available { s.audio.volume } else { 0 });
             false
         }
+        Some(Source::Monitor(metric)) => {
+            v.label = s.monitor.as_ref().map(|m| monitor_label(metric, m));
+            false
+        }
+        Some(Source::Timer) => match s.timers.get(&b.id) {
+            Some(t) if t.running => {
+                dynamic_label = Some(clock_text(t.remaining_s));
+                true
+            }
+            Some(t) if t.flash > 0 => {
+                dynamic_label = Some(clock_text(0));
+                t.flash % 2 == 1
+            }
+            _ => false,
+        },
+        Some(Source::Command) => s.running.contains(&b.id),
+        Some(Source::Brightness) => {
+            v.unavailable = !s.brightness_available;
+            false
+        }
     };
     v.on = on;
     if on && let Some(st) = &b.state {
         v.face.clone_from(&st.on_face);
         v.bg.clone_from(&st.on_bg);
         v.label.clone_from(&st.on_label);
+    }
+    if dynamic_label.is_some() {
+        v.label = dynamic_label;
     }
     v
 }
