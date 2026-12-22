@@ -9,6 +9,9 @@
 //! * `media.webp` → play-pause, prev, next, record, volume-up, volume-down,
 //!   volume, stream, scene, eye
 //!
+//! * `system.webp`, `meeting.webp`, `window.webp`, `dev.webp` → 12 tiles each
+//!   (names in `SHEETS` below, row-major)
+//!
 //! The remaining icons (app, back, camera, camera-off, folder, keyboard, link,
 //! mic, page, sound, source, text) are SVG-only and come from
 //! `examples/render_icons.rs`.
@@ -31,6 +34,34 @@ struct Sheet {
     count: usize,
     /// Names in row-major order; `""` = duplicate, skipped.
     names: &'static [&'static str],
+    /// Retouches that hide the sparkle watermark where it overlaps a tile.
+    patches: &'static [Patch],
+}
+
+/// Replaces the `w`×`h` box at (`x`, `y`) with the pixels `dy` rows above it
+/// (a plain stretch of tile body/edge), feathered at the borders.
+struct Patch {
+    x: u32,
+    y: u32,
+    w: u32,
+    h: u32,
+    dy: u32,
+}
+
+fn apply_patch(img: &mut RgbaImage, p: &Patch) {
+    const FEATHER: f32 = 5.0;
+    let src = img.clone();
+    for yy in 0..p.h {
+        for xx in 0..p.w {
+            let edge = (xx.min(p.w - 1 - xx).min(yy).min(p.h - 1 - yy)) as f32;
+            let a = ((edge + 0.5) / FEATHER).min(1.0);
+            let s = src.get_pixel(p.x + xx, p.y + yy - p.dy).0;
+            let d = img.get_pixel_mut(p.x + xx, p.y + yy);
+            for c in 0..3 {
+                d.0[c] = (s[c] as f32 * a + d.0[c] as f32 * (1.0 - a)).round() as u8;
+            }
+        }
+    }
 }
 
 const SHEETS: &[Sheet] = &[
@@ -61,6 +92,7 @@ const SHEETS: &[Sheet] = &[
             "mute",
             "mic-off",
         ],
+        patches: &[],
     },
     Sheet {
         file: "media.webp",
@@ -79,6 +111,97 @@ const SHEETS: &[Sheet] = &[
             "eye",
             "",
         ],
+        patches: &[],
+    },
+    Sheet {
+        file: "system.webp",
+        count: 12,
+        names: &[
+            "cpu",
+            "ram",
+            "gpu",
+            "network",
+            "brightness-up",
+            "brightness-down",
+            "dnd",
+            "timer",
+            "smart-light",
+            "sleep",
+            "restart",
+            "shutdown",
+        ],
+        // Sparkle watermark sits on the shutdown tile's right edge.
+        patches: &[Patch {
+            x: 1008,
+            y: 716,
+            w: 52,
+            h: 56,
+            dy: 52,
+        }],
+    },
+    Sheet {
+        file: "meeting.webp",
+        count: 12,
+        names: &[
+            "camera-toggle",
+            "share-screen",
+            "raise-hand",
+            "leave-call",
+            "push-to-talk",
+            "participants",
+            "chat",
+            "record-meeting",
+            "blur-background",
+            "reactions",
+            "mute-all",
+            "schedule-call",
+        ],
+        // Same watermark on the schedule-call tile (kept clear of the clock).
+        patches: &[Patch {
+            x: 1014,
+            y: 716,
+            w: 48,
+            h: 56,
+            dy: 48,
+        }],
+    },
+    Sheet {
+        file: "window.webp",
+        count: 12,
+        names: &[
+            "snap-left",
+            "snap-right",
+            "maximize",
+            "minimize",
+            "next-screen",
+            "prev-desktop",
+            "next-desktop",
+            "new-desktop",
+            "always-on-top",
+            "tile-windows",
+            "clean-desktop",
+            "lock-aspect",
+        ],
+        patches: &[],
+    },
+    Sheet {
+        file: "dev.webp",
+        count: 12,
+        names: &[
+            "terminal",
+            "git-pull",
+            "git-push",
+            "git-commit",
+            "run-build",
+            "debug",
+            "stop",
+            "inspect-logs",
+            "format-code",
+            "comment-code",
+            "search-files",
+            "ai-assistant",
+        ],
+        patches: &[],
     },
 ];
 
@@ -318,6 +441,10 @@ fn main() {
         let img = image::open(root.join("icon-sheets").join(sheet.file))
             .expect("open sheet")
             .to_rgba8();
+        let mut img = img;
+        for p in sheet.patches {
+            apply_patch(&mut img, p);
+        }
         let tiles = find_tiles(&img);
         assert_eq!(tiles.len(), sheet.count, "{}: tile count", sheet.file);
         println!("{}: {} tiles", sheet.file, tiles.len());
