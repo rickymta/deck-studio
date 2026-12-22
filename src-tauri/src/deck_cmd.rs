@@ -1124,6 +1124,11 @@ mod tests {
         (r, fx)
     }
 
+    /// An existing folder on every OS (save_deck checks a command's cwd exists).
+    fn tmp_dir() -> String {
+        std::env::temp_dir().to_string_lossy().into_owned()
+    }
+
     fn command_button(id: &str) -> ButtonDef {
         button(
             id,
@@ -1131,7 +1136,7 @@ mod tests {
             ActionDef::Command {
                 program: "git".into(),
                 args: vec!["pull".into()],
-                cwd: Some("/tmp".into()),
+                cwd: Some(tmp_dir()),
                 confirmed: None,
             },
         )
@@ -1144,7 +1149,7 @@ mod tests {
             .save_deck(deck_of(vec![command_button("git")]))
             .unwrap();
         let deck = r.api.confirm_command("git").unwrap();
-        let want = command_hash("git", &["pull".to_owned()], Some("/tmp"));
+        let want = command_hash("git", &["pull".to_owned()], Some(tmp_dir().as_str()));
         assert_eq!(want.len(), 64);
         let confirmed = |d: &DeckConfig| match &d.pages[0].buttons[0].action {
             ActionDef::Command { confirmed, .. } => confirmed.clone(),
@@ -1204,7 +1209,7 @@ mod tests {
         let mut action = ActionDef::Command {
             program: "git".into(),
             args: vec!["status".into()],
-            cwd: Some("/tmp".into()),
+            cwd: Some(tmp_dir()),
             confirmed: None,
         };
         assert_eq!(
@@ -1213,14 +1218,18 @@ mod tests {
         );
         assert!(fx.runner.calls().is_empty());
         if let ActionDef::Command { confirmed, .. } = &mut action {
-            *confirmed = Some(command_hash("git", &["status".to_owned()], Some("/tmp")));
+            *confirmed = Some(command_hash(
+                "git",
+                &["status".to_owned()],
+                Some(tmp_dir().as_str()),
+            ));
         }
         r.api.run_action(&action).unwrap();
         let calls = fx.runner.calls();
         assert_eq!(calls.len(), 1);
         assert_eq!(calls[0].program, "git");
         assert_eq!(calls[0].args, ["status"]);
-        assert_eq!(calls[0].cwd.as_deref(), Some("/tmp"));
+        assert_eq!(calls[0].cwd.as_deref(), Some(tmp_dir().as_str()));
     }
 
     #[test]
