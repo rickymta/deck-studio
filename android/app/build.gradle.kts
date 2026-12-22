@@ -12,8 +12,8 @@ android {
         minSdk = 21
         targetSdk = 36
         // versionCode = major * 10000 + minor * 100 + patch (0.0.1 -> 1). `pnpm release` keeps it in sync.
-        versionCode = 1
-        versionName = "0.0.1"
+        versionCode = 2
+        versionName = "0.0.2"
     }
 
     // Release signing comes from the environment only (CI decodes the keystore secret into a temp

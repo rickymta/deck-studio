@@ -2,6 +2,30 @@
 
 Các thay đổi đáng chú ý của DeckStudio. File này do `pnpm release` cập nhật.
 
+## v0.0.2 - 2026-12-22
+
+Thay đổi từ v0.0.1.
+
+- **Bộ icon mới**: 80 icon dạng ô màu cho nút (văn phòng, media, hệ thống, họp, cửa sổ, dev), thay cho icon nét
+  trắng cũ; thêm icon `volume` cho thanh trượt âm lượng.
+- **Hành động mới**:
+  - **Run command**: chạy chương trình với tham số tách riêng, không qua shell. Mỗi lệnh phải được xác nhận
+    trên máy tính một lần (lệnh sửa thì phải xác nhận lại); app desktop hiện mã thoát và 20 dòng output gần nhất.
+    Có sẵn mẫu Git pull/push/commit (chọn thư mục repo).
+  - **Ngủ / Khởi động lại / Tắt máy**: phải giữ nút 1,5 giây (vòng tiến trình + rung trên điện thoại);
+    máy tính tự đo thời gian giữ, nhả sớm thì không chạy.
+  - **Nút theo dõi** CPU / RAM / GPU / mạng hiện số liệu sống trên nút; bấm để mở Task Manager / Activity Monitor.
+  - **Pomodoro**: đếm ngược trên nút, hết giờ có thông báo trên máy tính.
+  - **Độ sáng** tăng/giảm cho màn hình laptop Windows.
+- **Mẫu mới**: nhóm System, Meeting (Teams, Zoom, Google Meet, Lark; Zalo là mẫu trống tự ghi phím),
+  Window và Dev (phím tắt VS Code), theo phím tắt Windows/macOS.
+- **Pin điện thoại** hiện ở góc slide thông số máy tính (đổi màu khi pin thấp, tia sét khi đang sạc).
+
+Lưu ý:
+
+- APK Android vẫn là **bản thử (debug)**: khi lên bản này có thể phải gỡ bản cũ và ghép nối lại.
+- Chưa kiểm trên máy thật: tắt/ngủ máy, độ sáng Windows, phím tắt của từng app họp. Nút nguồn chưa hỗ trợ Linux.
+
 ## v0.0.1 - 2026-12-21
 
 Phát hành đầu tiên: biến điện thoại Android cũ thành bàn phím macro kiểu Stream Deck cho máy tính
