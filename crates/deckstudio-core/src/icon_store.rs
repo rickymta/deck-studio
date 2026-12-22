@@ -101,6 +101,7 @@ static BUILTIN: &[(&str, &[u8])] = &[
     ),
     ("text", include_bytes!("../assets/icons/text.png")),
     ("undo", include_bytes!("../assets/icons/undo.png")),
+    ("volume", include_bytes!("../assets/icons/volume.png")),
     (
         "volume-down",
         include_bytes!("../assets/icons/volume-down.png"),

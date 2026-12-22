@@ -445,7 +445,7 @@
   "id": "system-volume",
   "name": "Volume",
   "group": "stream",
-  "face": "volume-up",
+  "face": "volume",
   "action": {
    "type": "system",
    "op": "volume"

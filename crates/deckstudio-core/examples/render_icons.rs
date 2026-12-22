@@ -1,4 +1,7 @@
-//! Dev tool: renders `assets/icons/*.svg` to 128×128 PNGs next to them.
+//! Dev tool: renders the SVG-only icons in `assets/icons/*.svg` (app, back,
+//! camera, camera-off, folder, keyboard, link, mic, page, sound, source, text)
+//! to 128×128 PNGs next to them. All other icons are cropped from the icon
+//! sheets by `examples/crop_icon_tiles.rs` and have no SVG source.
 //! Run: `cargo run -p deckstudio-core --example render_icons`.
 
 use std::path::PathBuf;
