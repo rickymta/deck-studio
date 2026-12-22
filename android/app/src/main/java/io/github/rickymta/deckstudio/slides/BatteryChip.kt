@@ -4,7 +4,7 @@ package io.github.rickymta.deckstudio.slides
 object BatteryChip {
     enum class Role { GREEN, YELLOW, RED }
 
-    data class Model(val text: String, val role: Role, val bolt: Boolean)
+    data class Model(val pct: Int, val text: String, val role: Role, val bolt: Boolean)
 
     fun of(level: Int, charging: Boolean): Model {
         val pct = level.coerceIn(0, 100)
@@ -13,7 +13,7 @@ object BatteryChip {
             pct >= 10 -> Role.YELLOW
             else -> Role.RED
         }
-        return Model("$pct%", role, charging)
+        return Model(pct, "$pct%", role, charging)
     }
 
     fun color(role: Role): Int = when (role) {

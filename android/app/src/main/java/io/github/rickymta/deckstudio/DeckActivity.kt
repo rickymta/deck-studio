@@ -325,7 +325,7 @@ class DeckActivity : Activity() {
         }
         pager = SlidePager(this).apply {
             onSwipeStart = { grid.cancelForSwipe() }
-            isHolding = { grid.holdingHold() }
+            isHolding = { grid.holdingBlocksSwipe() }
             prefer(restoreSlide)
             onSlideChanged = { id ->
                 getSharedPreferences(UI_PREFS, MODE_PRIVATE).edit().putString(KEY_SLIDE, id).apply()

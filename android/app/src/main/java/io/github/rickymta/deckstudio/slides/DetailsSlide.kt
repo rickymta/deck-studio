@@ -148,7 +148,7 @@ class DetailsSlide(context: Context) : DashView(context) {
         val tagW = measure(tag, 10f, bold = true) + u(12f)
         card(c, l + p, t + p, l + p + tagW, t + p + u(17f), (color and 0x00FFFFFF) or 0x33000000, 5f, border = false)
         text(c, tag, l + p + u(6f), t + p + u(12.5f), 10f, color, bold = true)
-        text(c, name ?: Format.DASH, l + p + tagW + u(8f), t + p + u(13f), 13f, DashTheme.TEXT, bold = true, maxW = w - 2 * p - tagW - u(8f) - reserveRight)
+        text(c, name ?: Format.DASH, l + p + tagW + u(8f), t + p + u(13f), 13f, DashTheme.TEXT, bold = true, maxW = (w - 2 * p - tagW - u(8f) - reserveRight).coerceAtLeast(0f))
 
         val bodyTop = t + p + u(24f)
         val bodyH = t + h - p - bodyTop
@@ -200,7 +200,7 @@ class DetailsSlide(context: Context) : DashView(context) {
         val t = top + (h - bh) / 2f
         outline(c, l, t, l + bw, t + bh, color, 2f, 1.3f)
         seg(c, l + bw + u(1.5f), t + u(3f), l + bw + u(1.5f), t + bh - u(3f), color, 1.6f)
-        val frac = (m.text.dropLast(1).toIntOrNull() ?: 0) / 100f
+        val frac = m.pct / 100f
         if (frac > 0f) outline(c, l + u(1.5f), t + u(1.5f), l + u(1.5f) + (bw - u(3f)) * frac, t + bh - u(1.5f), color, 1f, 0.1f, fill = color)
     }
 

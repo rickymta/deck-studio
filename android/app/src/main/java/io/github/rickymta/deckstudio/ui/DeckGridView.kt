@@ -39,6 +39,7 @@ class DeckGridView(context: Context) : View(context) {
     private var layout: Layout? = null
     private var geometry: GridGeometry? = null
     private val pressed = HashSet<String>()
+    private val clock: () -> Long = { android.os.SystemClock.elapsedRealtime() }
 
     private val tracker = TouchTracker(
         onPress = {
@@ -58,12 +59,12 @@ class DeckGridView(context: Context) : View(context) {
             invalidate()
             onButtonCancel(it, layout?.pageId)
         },
-            now = { android.os.SystemClock.elapsedRealtime() },
+            now = clock,
         onConfirmReady = { performHapticFeedback(HapticFeedbackConstants.LONG_PRESS) },
     ).also { it.modeOf = ::modeOf }
 
     private val slider: SliderController = SliderController(
-        now = { android.os.SystemClock.elapsedRealtime() },
+        now = clock,
         send = { id, v ->
             setButtonLevel(id, v)
             onSetLevel(id, layout?.pageId, v)
@@ -133,7 +134,7 @@ class DeckGridView(context: Context) : View(context) {
     fun cancelForSwipe() = tracker.cancelForSwipe()
 
     /** True while a `mode=hold` button is held (swipes must be blocked). */
-    fun holdingHold(): Boolean = tracker.holdingHold(::modeOf) || slider.dragging()
+    fun holdingBlocksSwipe(): Boolean = tracker.holdingBlocksSwipe(::modeOf) || slider.dragging()
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         super.onSizeChanged(w, h, oldw, oldh)
@@ -212,7 +213,7 @@ class DeckGridView(context: Context) : View(context) {
         if (tracker.confirming()) {
             tracker.tick()
             for (b in l.buttons) if (b.mode == "confirm" && b.id in pressed) drawConfirmRing(canvas, g, b)
-            postInvalidateOnAnimation()
+            if (tracker.confirmAnimating()) postInvalidateOnAnimation() // a full ring is static
         }
         slider.openId?.let { id -> l.buttons.firstOrNull { it.id == id }?.let { drawSliderOverlay(canvas, it) } }
     }

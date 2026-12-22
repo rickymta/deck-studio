@@ -21,6 +21,8 @@ class BatteryChipTest {
         assertEquals("0%", BatteryChip.of(-3, false).text)
     }
 
+    @Test fun carriesPct() { assertEquals(42, BatteryChip.of(42, false).pct) }
+
     @Test fun colorsFromTheme() {
         assertEquals(DashTheme.TEMP_OK, BatteryChip.color(BatteryChip.Role.GREEN))
         assertEquals(DashTheme.TEMP_WARM, BatteryChip.color(BatteryChip.Role.YELLOW))

@@ -6,7 +6,7 @@ class TouchTracker(
     private val onRelease: (String) -> Unit,
     private val onCancel: (String) -> Unit,
     private val now: () -> Long = { 0L },
-    /** A confirm button's hold reached [CONFIRM_MS] (once per press): the view gives a short haptic. */
+    /** A confirm button's hold reached [READY_MS] (once per press): the view gives a short haptic. */
     private val onConfirmReady: (String) -> Unit = {},
 ) {
     private val byPointer = LinkedHashMap<Int, String>()
@@ -20,8 +20,8 @@ class TouchTracker(
         up(pointerId) // a stale button still mapped to this pointer must not stay pressed
         if (buttonId == null || byPointer.containsValue(buttonId)) return
         byPointer[pointerId] = buttonId
-        if (isConfirm(buttonId)) pressedAt[buttonId] = now()
         onPress(buttonId)
+        if (isConfirm(buttonId)) pressedAt[buttonId] = now() // stamped after the press went out
     }
 
     private fun isConfirm(id: String) = modeOf(id) == "confirm"
@@ -34,11 +34,14 @@ class TouchTracker(
     /** 0..1 progress of a held confirm button; 0 when it is not held. */
     fun confirmProgress(id: String): Float {
         val t = pressedAt[id] ?: return 0f
-        return ((now() - t).toFloat() / CONFIRM_MS).coerceIn(0f, 1f)
+        return ((now() - t).toFloat() / READY_MS).coerceIn(0f, 1f)
     }
 
     /** True while a confirm button is held and its ring is still filling or full. */
     fun confirming(): Boolean = pressedAt.isNotEmpty()
+
+    /** True while some held confirm button's ring is still filling or its haptic is pending. */
+    fun confirmAnimating(): Boolean = pressedAt.keys.any { confirmProgress(it) < 1f || it !in readyFired }
 
     /** Fires [onConfirmReady] once for each confirm button whose ring just filled. */
     fun tick() {
@@ -49,9 +52,10 @@ class TouchTracker(
 
     fun up(pointerId: Int) {
         val id = byPointer.remove(pointerId) ?: return
-        if (isConfirm(id)) {
-            val full = confirmProgress(id) >= 1f
-            forget(id)
+        val full = confirmProgress(id) >= 1f
+        val confirm = isConfirm(id)
+        forget(id)
+        if (confirm) {
             if (full) onRelease(id) else onCancel(id)
         } else {
             onRelease(id)
@@ -93,9 +97,10 @@ class TouchTracker(
         held.forEach { forget(it); if (modeOf(it) == "hold") onRelease(it) else onCancel(it) }
     }
 
-    fun holdingHold(modeOf: (String) -> String?): Boolean = byPointer.values.any { modeOf(it) == "hold" || modeOf(it) == "confirm" }
+    fun holdingBlocksSwipe(modeOf: (String) -> String?): Boolean = byPointer.values.any { modeOf(it) == "hold" || modeOf(it) == "confirm" }
 
     companion object {
-        const val CONFIRM_MS = 1500L
+        /** The agent enforces 1500 ms between press and release arrival; the phone waits longer to absorb network jitter. */
+        const val READY_MS = 1650L
     }
 }
