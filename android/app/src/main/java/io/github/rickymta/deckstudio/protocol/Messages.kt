@@ -89,7 +89,7 @@ object ButtonModeSerializer : KSerializer<String> {
     override val descriptor: SerialDescriptor = PrimitiveSerialDescriptor("ButtonMode", PrimitiveKind.STRING)
     override fun serialize(encoder: Encoder, value: String) = encoder.encodeString(value)
     override fun deserialize(decoder: Decoder): String =
-        decoder.decodeString().let { if (it == "hold" || it == "slider") it else "tap" }
+        decoder.decodeString().let { if (it == "hold" || it == "slider" || it == "confirm") it else "tap" }
 }
 
 /** What a button shows besides its label. */
@@ -119,7 +119,7 @@ data class ButtonView(
     @EncodeDefault val face: FaceView = FaceView.None,
     val bg: String,
     val fg: String,
-    /** "tap" | "hold" | "slider"; absent or unknown decodes as tap. */
+    /** "tap" | "hold" | "slider" | "confirm"; absent or unknown decodes as tap. */
     @EncodeDefault @Serializable(with = ButtonModeSerializer::class) val mode: String = "tap",
     /** Toggle state (wave B). */
     @EncodeDefault val on: Boolean = false,

@@ -7,8 +7,41 @@ import org.junit.Test
 
 class TouchTrackerTest {
     private val events = mutableListOf<String>()
-    private val t = TouchTracker({ events += "P:$it" }, { events += "R:$it" }, { events += "C:$it" })
-    private val modes = mapOf("a" to "tap", "h" to "hold")
+    private var clock = 0L
+    private val t = TouchTracker({ events += "P:$it" }, { events += "R:$it" }, { events += "C:$it" }, now = { clock }, onConfirmReady = { events += "READY:$it" })
+    private val modes = mapOf("a" to "tap", "h" to "hold", "c" to "confirm")
+
+    @Test fun confirmShortPressSendsCancel() {
+        t.modeOf = { modes[it] }
+        t.down(0, "c"); clock = 1499; t.up(0)
+        assertEquals(listOf("P:c", "C:c"), events)
+    }
+
+    @Test fun confirmLongPressSendsRelease() {
+        t.modeOf = { modes[it] }
+        t.down(0, "c"); clock = 1500; t.up(0)
+        assertEquals(listOf("P:c", "R:c"), events)
+    }
+
+    @Test fun confirmReadyFiresOnceAtThreshold() {
+        t.modeOf = { modes[it] }
+        t.down(0, "c")
+        clock = 1000; t.tick()
+        assertEquals(0.6666f, t.confirmProgress("c"), 0.001f)
+        clock = 1500; t.tick(); t.tick()
+        assertEquals(listOf("P:c", "READY:c"), events)
+        assertEquals(1f, t.confirmProgress("c"), 0f)
+        assertTrue(t.holdingHold { modes[it] })
+    }
+
+    @Test fun confirmCancelAllAndSwipeNeverRelease() {
+        t.modeOf = { modes[it] }
+        t.down(0, "c"); clock = 2000; t.cancelAll()
+        assertEquals(listOf("P:c", "C:c"), events)
+        events.clear()
+        t.down(0, "c"); clock = 4000; t.cancelForSwipe()
+        assertEquals(listOf("P:c", "C:c"), events)
+    }
 
     @Test fun downUp() {
         t.down(0, "a"); t.up(0)
