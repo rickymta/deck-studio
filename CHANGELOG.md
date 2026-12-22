@@ -2,6 +2,21 @@
 
 Các thay đổi đáng chú ý của DeckStudio. File này do `pnpm release` cập nhật.
 
+## v0.0.3 - 2026-12-22
+
+Thay đổi từ v0.0.2.
+
+- **Terminal mở được ngay**: mẫu "Terminal" (nhóm Dev) mở terminal của hệ thống, tìm theo biến môi trường PATH —
+  Windows lần lượt thử `wt.exe`, `pwsh.exe`, `powershell.exe`, rồi `cmd.exe`; macOS dùng Terminal.app; Linux dùng
+  terminal có sẵn. Phím tắt terminal của VS Code tách thành mẫu riêng "VS Code terminal".
+- **Git dùng được ngay**: mẫu Git pull/push/commit lấy đường dẫn `git` từ PATH (Windows có dò thêm thư mục cài
+  Git for Windows) và đặt sẵn thư mục làm việc là thư mục người dùng, nên lưu deck không còn bị chặn; chọn thư mục
+  repo của bạn trong ô thư mục trước khi dùng.
+- Các mẫu mở ứng dụng (Calculator, Outlook, khoá màn hình) dùng đường dẫn đầy đủ tìm được trên PATH.
+- **Cửa sổ app** mở bằng 80 % kích thước màn hình và nằm giữa màn hình.
+
+Lưu ý: nút đã lưu từ bản trước giữ nguyên cấu hình cũ; muốn dùng mẫu mới thì kéo lại mẫu vào ô.
+
 ## v0.0.2 - 2026-12-22
 
 Thay đổi từ v0.0.1.
