@@ -575,7 +575,7 @@ impl Dispatcher {
 }
 
 /// The program that shows the computer's load, opened by a `monitor` button.
-fn task_manager() -> &'static str {
+pub fn task_manager() -> &'static str {
     if cfg!(windows) {
         "taskmgr.exe"
     } else if cfg!(target_os = "macos") {

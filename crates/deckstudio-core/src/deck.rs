@@ -322,9 +322,11 @@ pub enum DeckError {
     PowerNeedsConfirm(String),
     #[error("button `{0}`: confirm mode requires a power action")]
     ConfirmNeedsPower(String),
+    #[error("button `{0}`: record a shortcut first")]
+    EmptyChord(String),
     #[error("button `{0}`: command program is empty")]
     EmptyCommand(String),
-    #[error("button `{0}`: command working directory is empty")]
+    #[error("button `{0}`: choose a folder first")]
     EmptyCwd(String),
     #[error("button `{button}`: timer minutes {minutes} must be 1 to 180")]
     BadTimer { button: String, minutes: u16 },
@@ -694,6 +696,9 @@ impl DeckConfig {
     fn validate_action(b: &ButtonDef, pages: &HashMap<&str, &PageConfig>) -> Result<(), DeckError> {
         match &b.action {
             ActionDef::Hotkey { chord } => {
+                if chord.trim().is_empty() {
+                    return Err(DeckError::EmptyChord(b.id.clone()));
+                }
                 parse_chord(chord).map_err(|e| DeckError::BadChord {
                     button: b.id.clone(),
                     chord: chord.clone(),

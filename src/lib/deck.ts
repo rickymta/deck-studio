@@ -15,7 +15,7 @@ export type MediaKey = 'playPause' | 'next' | 'prev' | 'mute' | 'volUp' | 'volDo
 export type PageOp = 'goto' | 'open' | 'back'
 export type ObsOp = 'setScene' | 'toggleRecord' | 'toggleStream' | 'toggleMute' | 'toggleSource'
 export type SystemOp = 'volume' | 'mute' | 'micMute'
-export type ButtonMode = 'tap' | 'hold' | 'slider'
+export type ButtonMode = 'tap' | 'hold' | 'slider' | 'confirm'
 
 export type ActionDef =
   | { type: 'hotkey'; chord: string }
@@ -66,7 +66,8 @@ export interface DeckConfig {
 export interface Preset {
   id: string
   name: string
-  group: 'office' | 'stream'
+  group: 'office' | 'stream' | 'system' | 'meeting' | 'window' | 'dev'
+  app?: 'teams' | 'zoom' | 'meet' | 'lark' | 'zalo' | null
   face: Face
   action: ActionDef
   bg: string
@@ -453,9 +454,7 @@ function validateModeAndState(b: ButtonDef, add: (m: string) => void) {
       return
     }
     if (b.action.type === 'system') {
-      add(
-        `button \`${b.id}\`: a system button has its own state and cannot have a state source`,
-      )
+      add(`button \`${b.id}\`: a system button has its own state and cannot have a state source`)
       return
     }
     if (parseStateSource(st.source) === null) {
@@ -479,6 +478,10 @@ function validateAction(b: ButtonDef, pages: Map<string, PageConfig>, add: (m: s
   const a = b.action
   switch (a.type) {
     case 'hotkey': {
+      if (a.chord.trim() === '') {
+        add(`button \`${b.id}\`: record a shortcut first`)
+        break
+      }
       const reason = checkChord(a.chord)
       if (reason) add(`button \`${b.id}\`: invalid hotkey \`${a.chord}\`: ${reason}`)
       break

@@ -1,4 +1,4 @@
-//! Preset library (Office and Stream) offered by the button editor.
+//! Preset library (Office, Stream, System, Meeting, Window and Dev) offered by the button editor.
 
 use serde::{Deserialize, Serialize};
 
@@ -10,6 +10,21 @@ use crate::protocol::ButtonMode;
 pub enum PresetGroup {
     Office,
     Stream,
+    System,
+    Meeting,
+    Window,
+    Dev,
+}
+
+/// The meeting app a Meeting preset's shortcuts belong to (generic presets have none).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum MeetingApp {
+    Teams,
+    Zoom,
+    Meet,
+    Lark,
+    Zalo,
 }
 
 /// A ready-made button: the editor copies `face`, `action` and `bg` into a new button.
@@ -22,6 +37,9 @@ pub struct Preset {
     pub face: Face,
     pub action: ActionDef,
     pub bg: String,
+    /// The meeting app of a Meeting preset; absent for generic ones and other groups.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub app: Option<MeetingApp>,
     /// `slider` for the volume preset, `tap` for the rest.
     pub mode: ButtonMode,
     /// How the button looks while on (record red, mic off face...).
@@ -60,6 +78,8 @@ struct RawPreset {
     hotkey: Option<PerOs<String>>,
     os_action: Option<PerOs<ActionDef>>,
     #[serde(default)]
+    app: Option<MeetingApp>,
+    #[serde(default)]
     mode: Option<ButtonMode>,
     #[serde(default)]
     state: Option<StateDef>,
@@ -85,6 +105,24 @@ impl RawPreset {
 
 const OFFICE_BG: &str = "#1F2937";
 const STREAM_BG: &str = "#3B1F4F";
+const SYSTEM_BG: &str = "#1E3A5F";
+const MEETING_BG: &str = "#134E4A";
+const WINDOW_BG: &str = "#3F2D1F";
+const DEV_BG: &str = "#2A1E4A";
+
+impl PresetGroup {
+    /// The tile background presets of this group start with.
+    pub fn default_bg(self) -> &'static str {
+        match self {
+            PresetGroup::Office => OFFICE_BG,
+            PresetGroup::Stream => STREAM_BG,
+            PresetGroup::System => SYSTEM_BG,
+            PresetGroup::Meeting => MEETING_BG,
+            PresetGroup::Window => WINDOW_BG,
+            PresetGroup::Dev => DEV_BG,
+        }
+    }
+}
 
 /// The presets that work on `os` (shortcuts for that OS; entries that would
 /// do nothing there are left out).
@@ -94,10 +132,7 @@ pub fn presets(os: TargetOs) -> Vec<Preset> {
     raw.into_iter()
         .filter_map(|r| {
             let action = r.action(os)?;
-            let bg = match r.group {
-                PresetGroup::Office => OFFICE_BG,
-                PresetGroup::Stream => STREAM_BG,
-            };
+            let bg = r.group.default_bg();
             Some(Preset {
                 face: Face::Builtin { name: r.face },
                 id: r.id,
@@ -105,6 +140,7 @@ pub fn presets(os: TargetOs) -> Vec<Preset> {
                 group: r.group,
                 action,
                 bg: bg.to_owned(),
+                app: r.app,
                 mode: r.mode.unwrap_or(ButtonMode::Tap),
                 state: r.state,
             })
@@ -116,7 +152,8 @@ pub fn presets(os: TargetOs) -> Vec<Preset> {
 mod tests {
     use super::*;
     use crate::deck::{
-        ButtonDef, DeckConfig, ObsOp, PageConfig, SystemOp, current_os, default_deck,
+        BrightnessOp, ButtonDef, DeckConfig, Metric, ObsOp, PageConfig, PowerOp, SystemOp,
+        current_os, default_deck,
     };
     use crate::icon_store::IconStore;
     use crate::protocol::ButtonMode;
@@ -134,6 +171,10 @@ mod tests {
         let mut p = p.clone();
         match &mut p.action {
             ActionDef::Sound { hash, .. } if hash.is_empty() => *hash = "0123456789abcdef".into(),
+            ActionDef::Hotkey { chord } if chord.is_empty() => *chord = "f13".into(),
+            ActionDef::Command { cwd, .. } if cwd.as_deref() == Some("") => {
+                *cwd = Some("/tmp".into());
+            }
             ActionDef::Obs { scene, source, .. } => {
                 fill(scene);
                 fill(source);
@@ -195,7 +236,7 @@ mod tests {
     /// Templates: their empty sound hash, scene or source must be chosen before the deck can
     /// be saved (`save_deck` rejects them). These are the only such presets.
     #[test]
-    fn only_play_sound_is_an_unfinished_template() {
+    fn only_sound_and_obs_templates_need_a_choice_of_file_scene_or_source() {
         for os in ALL_OS {
             let empty: Vec<_> = presets(os)
                 .into_iter()
@@ -419,11 +460,219 @@ mod tests {
             let want = match p.group {
                 PresetGroup::Office => "#1F2937",
                 PresetGroup::Stream => "#3B1F4F",
+                PresetGroup::System => "#1E3A5F",
+                PresetGroup::Meeting => "#134E4A",
+                PresetGroup::Window => "#3F2D1F",
+                PresetGroup::Dev => "#2A1E4A",
             };
             assert_eq!(p.bg, want, "{}", p.id);
         }
         assert_eq!(get(&list, "copy").group, PresetGroup::Office);
         assert_eq!(get(&list, "play-sound").group, PresetGroup::Stream);
+    }
+
+    fn ids_of(list: &[Preset], group: PresetGroup) -> Vec<&str> {
+        list.iter()
+            .filter(|p| p.group == group)
+            .map(|p| p.id.as_str())
+            .collect()
+    }
+
+    #[test]
+    fn counts_per_group_and_os() {
+        let count = |os, g| ids_of(&presets(os), g).len();
+        // (system, meeting, window, dev): shortcuts of other OSes are left out.
+        for (os, want) in [
+            (TargetOs::Windows, (12, 29, 12, 12)),
+            (TargetOs::MacOs, (10, 29, 6, 12)),
+            (TargetOs::Linux, (10, 29, 12, 12)),
+        ] {
+            let got = (
+                count(os, PresetGroup::System),
+                count(os, PresetGroup::Meeting),
+                count(os, PresetGroup::Window),
+                count(os, PresetGroup::Dev),
+            );
+            assert_eq!(got, want, "{os:?}");
+        }
+    }
+
+    #[test]
+    fn meeting_presets_have_an_app_or_are_generic() {
+        for os in ALL_OS {
+            let list = presets(os);
+            let generic: Vec<_> = list
+                .iter()
+                .filter(|p| p.group == PresetGroup::Meeting && p.app.is_none())
+                .map(|p| p.id.as_str())
+                .collect();
+            assert_eq!(
+                generic,
+                [
+                    "meeting-push-to-talk",
+                    "meeting-blur",
+                    "meeting-reactions",
+                    "meeting-schedule"
+                ]
+            );
+            // Every app preset id names its app.
+            for p in list.iter().filter(|p| p.app.is_some()) {
+                let app = serde_json::to_value(p.app).unwrap();
+                let want = format!("meeting-{}-", app.as_str().unwrap());
+                assert!(p.id.starts_with(&want), "{}", p.id);
+                assert_eq!(p.group, PresetGroup::Meeting);
+            }
+            assert_eq!(get(&list, "meeting-push-to-talk").mode, ButtonMode::Hold);
+        }
+    }
+
+    #[test]
+    fn meeting_shortcuts_follow_the_table() {
+        let win = presets(TargetOs::Windows);
+        let mac = presets(TargetOs::MacOs);
+        assert_eq!(hotkey(&win, "meeting-teams-mic"), "ctrl+shift+m");
+        assert_eq!(hotkey(&mac, "meeting-teams-mic"), "meta+shift+m");
+        assert_eq!(hotkey(&win, "meeting-zoom-leave"), "alt+q");
+        assert_eq!(hotkey(&mac, "meeting-zoom-leave"), "meta+w");
+        assert_eq!(hotkey(&mac, "meeting-meet-chat"), "ctrl+meta+c");
+        assert_eq!(hotkey(&win, "meeting-lark-camera"), "ctrl+shift+v");
+        assert_eq!(get(&win, "meeting-zoom-record").app, Some(MeetingApp::Zoom));
+        // Zalo and the generic presets are empty templates.
+        for id in [
+            "meeting-zalo-mic",
+            "meeting-zalo-camera",
+            "meeting-zalo-share",
+            "meeting-zalo-leave",
+            "meeting-push-to-talk",
+            "meeting-blur",
+            "meeting-reactions",
+            "meeting-schedule",
+        ] {
+            assert_eq!(hotkey(&win, id), "", "{id}");
+            assert_eq!(hotkey(&mac, id), "", "{id}");
+            assert!(deck_with(get(&win, id)).validate().is_err(), "{id}");
+        }
+    }
+
+    #[test]
+    fn window_and_dev_shortcuts_follow_the_table() {
+        let win = presets(TargetOs::Windows);
+        let mac = presets(TargetOs::MacOs);
+        assert_eq!(hotkey(&win, "win-maximize"), "meta+up");
+        assert_eq!(hotkey(&mac, "win-maximize"), "ctrl+meta+f");
+        assert_eq!(hotkey(&mac, "win-next-desktop"), "ctrl+right");
+        assert_eq!(hotkey(&mac, "win-clean-desktop"), "meta+alt+h");
+        assert_eq!(hotkey(&win, "dev-terminal"), "ctrl+grave");
+        assert_eq!(hotkey(&mac, "dev-terminal"), "ctrl+grave");
+        assert_eq!(hotkey(&mac, "dev-run-build"), "meta+shift+b");
+        assert_eq!(hotkey(&mac, "dev-ai"), "ctrl+meta+i");
+        assert_eq!(hotkey(&mac, "dev-debug"), "f5");
+        for id in [
+            "win-snap-left",
+            "win-snap-right",
+            "win-next-screen",
+            "win-new-desktop",
+            "win-always-on-top",
+            "win-tile",
+        ] {
+            assert!(win.iter().any(|p| p.id == id), "{id} on Windows");
+            assert!(mac.iter().all(|p| p.id != id), "{id} hidden on macOS");
+        }
+        assert_eq!(hotkey(&win, "win-lock-aspect"), "");
+        assert_eq!(hotkey(&win, "dnd"), "");
+        assert_eq!(hotkey(&mac, "smart-light"), "");
+    }
+
+    #[test]
+    fn system_and_dev_presets_use_the_new_actions() {
+        for os in ALL_OS {
+            let list = presets(os);
+            for (id, op) in [
+                ("power-sleep", PowerOp::Sleep),
+                ("power-restart", PowerOp::Restart),
+                ("power-shutdown", PowerOp::Shutdown),
+            ] {
+                let p = get(&list, id);
+                assert_eq!(p.action, ActionDef::Power { op });
+                assert_eq!(p.mode, ButtonMode::Confirm);
+            }
+            assert_eq!(
+                get(&list, "timer-pomodoro").action,
+                ActionDef::Timer { minutes: 25 }
+            );
+            for (id, metric) in [
+                ("monitor-cpu", Metric::Cpu),
+                ("monitor-ram", Metric::Ram),
+                ("monitor-gpu", Metric::Gpu),
+                ("monitor-net", Metric::Net),
+            ] {
+                assert_eq!(get(&list, id).action, ActionDef::Monitor { metric });
+            }
+            let pull = get(&list, "dev-git-pull");
+            assert_eq!(
+                pull.action,
+                ActionDef::Command {
+                    program: "git".into(),
+                    args: vec!["pull".into()],
+                    cwd: Some(String::new()),
+                    confirmed: None
+                }
+            );
+            // The folder must be chosen before the deck can be saved.
+            let err = deck_with(pull).validate().unwrap_err().to_string();
+            assert_eq!(err, "button `dev-git-pull`: choose a folder first");
+            assert!(matches!(
+                &get(&list, "dev-git-commit").action,
+                ActionDef::Command { args, .. } if args == &["commit", "-am", "WIP"]
+            ));
+        }
+        // An empty shortcut is refused with a clear message.
+        let err = deck_with(get(&presets(TargetOs::Windows), "dnd"))
+            .validate()
+            .unwrap_err()
+            .to_string();
+        assert_eq!(err, "button `dnd`: record a shortcut first");
+    }
+
+    #[test]
+    fn brightness_is_windows_only() {
+        for (os, shown) in [
+            (TargetOs::Windows, true),
+            (TargetOs::MacOs, false),
+            (TargetOs::Linux, false),
+        ] {
+            let list = presets(os);
+            for id in ["brightness-up", "brightness-down"] {
+                assert_eq!(list.iter().any(|p| p.id == id), shown, "{os:?} {id}");
+            }
+        }
+        assert_eq!(
+            get(&presets(TargetOs::Windows), "brightness-up").action,
+            ActionDef::Brightness {
+                op: BrightnessOp::Up
+            }
+        );
+    }
+
+    #[test]
+    fn only_templates_need_a_choice_before_they_save() {
+        for os in ALL_OS {
+            for p in presets(os) {
+                let needs_choice = match &p.action {
+                    ActionDef::Hotkey { chord } => chord.is_empty(),
+                    ActionDef::Command { cwd, .. } => cwd.as_deref() == Some(""),
+                    ActionDef::Obs { scene, source, .. } => {
+                        scene.as_deref() == Some("") || source.as_deref() == Some("")
+                    }
+                    _ => false,
+                };
+                // The empty sound hash is checked by `save_deck`, not by `validate`.
+                if !matches!(p.action, ActionDef::Sound { .. }) {
+                    let saves = deck_with(&p).validate().is_ok();
+                    assert_eq!(saves, !needs_choice, "{os:?} {}", p.id);
+                }
+            }
+        }
     }
 
     #[test]

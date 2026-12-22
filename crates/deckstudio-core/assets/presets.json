@@ -508,5 +508,706 @@
     "name": "mic-off"
    }
   }
+ },
+ {
+  "id": "monitor-cpu",
+  "name": "CPU",
+  "group": "system",
+  "face": "cpu",
+  "action": {
+   "type": "monitor",
+   "metric": "cpu"
+  }
+ },
+ {
+  "id": "monitor-ram",
+  "name": "RAM",
+  "group": "system",
+  "face": "ram",
+  "action": {
+   "type": "monitor",
+   "metric": "ram"
+  }
+ },
+ {
+  "id": "monitor-gpu",
+  "name": "GPU",
+  "group": "system",
+  "face": "gpu",
+  "action": {
+   "type": "monitor",
+   "metric": "gpu"
+  }
+ },
+ {
+  "id": "monitor-net",
+  "name": "Network",
+  "group": "system",
+  "face": "network",
+  "action": {
+   "type": "monitor",
+   "metric": "net"
+  }
+ },
+ {
+  "id": "brightness-up",
+  "name": "Brightness up",
+  "group": "system",
+  "face": "brightness-up",
+  "osAction": {
+   "windows": {
+    "type": "brightness",
+    "op": "up"
+   },
+   "macos": null
+  },
+  "notOnLinux": true
+ },
+ {
+  "id": "brightness-down",
+  "name": "Brightness down",
+  "group": "system",
+  "face": "brightness-down",
+  "osAction": {
+   "windows": {
+    "type": "brightness",
+    "op": "down"
+   },
+   "macos": null
+  },
+  "notOnLinux": true
+ },
+ {
+  "id": "dnd",
+  "name": "Do not disturb",
+  "group": "system",
+  "face": "dnd",
+  "hotkey": {
+   "windows": "",
+   "macos": ""
+  }
+ },
+ {
+  "id": "timer-pomodoro",
+  "name": "Pomodoro 25",
+  "group": "system",
+  "face": "timer",
+  "action": {
+   "type": "timer",
+   "minutes": 25
+  }
+ },
+ {
+  "id": "smart-light",
+  "name": "Smart light",
+  "group": "system",
+  "face": "smart-light",
+  "hotkey": {
+   "windows": "",
+   "macos": ""
+  }
+ },
+ {
+  "id": "power-sleep",
+  "name": "Sleep",
+  "group": "system",
+  "face": "sleep",
+  "action": {
+   "type": "power",
+   "op": "sleep"
+  },
+  "mode": "confirm"
+ },
+ {
+  "id": "power-restart",
+  "name": "Restart",
+  "group": "system",
+  "face": "restart",
+  "action": {
+   "type": "power",
+   "op": "restart"
+  },
+  "mode": "confirm"
+ },
+ {
+  "id": "power-shutdown",
+  "name": "Shut down",
+  "group": "system",
+  "face": "shutdown",
+  "action": {
+   "type": "power",
+   "op": "shutdown"
+  },
+  "mode": "confirm"
+ },
+ {
+  "id": "win-snap-left",
+  "name": "Snap left",
+  "group": "window",
+  "face": "snap-left",
+  "hotkey": {
+   "windows": "meta+left",
+   "macos": null
+  }
+ },
+ {
+  "id": "win-snap-right",
+  "name": "Snap right",
+  "group": "window",
+  "face": "snap-right",
+  "hotkey": {
+   "windows": "meta+right",
+   "macos": null
+  }
+ },
+ {
+  "id": "win-maximize",
+  "name": "Maximize",
+  "group": "window",
+  "face": "maximize",
+  "hotkey": {
+   "windows": "meta+up",
+   "macos": "ctrl+meta+f"
+  }
+ },
+ {
+  "id": "win-minimize",
+  "name": "Minimize",
+  "group": "window",
+  "face": "minimize",
+  "hotkey": {
+   "windows": "meta+down",
+   "macos": "meta+m"
+  }
+ },
+ {
+  "id": "win-next-screen",
+  "name": "Next screen",
+  "group": "window",
+  "face": "next-screen",
+  "hotkey": {
+   "windows": "meta+shift+right",
+   "macos": null
+  }
+ },
+ {
+  "id": "win-prev-desktop",
+  "name": "Previous desktop",
+  "group": "window",
+  "face": "prev-desktop",
+  "hotkey": {
+   "windows": "ctrl+meta+left",
+   "macos": "ctrl+left"
+  }
+ },
+ {
+  "id": "win-next-desktop",
+  "name": "Next desktop",
+  "group": "window",
+  "face": "next-desktop",
+  "hotkey": {
+   "windows": "ctrl+meta+right",
+   "macos": "ctrl+right"
+  }
+ },
+ {
+  "id": "win-new-desktop",
+  "name": "New desktop",
+  "group": "window",
+  "face": "new-desktop",
+  "hotkey": {
+   "windows": "ctrl+meta+d",
+   "macos": null
+  }
+ },
+ {
+  "id": "win-always-on-top",
+  "name": "Always on top",
+  "group": "window",
+  "face": "always-on-top",
+  "hotkey": {
+   "windows": "ctrl+meta+t",
+   "macos": null
+  }
+ },
+ {
+  "id": "win-tile",
+  "name": "Tile windows",
+  "group": "window",
+  "face": "tile-windows",
+  "hotkey": {
+   "windows": "meta+z",
+   "macos": null
+  }
+ },
+ {
+  "id": "win-clean-desktop",
+  "name": "Clean desktop",
+  "group": "window",
+  "face": "clean-desktop",
+  "hotkey": {
+   "windows": "meta+m",
+   "macos": "meta+alt+h"
+  }
+ },
+ {
+  "id": "win-lock-aspect",
+  "name": "Lock aspect",
+  "group": "window",
+  "face": "lock-aspect",
+  "hotkey": {
+   "windows": "",
+   "macos": ""
+  }
+ },
+ {
+  "id": "dev-terminal",
+  "name": "Terminal",
+  "group": "dev",
+  "face": "terminal",
+  "hotkey": {
+   "windows": "ctrl+grave",
+   "macos": "ctrl+grave"
+  }
+ },
+ {
+  "id": "dev-run-build",
+  "name": "Run / Build",
+  "group": "dev",
+  "face": "run-build",
+  "hotkey": {
+   "windows": "ctrl+shift+b",
+   "macos": "meta+shift+b"
+  }
+ },
+ {
+  "id": "dev-debug",
+  "name": "Debug",
+  "group": "dev",
+  "face": "debug",
+  "hotkey": {
+   "windows": "f5",
+   "macos": "f5"
+  }
+ },
+ {
+  "id": "dev-stop",
+  "name": "Stop",
+  "group": "dev",
+  "face": "stop",
+  "hotkey": {
+   "windows": "shift+f5",
+   "macos": "shift+f5"
+  }
+ },
+ {
+  "id": "dev-logs",
+  "name": "Inspect / Logs",
+  "group": "dev",
+  "face": "inspect-logs",
+  "hotkey": {
+   "windows": "ctrl+shift+u",
+   "macos": "meta+shift+u"
+  }
+ },
+ {
+  "id": "dev-format",
+  "name": "Format",
+  "group": "dev",
+  "face": "format-code",
+  "hotkey": {
+   "windows": "shift+alt+f",
+   "macos": "shift+alt+f"
+  }
+ },
+ {
+  "id": "dev-comment",
+  "name": "Comment",
+  "group": "dev",
+  "face": "comment-code",
+  "hotkey": {
+   "windows": "ctrl+/",
+   "macos": "meta+/"
+  }
+ },
+ {
+  "id": "dev-search",
+  "name": "Search in files",
+  "group": "dev",
+  "face": "search-files",
+  "hotkey": {
+   "windows": "ctrl+shift+f",
+   "macos": "meta+shift+f"
+  }
+ },
+ {
+  "id": "dev-ai",
+  "name": "AI assistant",
+  "group": "dev",
+  "face": "ai-assistant",
+  "hotkey": {
+   "windows": "ctrl+alt+i",
+   "macos": "ctrl+meta+i"
+  }
+ },
+ {
+  "id": "dev-git-pull",
+  "name": "Git pull",
+  "group": "dev",
+  "face": "git-pull",
+  "action": {
+   "type": "command",
+   "program": "git",
+   "args": [
+    "pull"
+   ],
+   "cwd": ""
+  }
+ },
+ {
+  "id": "dev-git-push",
+  "name": "Git push",
+  "group": "dev",
+  "face": "git-push",
+  "action": {
+   "type": "command",
+   "program": "git",
+   "args": [
+    "push"
+   ],
+   "cwd": ""
+  }
+ },
+ {
+  "id": "dev-git-commit",
+  "name": "Git commit",
+  "group": "dev",
+  "face": "git-commit",
+  "action": {
+   "type": "command",
+   "program": "git",
+   "args": [
+    "commit",
+    "-am",
+    "WIP"
+   ],
+   "cwd": ""
+  }
+ },
+ {
+  "id": "meeting-teams-mic",
+  "name": "Teams: Mic",
+  "group": "meeting",
+  "face": "mic",
+  "hotkey": {
+   "windows": "ctrl+shift+m",
+   "macos": "meta+shift+m"
+  },
+  "app": "teams"
+ },
+ {
+  "id": "meeting-teams-camera",
+  "name": "Teams: Camera",
+  "group": "meeting",
+  "face": "camera-toggle",
+  "hotkey": {
+   "windows": "ctrl+shift+o",
+   "macos": "meta+shift+o"
+  },
+  "app": "teams"
+ },
+ {
+  "id": "meeting-teams-share",
+  "name": "Teams: Share screen",
+  "group": "meeting",
+  "face": "share-screen",
+  "hotkey": {
+   "windows": "ctrl+shift+e",
+   "macos": "meta+shift+e"
+  },
+  "app": "teams"
+ },
+ {
+  "id": "meeting-teams-hand",
+  "name": "Teams: Raise hand",
+  "group": "meeting",
+  "face": "raise-hand",
+  "hotkey": {
+   "windows": "ctrl+shift+k",
+   "macos": "meta+shift+k"
+  },
+  "app": "teams"
+ },
+ {
+  "id": "meeting-teams-leave",
+  "name": "Teams: Leave",
+  "group": "meeting",
+  "face": "leave-call",
+  "hotkey": {
+   "windows": "ctrl+shift+h",
+   "macos": "meta+shift+h"
+  },
+  "app": "teams"
+ },
+ {
+  "id": "meeting-zoom-mic",
+  "name": "Zoom: Mic",
+  "group": "meeting",
+  "face": "mic",
+  "hotkey": {
+   "windows": "alt+a",
+   "macos": "meta+shift+a"
+  },
+  "app": "zoom"
+ },
+ {
+  "id": "meeting-zoom-camera",
+  "name": "Zoom: Camera",
+  "group": "meeting",
+  "face": "camera-toggle",
+  "hotkey": {
+   "windows": "alt+v",
+   "macos": "meta+shift+v"
+  },
+  "app": "zoom"
+ },
+ {
+  "id": "meeting-zoom-share",
+  "name": "Zoom: Share screen",
+  "group": "meeting",
+  "face": "share-screen",
+  "hotkey": {
+   "windows": "alt+s",
+   "macos": "meta+shift+s"
+  },
+  "app": "zoom"
+ },
+ {
+  "id": "meeting-zoom-hand",
+  "name": "Zoom: Raise hand",
+  "group": "meeting",
+  "face": "raise-hand",
+  "hotkey": {
+   "windows": "alt+y",
+   "macos": "alt+y"
+  },
+  "app": "zoom"
+ },
+ {
+  "id": "meeting-zoom-participants",
+  "name": "Zoom: Participants",
+  "group": "meeting",
+  "face": "participants",
+  "hotkey": {
+   "windows": "alt+u",
+   "macos": "meta+u"
+  },
+  "app": "zoom"
+ },
+ {
+  "id": "meeting-zoom-chat",
+  "name": "Zoom: Chat",
+  "group": "meeting",
+  "face": "chat",
+  "hotkey": {
+   "windows": "alt+h",
+   "macos": "meta+shift+h"
+  },
+  "app": "zoom"
+ },
+ {
+  "id": "meeting-zoom-record",
+  "name": "Zoom: Record",
+  "group": "meeting",
+  "face": "record-meeting",
+  "hotkey": {
+   "windows": "alt+r",
+   "macos": "meta+shift+r"
+  },
+  "app": "zoom"
+ },
+ {
+  "id": "meeting-zoom-mute-all",
+  "name": "Zoom: Mute all",
+  "group": "meeting",
+  "face": "mute-all",
+  "hotkey": {
+   "windows": "alt+m",
+   "macos": "ctrl+meta+m"
+  },
+  "app": "zoom"
+ },
+ {
+  "id": "meeting-zoom-leave",
+  "name": "Zoom: Leave",
+  "group": "meeting",
+  "face": "leave-call",
+  "hotkey": {
+   "windows": "alt+q",
+   "macos": "meta+w"
+  },
+  "app": "zoom"
+ },
+ {
+  "id": "meeting-meet-mic",
+  "name": "Meet: Mic",
+  "group": "meeting",
+  "face": "mic",
+  "hotkey": {
+   "windows": "ctrl+d",
+   "macos": "meta+d"
+  },
+  "app": "meet"
+ },
+ {
+  "id": "meeting-meet-camera",
+  "name": "Meet: Camera",
+  "group": "meeting",
+  "face": "camera-toggle",
+  "hotkey": {
+   "windows": "ctrl+e",
+   "macos": "meta+e"
+  },
+  "app": "meet"
+ },
+ {
+  "id": "meeting-meet-hand",
+  "name": "Meet: Raise hand",
+  "group": "meeting",
+  "face": "raise-hand",
+  "hotkey": {
+   "windows": "ctrl+alt+h",
+   "macos": "ctrl+meta+h"
+  },
+  "app": "meet"
+ },
+ {
+  "id": "meeting-meet-chat",
+  "name": "Meet: Chat",
+  "group": "meeting",
+  "face": "chat",
+  "hotkey": {
+   "windows": "ctrl+alt+c",
+   "macos": "ctrl+meta+c"
+  },
+  "app": "meet"
+ },
+ {
+  "id": "meeting-meet-participants",
+  "name": "Meet: Participants",
+  "group": "meeting",
+  "face": "participants",
+  "hotkey": {
+   "windows": "ctrl+alt+p",
+   "macos": "ctrl+meta+p"
+  },
+  "app": "meet"
+ },
+ {
+  "id": "meeting-lark-mic",
+  "name": "Lark: Mic",
+  "group": "meeting",
+  "face": "mic",
+  "hotkey": {
+   "windows": "ctrl+shift+d",
+   "macos": "meta+shift+d"
+  },
+  "app": "lark"
+ },
+ {
+  "id": "meeting-lark-camera",
+  "name": "Lark: Camera",
+  "group": "meeting",
+  "face": "camera-toggle",
+  "hotkey": {
+   "windows": "ctrl+shift+v",
+   "macos": "meta+shift+v"
+  },
+  "app": "lark"
+ },
+ {
+  "id": "meeting-zalo-mic",
+  "name": "Zalo: Mic",
+  "group": "meeting",
+  "face": "mic",
+  "hotkey": {
+   "windows": "",
+   "macos": ""
+  },
+  "app": "zalo"
+ },
+ {
+  "id": "meeting-zalo-camera",
+  "name": "Zalo: Camera",
+  "group": "meeting",
+  "face": "camera-toggle",
+  "hotkey": {
+   "windows": "",
+   "macos": ""
+  },
+  "app": "zalo"
+ },
+ {
+  "id": "meeting-zalo-share",
+  "name": "Zalo: Share screen",
+  "group": "meeting",
+  "face": "share-screen",
+  "hotkey": {
+   "windows": "",
+   "macos": ""
+  },
+  "app": "zalo"
+ },
+ {
+  "id": "meeting-zalo-leave",
+  "name": "Zalo: Leave",
+  "group": "meeting",
+  "face": "leave-call",
+  "hotkey": {
+   "windows": "",
+   "macos": ""
+  },
+  "app": "zalo"
+ },
+ {
+  "id": "meeting-push-to-talk",
+  "name": "Push-to-talk",
+  "group": "meeting",
+  "face": "push-to-talk",
+  "hotkey": {
+   "windows": "",
+   "macos": ""
+  },
+  "mode": "hold"
+ },
+ {
+  "id": "meeting-blur",
+  "name": "Blur background",
+  "group": "meeting",
+  "face": "blur-background",
+  "hotkey": {
+   "windows": "",
+   "macos": ""
+  }
+ },
+ {
+  "id": "meeting-reactions",
+  "name": "Reactions",
+  "group": "meeting",
+  "face": "reactions",
+  "hotkey": {
+   "windows": "",
+   "macos": ""
+  }
+ },
+ {
+  "id": "meeting-schedule",
+  "name": "Schedule call",
+  "group": "meeting",
+  "face": "schedule-call",
+  "hotkey": {
+   "windows": "",
+   "macos": ""
+  }
  }
 ]

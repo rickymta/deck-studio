@@ -285,7 +285,7 @@ fn start_server(port: u16, app_handle: &tauri::AppHandle) -> Result<Started, Str
         name.clone(),
         env!("CARGO_PKG_VERSION").to_string(),
     )
-    .with_actions(actions)?;
+    .with_actions(actions.clone())?;
     let serving = state.clone();
     tauri::async_runtime::spawn(async move {
         if let Err(e) = serve(listener, serving).await {
@@ -299,14 +299,9 @@ fn start_server(port: u16, app_handle: &tauri::AppHandle) -> Result<Started, Str
             None
         }
     };
-    let deck_api = Arc::new(DeckApi::new(
-        deck,
-        icons,
-        sound_store,
-        backend,
-        launcher,
-        sounds,
-    ));
+    let deck_api = Arc::new(
+        DeckApi::new(deck, icons, sound_store, backend, launcher, sounds).with_actions(actions),
+    );
     Ok(Started {
         state,
         deck_api,
@@ -516,6 +511,9 @@ pub fn run() {
             deck_cmd::builtin_icons,
             deck_cmd::list_presets,
             deck_cmd::run_action,
+            deck_cmd::confirm_command,
+            deck_cmd::command_output,
+            deck_cmd::run_power_confirmed,
             obs_cmd::get_obs_settings,
             obs_cmd::save_obs_settings,
             obs_cmd::set_obs_password,
