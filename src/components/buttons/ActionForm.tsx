@@ -73,7 +73,18 @@ const field = 'w-full rounded border border-zinc-700 bg-zinc-800 px-2 py-1 text-
 const COUNTDOWN_S = 2
 
 /** Run: hotkeys fire into the focused window (DeckStudio itself), so they wait 2 s, cancelable. */
-function RunButton({ action, onRan }: { action: ActionDef; onRan?: () => void }) {
+function RunButton({
+  action,
+  buttonId,
+  saved,
+  onRan,
+}: {
+  action: ActionDef
+  buttonId: string
+  /** The button is in the stored deck: command and timer try-its run under its id. */
+  saved: boolean
+  onRan?: () => void
+}) {
   const [count, setCount] = useState<number | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [done, setDone] = useState(false)
@@ -91,7 +102,7 @@ function RunButton({ action, onRan }: { action: ActionDef; onRan?: () => void })
 
   const fire = () => {
     setCount(null)
-    runAction(action)
+    runAction(action, saved ? buttonId : undefined)
       .then((l) => {
         setLevel(l)
         setDone(true)
@@ -114,6 +125,8 @@ function RunButton({ action, onRan }: { action: ActionDef; onRan?: () => void })
     setCount(null)
   }
 
+  if (action.type === 'timer' && !saved)
+    return <p className="text-xs text-zinc-500">Save first to try the timer.</p>
   return (
     <div>
       {count === null ? (
@@ -301,6 +314,14 @@ function CommandFields({
   }, [buttonId])
   useEffect(() => {
     refresh()
+    // A run ends later than it starts: look again for a few seconds after Run.
+    if (refreshKey === 0) return
+    const iv = setInterval(refresh, 1000)
+    const stop = setTimeout(() => clearInterval(iv), 10_000)
+    return () => {
+      clearInterval(iv)
+      clearTimeout(stop)
+    }
   }, [refresh, refreshKey])
 
   const unconfirmed = hash !== null && action.program.trim() !== '' && action.confirmed !== hash
@@ -624,6 +645,7 @@ export default function ActionForm({
   action,
   buttonId,
   onAllowCommand,
+  saved,
   deck,
   onChange,
   onPatchAction,
@@ -631,6 +653,8 @@ export default function ActionForm({
 }: {
   focusField?: FocusField | null
   buttonId: string
+  /** The button is in the last saved deck. */
+  saved: boolean
   onAllowCommand: (buttonId: string) => Promise<void>
   action: ActionDef
   deck: DeckConfig
@@ -940,7 +964,11 @@ export default function ActionForm({
           {action.type === 'power' ? (
             <HoldToRun op={action.op} />
           ) : (
-            <RunButton action={action} onRan={() => setRunTick((n) => n + 1)} />
+            <RunButton
+              action={action}
+              buttonId={buttonId}
+              saved={saved}
+              onRan={() => setRunTick((n) => n + 1)} />
           )}
         </div>
       )}

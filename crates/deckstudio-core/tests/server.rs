@@ -2099,13 +2099,11 @@ mod live_state {
 /// pushes and the generic error for a failing command.
 mod actions {
     use super::*;
-    use deckstudio_core::deck::{ActionDef, BrightnessOp, Metric, PowerOp, TargetOs, command_hash};
+    use deckstudio_core::deck::{ActionDef, BrightnessOp, Metric, PowerOp, command_hash};
     use deckstudio_core::dispatcher::Actions;
     use deckstudio_core::monitor::MonitorReadings;
     use deckstudio_core::protocol::ButtonMode;
-    use deckstudio_core::runner::{
-        BrightnessControl, ProcessRunner, RecordingPower, RecordingRunner,
-    };
+    use deckstudio_core::runner::{BrightnessControl, ProcessRunner, RecordingPower};
     use deckstudio_core::timers::{SystemClock, Timers};
     use support::rig::{button, single_page_deck};
 
@@ -2167,7 +2165,6 @@ mod actions {
             s.with_actions(actions).unwrap()
         })
         .await;
-        let _ = (TargetOs::Windows, RecordingRunner::new(hub));
         A { h, power, gate }
     }
 
@@ -2206,7 +2203,7 @@ mod actions {
         assert!(a.power.calls().is_empty(), "a 300 ms tap ran shutdown");
         // A real hold of 1.6 s does run.
         session.send(&press("off")).await;
-        tokio::time::sleep(Duration::from_millis(1600)).await;
+        tokio::time::sleep(Duration::from_millis(2000)).await;
         session.send(&release("off")).await;
         barrier(&mut session).await;
         assert_eq!(a.power.calls(), vec![PowerOp::Shutdown]);

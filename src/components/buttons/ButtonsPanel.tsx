@@ -71,6 +71,14 @@ export default function ButtonsPanel({
   const [history] = useState(() => new History())
 
   const dirty = deck !== null && canonical(deck) !== baseline
+  const savedIds = useMemo(() => {
+    try {
+      const d = JSON.parse(baseline) as DeckConfig
+      return new Set(d.pages.flatMap((p) => p.buttons.map((b) => b.id)))
+    } catch {
+      return new Set<string>()
+    }
+  }, [baseline])
   const latest = useRef({ baseline, dirty })
   useEffect(() => {
     latest.current = { baseline, dirty }
@@ -496,6 +504,7 @@ export default function ButtonsPanel({
           key={`${page.id}:${selected?.id ?? ''}:${focusField ?? ''}`}
           focusField={focusField}
           onAllowCommand={allowCommand}
+          saved={selected !== null && savedIds.has(selected.id)}
           busy={allowing || saving}
           button={selected}
           deck={deck}

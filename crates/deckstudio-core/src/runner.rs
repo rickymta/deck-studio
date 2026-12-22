@@ -87,15 +87,31 @@ impl ProcessRunner {
     }
 }
 
-/// Sends the lines of `r` (lossy UTF-8) until it ends.
+/// The longest line kept; the rest of a longer line is dropped up to its newline.
+const MAX_LINE: usize = 4096;
+
+/// Sends the lines of `r` (lossy UTF-8, each cut at [`MAX_LINE`] bytes) until it ends.
 fn pump(r: impl Read, tx: &mpsc::Sender<String>) {
     let mut r = std::io::BufReader::new(r);
     let mut buf = Vec::new();
+    let mut skipping = false;
     loop {
         buf.clear();
-        match std::io::BufRead::read_until(&mut r, b'\n', &mut buf) {
+        // Never reads more than the cap (+1 for the newline) into memory.
+        let mut got = Read::take(&mut r, (MAX_LINE + 1) as u64);
+        match std::io::BufRead::read_until(&mut got, b'\n', &mut buf) {
             Ok(0) | Err(_) => return,
             Ok(_) => {
+                let complete = buf.last() == Some(&b'\n');
+                if skipping {
+                    // The tail of a line already sent (cut): drop it.
+                    skipping = !complete;
+                    continue;
+                }
+                if !complete && buf.len() > MAX_LINE {
+                    buf.truncate(MAX_LINE);
+                    skipping = true;
+                }
                 let line = String::from_utf8_lossy(&buf);
                 if tx
                     .send(line.trim_end_matches(['\r', '\n']).to_owned())

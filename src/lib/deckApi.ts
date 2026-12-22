@@ -12,7 +12,8 @@ export const saveDeck = (deck: DeckConfig) => invoke<void>('save_deck', { deck }
 export const importIcon = (path: string) => invoke<string>('import_icon', { path })
 export const importSound = (path: string) => invoke<string>('import_sound', { path })
 export const listPresets = () => invoke<Preset[]>('list_presets')
-export const runAction = (action: ActionDef) => invoke<number | null>('run_action', { action })
+export const runAction = (action: ActionDef, buttonId?: string) =>
+  invoke<number | null>('run_action', { action, buttonId: buttonId ?? null })
 export interface CommandOutput {
   exitCode: number
   lines: string[]

@@ -90,6 +90,16 @@ fn command_keeps_exit_code_and_output() {
 }
 
 #[test]
+fn a_huge_single_line_is_cut_at_4096_bytes() {
+    let r = ProcessRunner::new(Arc::new(LiveHub::new()));
+    r.start("b", &helper(), &["--long".into(), "1000000".into()], None)
+        .unwrap();
+    let (code, lines) = wait_output(&r, "b");
+    assert_eq!(code, 0);
+    assert_eq!(lines, vec!["x".repeat(4096), "tail".to_owned()]);
+}
+
+#[test]
 fn command_start_failure_is_an_error_and_not_running() {
     let hub = Arc::new(LiveHub::new());
     let r = ProcessRunner::new(hub.clone());

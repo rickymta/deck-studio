@@ -215,6 +215,12 @@ impl DeckApi {
                     return Err(format!("button `{}`: sound file is missing", b.id));
                 }
             }
+            if let ActionDef::Command { cwd: Some(cwd), .. } = &b.action
+                && !cwd.is_empty()
+                && !Path::new(cwd).is_dir()
+            {
+                return Err(format!("button `{}`: the folder does not exist", b.id));
+            }
             let on_face = b.state.as_ref().and_then(|s| s.on_face.as_ref());
             for face in [Some(&b.face), on_face].into_iter().flatten() {
                 if let Face::Image { hash } = face
@@ -271,8 +277,34 @@ impl DeckApi {
             .collect()
     }
 
-    /// Runs `action` once on this computer ("try it" in the editor).
-    pub fn run_action(&self, action: &ActionDef) -> Result<(), String> {
+    /// The id a try-it run of `button_id` uses: the real one when the button is in the
+    /// stored deck (so "Last run" and the timer show it), `TEST_BUTTON` otherwise.
+    fn run_id<'a>(&self, button_id: Option<&'a str>) -> (&'a str, bool) {
+        match button_id {
+            Some(id)
+                if self
+                    .deck
+                    .get()
+                    .pages
+                    .iter()
+                    .flat_map(|p| &p.buttons)
+                    .any(|b| b.id == id) =>
+            {
+                (id, true)
+            }
+            _ => (TEST_BUTTON, false),
+        }
+    }
+
+    /// Runs `action` once on this computer ("try it" in the editor). `button_id` is the
+    /// button being edited: a command or timer runs under it when it is saved.
+    ///
+    /// Trust model: the phone is untrusted; the desktop UI and `deck.json` are trusted.
+    /// A command runs only when its `confirmed` hash matches its program, args and
+    /// folder (and, for a saved button, the stored deck says the same), so editing a
+    /// command needs a new confirmation.
+    pub fn run_action_as(&self, action: &ActionDef, button_id: Option<&str>) -> Result<(), String> {
+        let (run_id, stored) = self.run_id(button_id);
         match action {
             ActionDef::Hotkey { chord } => {
                 let parsed =
@@ -310,15 +342,29 @@ impl DeckApi {
                 if confirmed.as_deref() != Some(expected.as_str()) {
                     return Err("Confirm this command first.".to_owned());
                 }
-                self.runner
-                    .start(TEST_BUTTON, program, args, cwd.as_deref())
+                if stored {
+                    let deck = self.deck.get();
+                    let saved = deck
+                        .pages
+                        .iter()
+                        .flat_map(|p| &p.buttons)
+                        .find(|b| b.id == run_id);
+                    let ok = matches!(
+                        saved.map(|b| &b.action),
+                        Some(ActionDef::Command { confirmed: Some(c), .. }) if *c == expected
+                    );
+                    if !ok {
+                        return Err("Confirm this command first.".to_owned());
+                    }
+                }
+                self.runner.start(run_id, program, args, cwd.as_deref())
             }
             ActionDef::Power { .. } => {
                 Err("Hold the button on the phone or use Hold to run.".to_owned())
             }
             ActionDef::Monitor { .. } => self.launcher.launch(task_manager(), &[]),
             ActionDef::Timer { minutes } => {
-                self.timers.toggle(TEST_BUTTON, *minutes);
+                self.timers.toggle(run_id, *minutes);
                 Ok(())
             }
             ActionDef::Brightness { op } => self
@@ -326,6 +372,12 @@ impl DeckApi {
                 .step(*op == deckstudio_core::deck::BrightnessOp::Up)
                 .map(|_| ()),
         }
+    }
+
+    /// [`Self::run_action_as`] without a button (tests).
+    #[cfg(test)]
+    pub fn run_action(&self, action: &ActionDef) -> Result<(), String> {
+        self.run_action_as(action, None)
     }
 
     /// Presses the modifiers and the key, then releases them in reverse order.
@@ -469,14 +521,18 @@ pub async fn run_power_confirmed(agent: State<'_, Agent>, op: PowerOp) -> Result
 }
 
 #[tauri::command]
-pub async fn run_action(agent: State<'_, Agent>, action: ActionDef) -> Result<Option<u8>, String> {
+pub async fn run_action(
+    agent: State<'_, Agent>,
+    action: ActionDef,
+    button_id: Option<String>,
+) -> Result<Option<u8>, String> {
     // OBS and system actions go through the OBS client / audio device, not the input
     // backend; `system.volume` answers the current level (it only reads).
     if matches!(action, ActionDef::Obs { .. } | ActionDef::System { .. }) {
         return crate::obs_cmd::parts(&agent)?.run(&action).await;
     }
     let api = api(&agent)?;
-    blocking(move || api.run_action(&action)).await?;
+    blocking(move || api.run_action_as(&action, button_id.as_deref())).await?;
     Ok(None)
 }
 
@@ -1165,6 +1221,37 @@ mod tests {
         assert_eq!(calls[0].program, "git");
         assert_eq!(calls[0].args, ["status"]);
         assert_eq!(calls[0].cwd.as_deref(), Some("/tmp"));
+    }
+
+    #[test]
+    fn save_deck_rejects_a_command_folder_that_does_not_exist() {
+        let (r, _fx) = rig_with_effects();
+        let mut b = command_button("c");
+        if let ActionDef::Command { cwd, .. } = &mut b.action {
+            *cwd = Some("/no/such/folder-xyz".into());
+        }
+        assert_eq!(
+            r.api.save_deck(deck_of(vec![b])).unwrap_err(),
+            "button `c`: the folder does not exist"
+        );
+    }
+
+    #[test]
+    fn try_it_of_a_saved_command_and_timer_uses_the_real_button_id() {
+        let (r, fx) = rig_with_effects();
+        r.api.save_deck(deck_of(vec![command_button("c")])).unwrap();
+        let deck = r.api.confirm_command("c").unwrap();
+        let action = deck.pages[0].buttons[0].action.clone();
+        r.api.run_action_as(&action, Some("c")).unwrap();
+        // Unsaved ids fall back to the test button.
+        r.api.run_action_as(&action, Some("nope")).unwrap();
+        let ids: Vec<String> = fx
+            .runner
+            .calls()
+            .iter()
+            .map(|c| c.button_id.clone())
+            .collect();
+        assert_eq!(ids, ["c", TEST_BUTTON]);
     }
 
     #[test]

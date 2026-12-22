@@ -113,8 +113,8 @@ The **Buttons** tab also offers these actions, a bigger icon set (80 built-in ic
 - **`timer`** is a Pomodoro of 1–180 min. Press to start, press again to stop and reset. The label counts down as `mm:ss`
   (the clock lives on the computer, so every phone sees the same time); when it runs out the computer shows a
   "Pomodoro finished" notification and the button blinks 5 times.
-- **`brightness`** (Windows only) raises or lowers the screen brightness by 10 through WMI. On other systems, or when WMI
-  fails, the button is dimmed.
+- **`brightness`** (Windows only) raises or lowers the screen brightness by 10 through WMI. On other systems, or when WMI is
+  not available (checked once, when DeckStudio starts), the button is dimmed.
 - **`power`** (sleep, restart, shut down) uses the button mode **`confirm`**: the button only runs after being **held for
   1.5 s** on the phone (a ring fills while you hold). The computer measures the hold itself, so a lost or late `release`,
   or sliding the finger off the button, never runs it. `power` needs `confirm` and `confirm` needs `power`.

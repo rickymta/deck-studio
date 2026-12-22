@@ -20,11 +20,14 @@ export default function Inspector({
   onDelete,
   focusField,
   onAllowCommand,
+  saved,
   busy = false,
 }: {
   focusField?: FocusField | null
   /** Saves if needed, then confirms the command of this button. Rejects with a message. */
   onAllowCommand: (buttonId: string) => Promise<void>
+  /** The selected button is in the last saved deck. */
+  saved: boolean
   /** A save/confirm is in flight: edits would be lost, so the form is inert. */
   busy?: boolean
   button: ButtonDef | null
@@ -126,6 +129,7 @@ export default function Inspector({
       <ActionForm
         action={button.action}
         buttonId={button.id}
+        saved={saved}
         onAllowCommand={onAllowCommand}
         deck={deck}
         focusField={focusField}

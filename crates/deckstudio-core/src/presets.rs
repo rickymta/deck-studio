@@ -485,7 +485,7 @@ mod tests {
         for (os, want) in [
             (TargetOs::Windows, (12, 29, 12, 12)),
             (TargetOs::MacOs, (10, 29, 6, 12)),
-            (TargetOs::Linux, (10, 29, 12, 12)),
+            (TargetOs::Linux, (7, 29, 12, 12)),
         ] {
             let got = (
                 count(os, PresetGroup::System),
@@ -592,6 +592,9 @@ mod tests {
                 ("power-restart", PowerOp::Restart),
                 ("power-shutdown", PowerOp::Shutdown),
             ] {
+                if os == TargetOs::Linux {
+                    continue; // power_argv has nothing for Linux
+                }
                 let p = get(&list, id);
                 assert_eq!(p.action, ActionDef::Power { op });
                 assert_eq!(p.mode, ButtonMode::Confirm);
@@ -652,6 +655,20 @@ mod tests {
                 op: BrightnessOp::Up
             }
         );
+    }
+
+    #[test]
+    fn power_presets_are_hidden_on_linux() {
+        for (os, shown) in [
+            (TargetOs::Windows, true),
+            (TargetOs::MacOs, true),
+            (TargetOs::Linux, false),
+        ] {
+            let list = presets(os);
+            for id in ["power-sleep", "power-restart", "power-shutdown"] {
+                assert_eq!(list.iter().any(|p| p.id == id), shown, "{os:?} {id}");
+            }
+        }
     }
 
     #[test]
