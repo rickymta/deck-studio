@@ -25,7 +25,7 @@ use deckstudio_core::timers::{SystemClock, Timers};
 use deckstudio_input::EnigoBackend;
 use deckstudio_sound::{RodioOut, SoundPlayer, SoundStore};
 use serde::Serialize;
-use tauri::{Emitter, Manager, State};
+use tauri::{Emitter, LogicalSize, Manager, State};
 use tokio::sync::broadcast::error::RecvError;
 
 mod alerts_task;
@@ -409,10 +409,54 @@ fn init_tracing() {
         .try_init();
 }
 
+/// The window never opens smaller than this (logical pixels).
+const MIN_WINDOW: (f64, f64) = (720.0, 480.0);
+
+/// 80 % of the screen (logical pixels), but not below [`MIN_WINDOW`].
+fn default_window_size(screen_width: f64, screen_height: f64, scale: f64) -> (f64, f64) {
+    let scale = if scale > 0.0 { scale } else { 1.0 };
+    (
+        (screen_width / scale * 0.8).round().max(MIN_WINDOW.0),
+        (screen_height / scale * 0.8).round().max(MIN_WINDOW.1),
+    )
+}
+
+/// Sizes the main window to 80 % of its screen, centres it and shows it. The window is created
+/// hidden (`tauri.conf.json`) so it does not flash at the fallback size. Without monitor
+/// information it keeps the configured size. It is always shown, whatever fails.
+fn size_main_window(app: &tauri::AppHandle) {
+    let Some(window) = app.get_webview_window("main") else {
+        return;
+    };
+    let monitor = window
+        .current_monitor()
+        .ok()
+        .flatten()
+        .or_else(|| window.primary_monitor().ok().flatten());
+    if let Some(monitor) = monitor {
+        let size = monitor.size();
+        let (w, h) = default_window_size(
+            f64::from(size.width),
+            f64::from(size.height),
+            monitor.scale_factor(),
+        );
+        if let Err(e) = window
+            .set_size(LogicalSize::new(w, h))
+            .and_then(|()| window.center())
+        {
+            tracing::warn!("cannot size window: {e}");
+        }
+    }
+    if let Err(e) = window.show() {
+        tracing::warn!("cannot show window: {e}");
+    }
+}
+
 pub fn run() {
     init_tracing();
     tauri::Builder::default()
         .setup(|app| {
+            size_main_window(app.handle());
             let port = port_from_env();
             let mut http = None;
             let (state, deck_api, obs, advertiser, error) = match start_server(port, app.handle()) {
@@ -541,4 +585,22 @@ pub fn run() {
                 tray::show_main_window(app);
             }
         });
+}
+
+#[cfg(test)]
+mod window_size_tests {
+    use super::default_window_size;
+
+    #[test]
+    fn is_eighty_percent_of_the_logical_screen() {
+        assert_eq!(default_window_size(1920.0, 1080.0, 1.0), (1536.0, 864.0));
+        // 4K at 200 %: logical 1920x1080.
+        assert_eq!(default_window_size(3840.0, 2160.0, 2.0), (1536.0, 864.0));
+    }
+
+    #[test]
+    fn never_below_the_minimum() {
+        assert_eq!(default_window_size(800.0, 600.0, 1.0), (720.0, 480.0));
+        assert_eq!(default_window_size(1000.0, 500.0, 0.0), (800.0, 480.0));
+    }
 }
