@@ -73,7 +73,7 @@ const field = 'w-full rounded border border-zinc-700 bg-zinc-800 px-2 py-1 text-
 const COUNTDOWN_S = 2
 
 /** Run: hotkeys fire into the focused window (DeckStudio itself), so they wait 2 s, cancelable. */
-function RunButton({ action }: { action: ActionDef }) {
+function RunButton({ action, onRan }: { action: ActionDef; onRan?: () => void }) {
   const [count, setCount] = useState<number | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [done, setDone] = useState(false)
@@ -95,6 +95,7 @@ function RunButton({ action }: { action: ActionDef }) {
       .then((l) => {
         setLevel(l)
         setDone(true)
+        onRan?.()
       })
       .catch((e: unknown) => setError(String(e)))
   }
@@ -164,6 +165,18 @@ function HoldToRun({ op }: { op: PowerOp }) {
     setProgress(0)
   }, [])
   useEffect(() => stop, [stop])
+  // rAF pauses in a background tab: a stale start time would fire at once on return.
+  useEffect(() => {
+    const onHide = () => {
+      if (document.visibilityState === 'hidden') stop()
+    }
+    window.addEventListener('blur', stop)
+    document.addEventListener('visibilitychange', onHide)
+    return () => {
+      window.removeEventListener('blur', stop)
+      document.removeEventListener('visibilitychange', onHide)
+    }
+  }, [stop])
   useEffect(() => {
     stop() // eslint-disable-line react-hooks/set-state-in-effect -- reset when the operation changes
     setDone(false)
@@ -196,7 +209,13 @@ function HoldToRun({ op }: { op: PowerOp }) {
     <div>
       <button
         type="button"
-        onPointerDown={start}
+        aria-describedby="hold-hint"
+        onContextMenu={(e) => e.preventDefault()}
+        onPointerDown={(e) => {
+          // Only the primary button (or touch/pen) may run a power action.
+          if (e.pointerType === 'mouse' && e.button !== 0) return
+          start()
+        }}
         onPointerUp={stop}
         onPointerLeave={stop}
         onPointerCancel={stop}
@@ -213,13 +232,17 @@ function HoldToRun({ op }: { op: PowerOp }) {
         className="relative overflow-hidden rounded bg-red-800 px-3 py-1 text-sm hover:bg-red-700"
       >
         <span
-          aria-hidden="true"
+          role={progress > 0 ? 'progressbar' : undefined}
+          aria-label="Hold progress"
+          aria-valuemin={0}
+          aria-valuemax={100}
+          aria-valuenow={Math.round(progress * 100)}
           className="absolute inset-y-0 left-0 bg-red-400/60"
           style={{ width: `${progress * 100}%` }}
         />
         <span className="relative">Hold to run</span>
       </button>
-      <p className="mt-1 text-xs text-amber-300">
+      <p id="hold-hint" className="mt-1 text-xs text-amber-300">
         Hold for 1.5 s to run this on this computer — it acts immediately.
       </p>
       {done && (
@@ -240,6 +263,7 @@ function CommandFields({
   onChange,
   onPatchAction,
   onAllowCommand,
+  refreshKey,
 }: {
   action: Extract<ActionDef, { type: 'command' }>
   buttonId: string
@@ -248,6 +272,8 @@ function CommandFields({
   onChange: (a: ActionDef, coalesce?: string) => void
   onPatchAction: (f: (a: ActionDef) => ActionDef) => void
   onAllowCommand: (buttonId: string) => Promise<void>
+  /** Bumps after a Run, so "Last run" refetches. */
+  refreshKey: number
 }) {
   const [error, setError] = useState<string | null>(null)
   const [hash, setHash] = useState<string | null>(null)
@@ -275,9 +301,9 @@ function CommandFields({
   }, [buttonId])
   useEffect(() => {
     refresh()
-  }, [refresh])
+  }, [refresh, refreshKey])
 
-  const unconfirmed = hash !== null && action.confirmed !== hash
+  const unconfirmed = hash !== null && action.program.trim() !== '' && action.confirmed !== hash
   const pick = async (kind: 'program' | 'cwd') => {
     setError(null)
     try {
@@ -299,6 +325,7 @@ function CommandFields({
     setError(null)
     try {
       await onAllowCommand(buttonId)
+      refresh()
     } catch (e) {
       setError(String(e))
     } finally {
@@ -317,7 +344,12 @@ function CommandFields({
           onChange={(e) => onChange({ ...action, program: e.target.value }, 'program')}
           className={`min-w-0 flex-1 ${field}`}
         />
-        <button type="button" onClick={() => void pick('program')} className={btn}>
+        <button
+          type="button"
+          aria-label="Choose program"
+          onClick={() => void pick('program')}
+          className={btn}
+        >
           Choose…
         </button>
       </div>
@@ -346,7 +378,12 @@ function CommandFields({
           }
           className={`min-w-0 flex-1 ${field}`}
         />
-        <button type="button" onClick={() => void pick('cwd')} className={btn}>
+        <button
+          type="button"
+          aria-label="Choose working folder"
+          onClick={() => void pick('cwd')}
+          className={btn}
+        >
           Choose…
         </button>
         {action.cwd != null && (
@@ -392,6 +429,49 @@ function CommandFields({
         <Alert message={outputError} />
       </section>
     </>
+  )
+}
+
+function TimerField({
+  minutes,
+  onChange,
+}: {
+  minutes: number
+  onChange: (a: ActionDef, coalesce?: string) => void
+}) {
+  const [text, setText] = useState(String(minutes))
+  const [touched, setTouched] = useState(false)
+  // Undo/redo changes the value from outside: follow it unless the text already means that value.
+  if (text.trim() !== '' && Number(text) !== minutes && Number.isInteger(Number(text))) {
+    setText(String(minutes))
+  }
+  const n = Number(text)
+  const bad = text.trim() === '' || !Number.isInteger(n) || n < 1 || n > 180
+  return (
+    <label className="block text-sm">
+      Minutes (1–180)
+      <input
+        type="number"
+        aria-label="Timer minutes"
+        min={1}
+        max={180}
+        step={1}
+        value={text}
+        onChange={(e) => {
+          setText(e.target.value)
+          const v = Number(e.target.value)
+          if (e.target.value.trim() !== '' && Number.isInteger(v))
+            onChange({ type: 'timer', minutes: v }, 'minutes')
+        }}
+        onBlur={() => setTouched(true)}
+        className={`mt-1 ${field}`}
+      />
+      {touched && bad && (
+        <span role="alert" className="mt-1 block text-xs text-red-300">
+          timer minutes {text.trim() === '' ? 'are missing' : text} must be 1 to 180
+        </span>
+      )}
+    </label>
   )
 }
 
@@ -561,6 +641,7 @@ export default function ActionForm({
   const [error, setError] = useState<string | null>(null)
   const hasArgs = action.type === 'launch' || action.type === 'command'
   const [argsText, setArgsText] = useState(hasArgs ? action.args.join('\n') : '')
+  const [runTick, setRunTick] = useState(0)
   const root = useRef<HTMLFieldSetElement>(null)
   const focusedField = useRef(false)
   // Templates arrive with an empty field (shortcut, folder, program): focus it once.
@@ -754,6 +835,7 @@ export default function ActionForm({
             onChange={onChange}
             onPatchAction={onPatchAction}
             onAllowCommand={onAllowCommand}
+            refreshKey={runTick}
           />
         )}
         {action.type === 'power' && (
@@ -784,23 +866,7 @@ export default function ActionForm({
             ))}
           </select>
         )}
-        {action.type === 'timer' && (
-          <label className="block text-sm">
-            Minutes (1–180)
-            <input
-              type="number"
-              aria-label="Timer minutes"
-              min={1}
-              max={180}
-              step={1}
-              value={action.minutes}
-              onChange={(e) =>
-                onChange({ type: 'timer', minutes: Math.trunc(Number(e.target.value)) }, 'minutes')
-              }
-              className={`mt-1 ${field}`}
-            />
-          </label>
-        )}
+        {action.type === 'timer' && <TimerField minutes={action.minutes} onChange={onChange} />}
         {action.type === 'brightness' && (
           <>
             <select
@@ -871,7 +937,11 @@ export default function ActionForm({
       <Alert message={error} />
       {action.type !== 'page' && (
         <div className="mt-3">
-          {action.type === 'power' ? <HoldToRun op={action.op} /> : <RunButton action={action} />}
+          {action.type === 'power' ? (
+            <HoldToRun op={action.op} />
+          ) : (
+            <RunButton action={action} onRan={() => setRunTick((n) => n + 1)} />
+          )}
         </div>
       )}
     </fieldset>

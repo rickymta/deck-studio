@@ -20,10 +20,13 @@ export default function Inspector({
   onDelete,
   focusField,
   onAllowCommand,
+  busy = false,
 }: {
   focusField?: FocusField | null
   /** Saves if needed, then confirms the command of this button. Rejects with a message. */
   onAllowCommand: (buttonId: string) => Promise<void>
+  /** A save/confirm is in flight: edits would be lost, so the form is inert. */
+  busy?: boolean
   button: ButtonDef | null
   deck: DeckConfig
   slot: number | null
@@ -47,6 +50,8 @@ export default function Inspector({
   return (
     <aside
       aria-label="Button properties"
+      aria-busy={busy}
+      inert={busy}
       className="space-y-4 rounded-lg border border-zinc-800 p-4"
     >
       <label className="block text-sm">

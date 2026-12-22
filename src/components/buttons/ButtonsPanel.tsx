@@ -57,6 +57,7 @@ export default function ButtonsPanel({
   const [issues, setIssues] = useState<DeckIssue[] | null>(null)
   const [conflict, setConflict] = useState<DeckConfig | null>(null)
   const [saving, setSaving] = useState(false)
+  const [allowing, setAllowing] = useState(false)
   const [presets, setPresets] = useState<Preset[]>([])
   const [pageId, setPageId] = useState('')
   const [slot, setSlotRaw] = useState<number | null>(null)
@@ -325,13 +326,26 @@ export default function ButtonsPanel({
 
   // Saves pending edits, then lets the backend confirm the command and adopts the stored deck.
   const allowCommand = async (buttonId: string) => {
-    if (dirty && !(await save())) {
-      throw new Error('Fix the problems above and save, then allow the command.')
+    setAllowing(true)
+    try {
+      if (dirty && !(await save())) {
+        throw new Error('Fix the problems above and save, then allow the command.')
+      }
+      const next = await confirmCommand(buttonId)
+      // Same deck plus the new `confirmed`: keep selection and undo history.
+      const sent = canonical(next)
+      deckRef.current = next
+      setDeck(next)
+      setBaseline(sent)
+      latest.current = { baseline: sent, dirty: false }
+      history.push(next)
+      lastSaved.current = sent
+      setConflict(null)
+      setSaveError(null)
+      bump((n) => n + 1)
+    } finally {
+      setAllowing(false)
     }
-    const keep = slot
-    const next = await confirmCommand(buttonId)
-    adopt(next)
-    setSlotRaw(keep)
   }
 
   const cur = () => deckRef.current ?? deck
@@ -482,6 +496,7 @@ export default function ButtonsPanel({
           key={`${page.id}:${selected?.id ?? ''}:${focusField ?? ''}`}
           focusField={focusField}
           onAllowCommand={allowCommand}
+          busy={allowing || saving}
           button={selected}
           deck={deck}
           slotCount={page.rows * page.cols}

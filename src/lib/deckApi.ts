@@ -74,7 +74,5 @@ export async function pickFolder(): Promise<string | null> {
   return typeof r === 'string' ? r : null
 }
 
-export const isWindows = () =>
-  /^win/i.test(navigator.platform) || /windows/i.test(navigator.userAgent)
 export const isMac = () => /mac/i.test(navigator.platform || navigator.userAgent)
 export const isLinux = () => /linux/i.test(navigator.platform || navigator.userAgent)
