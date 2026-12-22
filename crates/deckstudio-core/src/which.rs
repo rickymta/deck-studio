@@ -97,6 +97,11 @@ mod tests {
         p
     }
 
+    /// Windows file names are case-insensitive: the found path may differ in case.
+    fn same(a: Option<std::path::PathBuf>, b: &Path) -> bool {
+        a.is_some_and(|a| a.to_string_lossy().to_lowercase() == b.to_string_lossy().to_lowercase())
+    }
+
     fn joined(dirs: &[&Path]) -> std::ffi::OsString {
         std::env::join_paths(dirs).unwrap()
     }
@@ -108,9 +113,9 @@ mod tests {
         let name = if cfg!(windows) { "tool.exe" } else { "tool" };
         let in_b = make(b.path(), name, true);
         let path = joined(&[a.path(), b.path()]);
-        assert_eq!(which_in("tool", &path, None), Some(in_b.clone()));
+        assert!(same(which_in("tool", &path, None), &in_b));
         let in_a = make(a.path(), name, true);
-        assert_eq!(which_in("tool", &path, None), Some(in_a));
+        assert!(same(which_in("tool", &path, None), &in_a));
     }
 
     #[test]
@@ -143,8 +148,8 @@ mod tests {
     fn windows_tries_pathext_case_insensitively() {
         let a = tempfile::tempdir().unwrap();
         let p = make(a.path(), "Tool.EXE", true);
-        let found = which_in("tool", &joined(&[a.path()]), Some(".COM;.exe")).unwrap();
-        assert_eq!(found, p);
+        let found = which_in("tool", &joined(&[a.path()]), Some(".COM;.exe"));
+        assert!(same(found, &p));
         assert_eq!(which_in("tool", &joined(&[a.path()]), Some(".CMD")), None);
     }
 }
