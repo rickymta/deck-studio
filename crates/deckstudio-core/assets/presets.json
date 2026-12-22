@@ -768,6 +768,16 @@
   "name": "Terminal",
   "group": "dev",
   "face": "terminal",
+  "action": {
+   "type": "launch",
+   "target": "{terminal}"
+  }
+ },
+ {
+  "id": "dev-vscode-terminal",
+  "name": "VS Code terminal",
+  "group": "dev",
+  "face": "terminal",
   "hotkey": {
    "windows": "ctrl+grave",
    "macos": "ctrl+grave"

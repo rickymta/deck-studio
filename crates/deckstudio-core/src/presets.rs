@@ -124,14 +124,130 @@ impl PresetGroup {
     }
 }
 
+/// What the presets look up on this computer (programs on `PATH`, folders); injectable so tests
+/// do not depend on the machine.
+pub trait Resolver {
+    /// Full path of a program found on `PATH`.
+    fn which(&self, name: &str) -> Option<String>;
+    /// Whether `path` is an existing file.
+    fn is_file(&self, path: &str) -> bool;
+    /// The value of an environment variable.
+    fn env(&self, key: &str) -> Option<String>;
+}
+
+/// The real computer.
+pub struct SystemResolver;
+
+impl Resolver for SystemResolver {
+    fn which(&self, name: &str) -> Option<String> {
+        crate::which::which(name).map(|p| p.to_string_lossy().into_owned())
+    }
+    fn is_file(&self, path: &str) -> bool {
+        std::path::Path::new(path).is_file()
+    }
+    fn env(&self, key: &str) -> Option<String> {
+        std::env::var(key).ok().filter(|v| !v.is_empty())
+    }
+}
+
+const TERMINAL_PLACEHOLDER: &str = "{terminal}";
+
+/// The system terminal to open, or `None` when none is installed.
+fn terminal(os: TargetOs, r: &dyn Resolver) -> Option<String> {
+    let first = |names: &[&str]| names.iter().find_map(|n| r.which(n));
+    match os {
+        TargetOs::Windows => Some(
+            first(&["wt.exe", "pwsh.exe", "powershell.exe"])
+                .or_else(|| r.which("cmd.exe"))
+                .or_else(|| {
+                    let p = format!("{}\\System32\\cmd.exe", r.env("SystemRoot")?);
+                    r.is_file(&p).then_some(p)
+                })
+                .unwrap_or_else(|| "cmd.exe".to_owned()),
+        ),
+        TargetOs::MacOs => Some("Terminal.app".to_owned()),
+        TargetOs::Linux => first(&[
+            "x-terminal-emulator",
+            "gnome-terminal",
+            "konsole",
+            "xfce4-terminal",
+            "xterm",
+        ]),
+    }
+}
+
+/// Full path of git; on Windows also its usual install folders.
+fn git(os: TargetOs, r: &dyn Resolver) -> Option<String> {
+    r.which("git").or_else(|| {
+        if os != TargetOs::Windows {
+            return None;
+        }
+        let candidates = [
+            Some("C:\\Program Files\\Git\\cmd\\git.exe".to_owned()),
+            r.env("LOCALAPPDATA")
+                .map(|d| format!("{d}\\Programs\\Git\\cmd\\git.exe")),
+        ];
+        candidates.into_iter().flatten().find(|p| r.is_file(p))
+    })
+}
+
+fn home(r: &dyn Resolver) -> Option<String> {
+    r.env("USERPROFILE").or_else(|| r.env("HOME"))
+}
+
+fn is_bare_exe(target: &str) -> bool {
+    target.to_ascii_lowercase().ends_with(".exe") && !target.contains(['/', '\\'])
+}
+
+/// Fills in what depends on this computer: the terminal, git's full path and the home folder as
+/// its working folder, and full paths of bare `.exe` targets that are on `PATH`.
+fn resolve(action: ActionDef, os: TargetOs, r: &dyn Resolver) -> Option<ActionDef> {
+    match action {
+        ActionDef::Launch { target, args } => {
+            let target = if target == TERMINAL_PLACEHOLDER {
+                terminal(os, r)?
+            } else if is_bare_exe(&target) {
+                r.which(&target).unwrap_or(target)
+            } else {
+                target
+            };
+            Some(ActionDef::Launch { target, args })
+        }
+        ActionDef::Command {
+            program,
+            args,
+            cwd,
+            confirmed,
+        } if program == "git" => {
+            let program = git(os, r).unwrap_or(program);
+            let cwd = match cwd.as_deref() {
+                Some("") => home(r).or(cwd),
+                _ => cwd,
+            };
+            Some(ActionDef::Command {
+                program,
+                args,
+                cwd,
+                confirmed,
+            })
+        }
+        other => Some(other),
+    }
+}
+
 /// The presets that work on `os` (shortcuts for that OS; entries that would
-/// do nothing there are left out).
+/// do nothing there are left out), resolved against this computer.
 pub fn presets(os: TargetOs) -> Vec<Preset> {
+    presets_with(os, &SystemResolver)
+}
+
+/// [`presets`] with the lookups injected.
+pub fn presets_with(os: TargetOs, resolver: &dyn Resolver) -> Vec<Preset> {
     let raw: Vec<RawPreset> = serde_json::from_str(include_str!("../assets/presets.json"))
         .expect("assets/presets.json is valid (checked by the tests)");
     raw.into_iter()
         .filter_map(|r| {
-            let action = r.action(os)?;
+            let action = resolve(r.action(os)?, os, resolver)?;
             let bg = r.group.default_bg();
             Some(Preset {
                 face: Face::Builtin { name: r.face },
@@ -160,6 +276,56 @@ mod tests {
     use std::collections::HashSet;
 
     const ALL_OS: [TargetOs; 3] = [TargetOs::Windows, TargetOs::MacOs, TargetOs::Linux];
+
+    /// A computer with `found` programs (name -> full path) and environment variables.
+    struct Fake {
+        found: Vec<(&'static str, &'static str)>,
+        env: Vec<(&'static str, &'static str)>,
+    }
+
+    impl Fake {
+        fn typical() -> Self {
+            Fake {
+                found: vec![
+                    ("wt.exe", "C:\\Apps\\wt.exe"),
+                    ("git", "/opt/bin/git"),
+                    ("calc.exe", "C:\\Windows\\System32\\calc.exe"),
+                    ("xterm", "/usr/bin/xterm"),
+                    ("konsole", "/usr/bin/konsole"),
+                ],
+                env: vec![("USERPROFILE", "C:\\Users\\u"), ("HOME", "/home/u")],
+            }
+        }
+        fn bare() -> Self {
+            Fake {
+                found: vec![],
+                env: vec![],
+            }
+        }
+    }
+
+    impl Resolver for Fake {
+        fn which(&self, name: &str) -> Option<String> {
+            self.found
+                .iter()
+                .find(|(n, _)| *n == name)
+                .map(|(_, p)| (*p).to_owned())
+        }
+        fn is_file(&self, path: &str) -> bool {
+            self.found.iter().any(|(_, p)| *p == path)
+        }
+        fn env(&self, key: &str) -> Option<String> {
+            self.env
+                .iter()
+                .find(|(k, _)| *k == key)
+                .map(|(_, v)| (*v).to_owned())
+        }
+    }
+
+    /// The presets on a typical, deterministic computer.
+    fn presets(os: TargetOs) -> Vec<Preset> {
+        presets_with(os, &Fake::typical())
+    }
 
     /// Fills in what the user must choose in a template (sound file, scene, source).
     fn completed(p: &Preset) -> Preset {
@@ -314,7 +480,7 @@ mod tests {
         );
         assert!(matches!(
             get(&win, "open-calculator").action,
-            ActionDef::Launch { ref target, .. } if target == "calc.exe"
+            ActionDef::Launch { ref target, .. } if target == "C:\\Windows\\System32\\calc.exe"
         ));
         assert!(matches!(
             get(&mac, "open-calculator").action,
@@ -483,9 +649,9 @@ mod tests {
         let count = |os, g| ids_of(&presets(os), g).len();
         // (system, meeting, window, dev): shortcuts of other OSes are left out.
         for (os, want) in [
-            (TargetOs::Windows, (12, 29, 12, 12)),
-            (TargetOs::MacOs, (10, 29, 6, 12)),
-            (TargetOs::Linux, (7, 29, 12, 12)),
+            (TargetOs::Windows, (12, 29, 12, 13)),
+            (TargetOs::MacOs, (10, 29, 6, 13)),
+            (TargetOs::Linux, (7, 29, 12, 13)),
         ] {
             let got = (
                 count(os, PresetGroup::System),
@@ -562,8 +728,8 @@ mod tests {
         assert_eq!(hotkey(&mac, "win-maximize"), "ctrl+meta+f");
         assert_eq!(hotkey(&mac, "win-next-desktop"), "ctrl+right");
         assert_eq!(hotkey(&mac, "win-clean-desktop"), "meta+alt+h");
-        assert_eq!(hotkey(&win, "dev-terminal"), "ctrl+grave");
-        assert_eq!(hotkey(&mac, "dev-terminal"), "ctrl+grave");
+        assert_eq!(hotkey(&win, "dev-vscode-terminal"), "ctrl+grave");
+        assert_eq!(hotkey(&mac, "dev-vscode-terminal"), "ctrl+grave");
         assert_eq!(hotkey(&mac, "dev-run-build"), "meta+shift+b");
         assert_eq!(hotkey(&mac, "dev-ai"), "ctrl+meta+i");
         assert_eq!(hotkey(&mac, "dev-debug"), "f5");
@@ -612,18 +778,18 @@ mod tests {
                 assert_eq!(get(&list, id).action, ActionDef::Monitor { metric });
             }
             let pull = get(&list, "dev-git-pull");
+            let home = "C:\\Users\\u";
             assert_eq!(
                 pull.action,
                 ActionDef::Command {
-                    program: "git".into(),
+                    program: "/opt/bin/git".into(),
                     args: vec!["pull".into()],
-                    cwd: Some(String::new()),
+                    cwd: Some(home.into()),
                     confirmed: None
                 }
             );
-            // The folder must be chosen before the deck can be saved.
-            let err = deck_with(pull).validate().unwrap_err().to_string();
-            assert_eq!(err, "button `dev-git-pull`: choose a folder first");
+            // The home folder is the default, so the deck saves right away.
+            deck_with(pull).validate().unwrap();
             assert!(matches!(
                 &get(&list, "dev-git-commit").action,
                 ActionDef::Command { args, .. } if args == &["commit", "-am", "WIP"]
@@ -635,6 +801,88 @@ mod tests {
             .unwrap_err()
             .to_string();
         assert_eq!(err, "button `dnd`: record a shortcut first");
+    }
+
+    fn launch_target(list: &[Preset], id: &str) -> String {
+        match &get(list, id).action {
+            ActionDef::Launch { target, .. } => target.clone(),
+            other => panic!("{id} is not a launch: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn terminal_resolves_per_os() {
+        let typical = Fake::typical();
+        assert_eq!(
+            launch_target(&presets_with(TargetOs::Windows, &typical), "dev-terminal"),
+            "C:\\Apps\\wt.exe"
+        );
+        assert_eq!(
+            launch_target(&presets_with(TargetOs::MacOs, &typical), "dev-terminal"),
+            "Terminal.app"
+        );
+        // Linux: the first of the usual terminals that is installed.
+        assert_eq!(
+            launch_target(&presets_with(TargetOs::Linux, &typical), "dev-terminal"),
+            "/usr/bin/konsole"
+        );
+        // Windows always has cmd.exe; Linux without a terminal hides the button.
+        let bare = Fake::bare();
+        assert_eq!(
+            launch_target(&presets_with(TargetOs::Windows, &bare), "dev-terminal"),
+            "cmd.exe"
+        );
+        let win_cmd = Fake {
+            found: vec![("cmd.exe", "C:\\Windows\\System32\\cmd.exe")],
+            env: vec![],
+        };
+        assert_eq!(
+            launch_target(&presets_with(TargetOs::Windows, &win_cmd), "dev-terminal"),
+            "C:\\Windows\\System32\\cmd.exe"
+        );
+        assert!(
+            presets_with(TargetOs::Linux, &bare)
+                .iter()
+                .all(|p| p.id != "dev-terminal")
+        );
+        // The old shortcut stays available on its own.
+        for os in ALL_OS {
+            assert!(presets(os).iter().any(|p| p.id == "dev-vscode-terminal"));
+        }
+    }
+
+    #[test]
+    fn git_falls_back_to_install_folders_then_to_the_bare_name() {
+        let cmd_git = "C:\\Program Files\\Git\\cmd\\git.exe";
+        let installed = Fake {
+            found: vec![("git.exe", cmd_git)],
+            env: vec![("USERPROFILE", "C:\\Users\\u")],
+        };
+        let program = |os, fake: &Fake| match &get(&presets_with(os, fake), "dev-git-push").action {
+            ActionDef::Command { program, cwd, .. } => (program.clone(), cwd.clone()),
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(
+            program(TargetOs::Windows, &installed),
+            (cmd_git.to_owned(), Some("C:\\Users\\u".to_owned()))
+        );
+        // Not found anywhere: the bare name stays, and without a home the folder stays empty.
+        assert_eq!(
+            program(TargetOs::Windows, &Fake::bare()),
+            ("git".to_owned(), Some(String::new()))
+        );
+    }
+
+    #[test]
+    fn bare_exe_targets_are_resolved_when_found() {
+        let found = presets_with(TargetOs::Windows, &Fake::typical());
+        assert_eq!(
+            launch_target(&found, "open-calculator"),
+            "C:\\Windows\\System32\\calc.exe"
+        );
+        let bare = presets_with(TargetOs::Windows, &Fake::bare());
+        assert_eq!(launch_target(&bare, "open-calculator"), "calc.exe");
+        assert_eq!(launch_target(&bare, "open-mail"), "outlook.exe");
     }
 
     #[test]

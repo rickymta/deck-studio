@@ -413,6 +413,9 @@ function CommandFields({
           </button>
         )}
       </div>
+      {/(^|[\\/])git(\.exe)?$/i.test(action.program.trim()) && (
+        <p className="text-xs text-zinc-500">Pick your repository folder.</p>
+      )}
       {unconfirmed && (
         <div
           role="alert"
