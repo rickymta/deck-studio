@@ -151,6 +151,45 @@ pub enum SystemOp {
     MicMute,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum PowerOp {
+    Sleep,
+    Restart,
+    Shutdown,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Metric {
+    Cpu,
+    Ram,
+    Gpu,
+    Net,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum BrightnessOp {
+    Up,
+    Down,
+}
+
+/// Hex SHA-256 of the canonical JSON `[program, args, cwd]` (`cwd` is `null`
+/// when absent). A `command` button runs only when its stored `confirmed`
+/// equals this, so any edit to program, args or cwd needs a new confirmation.
+pub fn command_hash(program: &str, args: &[String], cwd: Option<&str>) -> String {
+    use sha2::{Digest, Sha256};
+    let canon = serde_json::to_string(&(program, args, cwd)).unwrap_or_default();
+    Sha256::digest(canon.as_bytes())
+        .iter()
+        .fold(String::with_capacity(64), |mut out, b| {
+            use std::fmt::Write;
+            let _ = write!(out, "{b:02x}");
+            out
+        })
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "camelCase")]
 pub enum ActionDef {
@@ -189,6 +228,28 @@ pub enum ActionDef {
     },
     System {
         op: SystemOp,
+    },
+    Command {
+        program: String,
+        #[serde(default)]
+        args: Vec<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        cwd: Option<String>,
+        /// [`command_hash`] the user confirmed; the command is blocked at run time unless it matches.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        confirmed: Option<String>,
+    },
+    Power {
+        op: PowerOp,
+    },
+    Monitor {
+        metric: Metric,
+    },
+    Timer {
+        minutes: u16,
+    },
+    Brightness {
+        op: BrightnessOp,
     },
 }
 
@@ -257,6 +318,18 @@ pub enum DeckError {
     OpenNeedsFolder { button: String, target: String },
     #[error("button `{0}`: slider mode requires the system volume action")]
     SliderNeedsVolume(String),
+    #[error("button `{0}`: a power action requires confirm mode")]
+    PowerNeedsConfirm(String),
+    #[error("button `{0}`: confirm mode requires a power action")]
+    ConfirmNeedsPower(String),
+    #[error("button `{0}`: record a shortcut first")]
+    EmptyChord(String),
+    #[error("button `{0}`: command program is empty")]
+    EmptyCommand(String),
+    #[error("button `{0}`: choose a folder first")]
+    EmptyCwd(String),
+    #[error("button `{button}`: timer minutes {minutes} must be 1 to 180")]
+    BadTimer { button: String, minutes: u16 },
     #[error("button `{0}`: the system volume action requires slider mode")]
     VolumeNeedsSlider(String),
     #[error("button `{button}`: OBS action needs `{field}`")]
@@ -585,6 +658,13 @@ impl DeckConfig {
         if is_volume && b.mode != ButtonMode::Slider {
             return Err(DeckError::VolumeNeedsSlider(b.id.clone()));
         }
+        let is_power = matches!(b.action, ActionDef::Power { .. });
+        if is_power && b.mode != ButtonMode::Confirm {
+            return Err(DeckError::PowerNeedsConfirm(b.id.clone()));
+        }
+        if b.mode == ButtonMode::Confirm && !is_power {
+            return Err(DeckError::ConfirmNeedsPower(b.id.clone()));
+        }
         if let Some(st) = &b.state {
             if let Some(src) = &st.source {
                 if b.mode == ButtonMode::Slider {
@@ -616,6 +696,9 @@ impl DeckConfig {
     fn validate_action(b: &ButtonDef, pages: &HashMap<&str, &PageConfig>) -> Result<(), DeckError> {
         match &b.action {
             ActionDef::Hotkey { chord } => {
+                if chord.trim().is_empty() {
+                    return Err(DeckError::EmptyChord(b.id.clone()));
+                }
                 parse_chord(chord).map_err(|e| DeckError::BadChord {
                     button: b.id.clone(),
                     chord: chord.clone(),
@@ -633,6 +716,20 @@ impl DeckConfig {
             }
             ActionDef::Launch { target, .. } if target.trim().is_empty() => {
                 return Err(DeckError::EmptyLaunch(b.id.clone()));
+            }
+            ActionDef::Command { program, cwd, .. } => {
+                if program.trim().is_empty() {
+                    return Err(DeckError::EmptyCommand(b.id.clone()));
+                }
+                if cwd.as_deref().is_some_and(|c| c.trim().is_empty()) {
+                    return Err(DeckError::EmptyCwd(b.id.clone()));
+                }
+            }
+            ActionDef::Timer { minutes } if !(1..=180).contains(minutes) => {
+                return Err(DeckError::BadTimer {
+                    button: b.id.clone(),
+                    minutes: *minutes,
+                });
             }
             ActionDef::Sound { volume, .. } if *volume > 100 => {
                 return Err(DeckError::BadVolume {
@@ -768,9 +865,10 @@ impl DeckConfig {
                 let bg = after
                     .bg
                     .or_else(|| st.and_then(|s| s.on_bg.as_ref()).map(|_| b.bg.clone()));
+                // Back to the base label when a live/on label goes away.
                 let label = after.label.or_else(|| {
-                    st.and_then(|s| s.on_label.as_ref())
-                        .map(|_| b.label.clone())
+                    (before.label.is_some() || st.is_some_and(|s| s.on_label.is_some()))
+                        .then(|| b.label.clone())
                 });
                 Some(ButtonState {
                     id: b.id.clone(),

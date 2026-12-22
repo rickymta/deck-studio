@@ -104,6 +104,7 @@ class DeckActivity : Activity() {
     private var welcomed = false
 
     private lateinit var batteryMonitor: BatteryMonitor
+    private var lastBattery: Pair<Int, Boolean>? = null
     private val batteryReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) = onBatteryIntent(intent)
     }
@@ -314,7 +315,7 @@ class DeckActivity : Activity() {
         grid.onButtonCancel = { id, page -> conn?.cancel(id, page) }
         grid.onSetLevel = { id, page, v -> conn?.setLevel(id, page, v) }
         grid.icons = icons
-        details = DetailsSlide(this)
+        details = DetailsSlide(this).also { d -> lastBattery?.let { d.setBattery(it.first, it.second) } }
         agenda = AgendaSlide(this).apply {
             canToggle = { welcomed && conn != null }
             onToggle = { id, done ->
@@ -324,7 +325,7 @@ class DeckActivity : Activity() {
         }
         pager = SlidePager(this).apply {
             onSwipeStart = { grid.cancelForSwipe() }
-            isHolding = { grid.holdingHold() }
+            isHolding = { grid.holdingBlocksSwipe() }
             prefer(restoreSlide)
             onSlideChanged = { id ->
                 getSharedPreferences(UI_PREFS, MODE_PRIVATE).edit().putString(KEY_SLIDE, id).apply()
@@ -477,7 +478,10 @@ class DeckActivity : Activity() {
         val charging = intent.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) != 0 ||
             status == BatteryManager.BATTERY_STATUS_CHARGING ||
             status == BatteryManager.BATTERY_STATUS_FULL
-        batteryMonitor.onReading((level * 100 / scale).coerceIn(0, 100), charging)
+        val pct = (level * 100 / scale).coerceIn(0, 100)
+        lastBattery = pct to charging
+        if (::details.isInitialized) details.setBattery(pct, charging)
+        batteryMonitor.onReading(pct, charging)
     }
 
     private fun onWelcomeUi() {

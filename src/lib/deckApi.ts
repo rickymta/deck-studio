@@ -1,6 +1,6 @@
 import { invoke } from '@tauri-apps/api/core'
 import { open } from '@tauri-apps/plugin-dialog'
-import type { ActionDef, DeckConfig, Face, Preset } from './deck'
+import type { ActionDef, DeckConfig, Face, PowerOp, Preset } from './deck'
 
 export interface BuiltinIcon {
   name: string
@@ -12,7 +12,17 @@ export const saveDeck = (deck: DeckConfig) => invoke<void>('save_deck', { deck }
 export const importIcon = (path: string) => invoke<string>('import_icon', { path })
 export const importSound = (path: string) => invoke<string>('import_sound', { path })
 export const listPresets = () => invoke<Preset[]>('list_presets')
-export const runAction = (action: ActionDef) => invoke<number | null>('run_action', { action })
+export const runAction = (action: ActionDef, buttonId?: string) =>
+  invoke<number | null>('run_action', { action, buttonId: buttonId ?? null })
+export interface CommandOutput {
+  exitCode: number
+  lines: string[]
+}
+export const confirmCommand = (buttonId: string) =>
+  invoke<DeckConfig>('confirm_command', { buttonId })
+export const commandOutput = (buttonId: string) =>
+  invoke<CommandOutput | null>('command_output', { buttonId })
+export const runPowerConfirmed = (op: PowerOp) => invoke<void>('run_power_confirmed', { op })
 
 const iconCache = new Map<string, Promise<string>>()
 let builtins: Promise<BuiltinIcon[]> | null = null
@@ -56,6 +66,12 @@ export async function pickFile(
   filters?: { name: string; extensions: string[] }[],
 ): Promise<string | null> {
   const r = await open({ multiple: false, directory: false, filters })
+  return typeof r === 'string' ? r : null
+}
+
+/** Opens the native folder picker; null when cancelled. */
+export async function pickFolder(): Promise<string | null> {
+  const r = await open({ multiple: false, directory: true })
   return typeof r === 'string' ? r : null
 }
 

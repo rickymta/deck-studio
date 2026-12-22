@@ -103,6 +103,32 @@ something on the computer.
   shows a warning.
 - Verification: [docs/verification/2026-12-21-wave-b.md](docs/verification/2026-12-21-wave-b.md).
 
+## More actions: command, power, monitor, timer, brightness
+
+The **Buttons** tab also offers these actions, a bigger icon set (80 built-in icons) and four preset groups
+(**System**, **Meeting**, **Window**, **Dev**) that add ready-made buttons in one click.
+
+- **`monitor`** shows a live number on the button: `CPU 37%`, `RAM 62%`, `GPU 12%` (`GPU —` without a GPU or NVML) or
+  `↓2.1 ↑0.3 Mbps`. The label is refreshed at most once every 2 s.
+- **`timer`** is a Pomodoro of 1–180 min. Press to start, press again to stop and reset. The label counts down as `mm:ss`
+  (the clock lives on the computer, so every phone sees the same time); when it runs out the computer shows a
+  "Pomodoro finished" notification and the button blinks 5 times.
+- **`brightness`** (Windows only) raises or lowers the screen brightness by 10 through WMI. On other systems, or when WMI is
+  not available (checked once, when DeckStudio starts), the button is dimmed.
+- **`power`** (sleep, restart, shut down) uses the button mode **`confirm`**: the button only runs after being **held for
+  1.5 s** on the phone (a ring fills while you hold). The computer measures the hold itself, so a lost or late `release`,
+  or sliding the finger off the button, never runs it. `power` needs `confirm` and `confirm` needs `power`.
+- **`command`** runs a program with separate arguments. **There is no shell**: `program` and every item of `args` reach the
+  process as they are (spaces, quotes, `&`, `|` and Unicode are not interpreted), and the phone never sends a program name
+  or an argument. **Warning:** a command runs with your user's rights, so only add commands you trust. The first time (and
+  after every change to the program, the arguments or the working folder) the desktop app asks you to confirm the exact
+  command; the stored `confirmed` hash must match or the button does nothing (the phone sees a generic error and the
+  computer logs the reason). Only the desktop app can confirm. A run is limited to 10 min; the last 20 output lines and the
+  exit code are kept, and the button shows that it is running.
+- The first slide (**Details**) of the phone app also shows the **phone's own battery** (percentage and charging bolt, green from
+  20 %, amber from 10 %, red below 10 %).
+- Verification: [docs/verification/2026-12-22-actions-pack.md](docs/verification/2026-12-22-actions-pack.md).
+
 ## Dashboard (slides)
 
 The phone shows up to three slides you swipe between (page dots at the bottom): **Details**

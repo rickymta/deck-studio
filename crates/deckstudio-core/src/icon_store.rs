@@ -41,8 +41,28 @@ pub enum IconError {
 /// DeckStudio's own icon set, rendered from `assets/icons/*.svg` by
 /// `examples/render_icons.rs`. Sorted by name.
 static BUILTIN: &[(&str, &[u8])] = &[
+    (
+        "ai-assistant",
+        include_bytes!("../assets/icons/ai-assistant.png"),
+    ),
+    (
+        "always-on-top",
+        include_bytes!("../assets/icons/always-on-top.png"),
+    ),
     ("app", include_bytes!("../assets/icons/app.png")),
     ("back", include_bytes!("../assets/icons/back.png")),
+    (
+        "blur-background",
+        include_bytes!("../assets/icons/blur-background.png"),
+    ),
+    (
+        "brightness-down",
+        include_bytes!("../assets/icons/brightness-down.png"),
+    ),
+    (
+        "brightness-up",
+        include_bytes!("../assets/icons/brightness-up.png"),
+    ),
     ("browser", include_bytes!("../assets/icons/browser.png")),
     (
         "calculator",
@@ -53,41 +73,144 @@ static BUILTIN: &[(&str, &[u8])] = &[
         "camera-off",
         include_bytes!("../assets/icons/camera-off.png"),
     ),
+    (
+        "camera-toggle",
+        include_bytes!("../assets/icons/camera-toggle.png"),
+    ),
+    ("chat", include_bytes!("../assets/icons/chat.png")),
+    (
+        "clean-desktop",
+        include_bytes!("../assets/icons/clean-desktop.png"),
+    ),
+    (
+        "comment-code",
+        include_bytes!("../assets/icons/comment-code.png"),
+    ),
     ("copy", include_bytes!("../assets/icons/copy.png")),
+    ("cpu", include_bytes!("../assets/icons/cpu.png")),
     ("cut", include_bytes!("../assets/icons/cut.png")),
+    ("debug", include_bytes!("../assets/icons/debug.png")),
     ("desktop", include_bytes!("../assets/icons/desktop.png")),
+    ("dnd", include_bytes!("../assets/icons/dnd.png")),
     ("eye", include_bytes!("../assets/icons/eye.png")),
     ("find", include_bytes!("../assets/icons/find.png")),
     ("folder", include_bytes!("../assets/icons/folder.png")),
+    (
+        "format-code",
+        include_bytes!("../assets/icons/format-code.png"),
+    ),
+    (
+        "git-commit",
+        include_bytes!("../assets/icons/git-commit.png"),
+    ),
+    ("git-pull", include_bytes!("../assets/icons/git-pull.png")),
+    ("git-push", include_bytes!("../assets/icons/git-push.png")),
+    ("gpu", include_bytes!("../assets/icons/gpu.png")),
+    (
+        "inspect-logs",
+        include_bytes!("../assets/icons/inspect-logs.png"),
+    ),
     ("keyboard", include_bytes!("../assets/icons/keyboard.png")),
+    (
+        "leave-call",
+        include_bytes!("../assets/icons/leave-call.png"),
+    ),
     ("link", include_bytes!("../assets/icons/link.png")),
     ("lock", include_bytes!("../assets/icons/lock.png")),
+    (
+        "lock-aspect",
+        include_bytes!("../assets/icons/lock-aspect.png"),
+    ),
     ("mail", include_bytes!("../assets/icons/mail.png")),
+    ("maximize", include_bytes!("../assets/icons/maximize.png")),
     ("mic", include_bytes!("../assets/icons/mic.png")),
     ("mic-off", include_bytes!("../assets/icons/mic-off.png")),
+    ("minimize", include_bytes!("../assets/icons/minimize.png")),
     ("mute", include_bytes!("../assets/icons/mute.png")),
+    ("mute-all", include_bytes!("../assets/icons/mute-all.png")),
+    ("network", include_bytes!("../assets/icons/network.png")),
+    (
+        "new-desktop",
+        include_bytes!("../assets/icons/new-desktop.png"),
+    ),
     ("next", include_bytes!("../assets/icons/next.png")),
+    (
+        "next-desktop",
+        include_bytes!("../assets/icons/next-desktop.png"),
+    ),
+    (
+        "next-screen",
+        include_bytes!("../assets/icons/next-screen.png"),
+    ),
     ("page", include_bytes!("../assets/icons/page.png")),
+    (
+        "participants",
+        include_bytes!("../assets/icons/participants.png"),
+    ),
     ("paste", include_bytes!("../assets/icons/paste.png")),
     (
         "play-pause",
         include_bytes!("../assets/icons/play-pause.png"),
     ),
     ("prev", include_bytes!("../assets/icons/prev.png")),
+    (
+        "prev-desktop",
+        include_bytes!("../assets/icons/prev-desktop.png"),
+    ),
+    (
+        "push-to-talk",
+        include_bytes!("../assets/icons/push-to-talk.png"),
+    ),
+    (
+        "raise-hand",
+        include_bytes!("../assets/icons/raise-hand.png"),
+    ),
+    ("ram", include_bytes!("../assets/icons/ram.png")),
+    ("reactions", include_bytes!("../assets/icons/reactions.png")),
     ("record", include_bytes!("../assets/icons/record.png")),
+    (
+        "record-meeting",
+        include_bytes!("../assets/icons/record-meeting.png"),
+    ),
     ("redo", include_bytes!("../assets/icons/redo.png")),
+    ("restart", include_bytes!("../assets/icons/restart.png")),
+    ("run-build", include_bytes!("../assets/icons/run-build.png")),
     ("save", include_bytes!("../assets/icons/save.png")),
     ("scene", include_bytes!("../assets/icons/scene.png")),
+    (
+        "schedule-call",
+        include_bytes!("../assets/icons/schedule-call.png"),
+    ),
     (
         "screenshot",
         include_bytes!("../assets/icons/screenshot.png"),
     ),
     (
+        "search-files",
+        include_bytes!("../assets/icons/search-files.png"),
+    ),
+    (
         "select-all",
         include_bytes!("../assets/icons/select-all.png"),
     ),
+    (
+        "share-screen",
+        include_bytes!("../assets/icons/share-screen.png"),
+    ),
+    ("shutdown", include_bytes!("../assets/icons/shutdown.png")),
+    ("sleep", include_bytes!("../assets/icons/sleep.png")),
+    (
+        "smart-light",
+        include_bytes!("../assets/icons/smart-light.png"),
+    ),
+    ("snap-left", include_bytes!("../assets/icons/snap-left.png")),
+    (
+        "snap-right",
+        include_bytes!("../assets/icons/snap-right.png"),
+    ),
     ("sound", include_bytes!("../assets/icons/sound.png")),
     ("source", include_bytes!("../assets/icons/source.png")),
+    ("stop", include_bytes!("../assets/icons/stop.png")),
     ("stream", include_bytes!("../assets/icons/stream.png")),
     (
         "switch-window",
@@ -99,8 +222,15 @@ static BUILTIN: &[(&str, &[u8])] = &[
         "tab-reopen",
         include_bytes!("../assets/icons/tab-reopen.png"),
     ),
+    ("terminal", include_bytes!("../assets/icons/terminal.png")),
     ("text", include_bytes!("../assets/icons/text.png")),
+    (
+        "tile-windows",
+        include_bytes!("../assets/icons/tile-windows.png"),
+    ),
+    ("timer", include_bytes!("../assets/icons/timer.png")),
     ("undo", include_bytes!("../assets/icons/undo.png")),
+    ("volume", include_bytes!("../assets/icons/volume.png")),
     (
         "volume-down",
         include_bytes!("../assets/icons/volume-down.png"),

@@ -3,13 +3,29 @@ import {
   ACTION_TYPES,
   defaultAction,
   type ActionDef,
+  type BrightnessOp,
   type DeckConfig,
+  type FocusField,
   type MediaKey,
+  type Metric,
   type ObsOp,
+  type PowerOp,
   type SystemOp,
+  commandHash,
   obsRequiredFields,
 } from '../../lib/deck'
-import { SOUND_FILTER, importSound, isLinux, isMac, pickFile, runAction } from '../../lib/deckApi'
+import {
+  SOUND_FILTER,
+  commandOutput,
+  importSound,
+  isLinux,
+  isMac,
+  pickFile,
+  pickFolder,
+  runAction,
+  runPowerConfirmed,
+  type CommandOutput,
+} from '../../lib/deckApi'
 import { obsLists, type ObsLists } from '../../lib/obsApi'
 import Alert from '../Alert'
 import HotkeyRecorder from './HotkeyRecorder'
@@ -36,11 +52,39 @@ const SYSTEM_OPS: { op: SystemOp; label: string }[] = [
   { op: 'micMute', label: 'Mute microphone' },
 ]
 
+const POWER_OPS: { op: PowerOp; label: string }[] = [
+  { op: 'sleep', label: 'Sleep' },
+  { op: 'restart', label: 'Restart' },
+  { op: 'shutdown', label: 'Shut down' },
+]
+const METRICS: { metric: Metric; label: string }[] = [
+  { metric: 'cpu', label: 'CPU usage' },
+  { metric: 'ram', label: 'RAM usage' },
+  { metric: 'gpu', label: 'GPU usage' },
+  { metric: 'net', label: 'Network speed' },
+]
+const BRIGHTNESS_OPS: { op: BrightnessOp; label: string }[] = [
+  { op: 'up', label: 'Brighter (+10%)' },
+  { op: 'down', label: 'Dimmer (−10%)' },
+]
+export const HOLD_MS = 1500
+
 const field = 'w-full rounded border border-zinc-700 bg-zinc-800 px-2 py-1 text-sm'
 const COUNTDOWN_S = 2
 
 /** Run: hotkeys fire into the focused window (DeckStudio itself), so they wait 2 s, cancelable. */
-function RunButton({ action }: { action: ActionDef }) {
+function RunButton({
+  action,
+  buttonId,
+  saved,
+  onRan,
+}: {
+  action: ActionDef
+  buttonId: string
+  /** The button is in the stored deck: command and timer try-its run under its id. */
+  saved: boolean
+  onRan?: () => void
+}) {
   const [count, setCount] = useState<number | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [done, setDone] = useState(false)
@@ -58,10 +102,11 @@ function RunButton({ action }: { action: ActionDef }) {
 
   const fire = () => {
     setCount(null)
-    runAction(action)
+    runAction(action, saved ? buttonId : undefined)
       .then((l) => {
         setLevel(l)
         setDone(true)
+        onRan?.()
       })
       .catch((e: unknown) => setError(String(e)))
   }
@@ -80,6 +125,8 @@ function RunButton({ action }: { action: ActionDef }) {
     setCount(null)
   }
 
+  if (action.type === 'timer' && !saved)
+    return <p className="text-xs text-zinc-500">Save first to try the timer.</p>
   return (
     <div>
       {count === null ? (
@@ -113,6 +160,339 @@ function RunButton({ action }: { action: ActionDef }) {
       )}
       <Alert message={error} />
     </div>
+  )
+}
+
+/** Press and hold for 1.5 s to run a power action; releasing early cancels. */
+function HoldToRun({ op }: { op: PowerOp }) {
+  const [progress, setProgress] = useState(0)
+  const [error, setError] = useState<string | null>(null)
+  const [done, setDone] = useState(false)
+  const raf = useRef<number | undefined>(undefined)
+  const holding = useRef(false)
+
+  const stop = useCallback(() => {
+    holding.current = false
+    if (raf.current !== undefined) cancelAnimationFrame(raf.current)
+    raf.current = undefined
+    setProgress(0)
+  }, [])
+  useEffect(() => stop, [stop])
+  // rAF pauses in a background tab: a stale start time would fire at once on return.
+  useEffect(() => {
+    const onHide = () => {
+      if (document.visibilityState === 'hidden') stop()
+    }
+    window.addEventListener('blur', stop)
+    document.addEventListener('visibilitychange', onHide)
+    return () => {
+      window.removeEventListener('blur', stop)
+      document.removeEventListener('visibilitychange', onHide)
+    }
+  }, [stop])
+  useEffect(() => {
+    stop() // eslint-disable-line react-hooks/set-state-in-effect -- reset when the operation changes
+    setDone(false)
+    setError(null)
+  }, [op, stop])
+
+  const start = () => {
+    if (holding.current) return
+    holding.current = true
+    setError(null)
+    setDone(false)
+    const t0 = performance.now()
+    const step = () => {
+      if (!holding.current) return
+      const p = Math.min(1, (performance.now() - t0) / HOLD_MS)
+      setProgress(p)
+      if (p >= 1) {
+        stop()
+        runPowerConfirmed(op)
+          .then(() => setDone(true))
+          .catch((e: unknown) => setError(String(e)))
+        return
+      }
+      raf.current = requestAnimationFrame(step)
+    }
+    raf.current = requestAnimationFrame(step)
+  }
+
+  return (
+    <div>
+      <button
+        type="button"
+        aria-describedby="hold-hint"
+        onContextMenu={(e) => e.preventDefault()}
+        onPointerDown={(e) => {
+          // Only the primary button (or touch/pen) may run a power action.
+          if (e.pointerType === 'mouse' && e.button !== 0) return
+          start()
+        }}
+        onPointerUp={stop}
+        onPointerLeave={stop}
+        onPointerCancel={stop}
+        onBlur={stop}
+        onKeyDown={(e) => {
+          if ((e.key === ' ' || e.key === 'Enter') && !e.repeat) {
+            e.preventDefault()
+            start()
+          }
+        }}
+        onKeyUp={(e) => {
+          if (e.key === ' ' || e.key === 'Enter') stop()
+        }}
+        className="relative overflow-hidden rounded bg-red-800 px-3 py-1 text-sm hover:bg-red-700"
+      >
+        <span
+          role={progress > 0 ? 'progressbar' : undefined}
+          aria-label="Hold progress"
+          aria-valuemin={0}
+          aria-valuemax={100}
+          aria-valuenow={Math.round(progress * 100)}
+          className="absolute inset-y-0 left-0 bg-red-400/60"
+          style={{ width: `${progress * 100}%` }}
+        />
+        <span className="relative">Hold to run</span>
+      </button>
+      <p id="hold-hint" className="mt-1 text-xs text-amber-300">
+        Hold for 1.5 s to run this on this computer — it acts immediately.
+      </p>
+      {done && (
+        <p role="status" className="mt-1 text-xs text-emerald-400">
+          Done.
+        </p>
+      )}
+      <Alert message={error} />
+    </div>
+  )
+}
+
+function CommandFields({
+  action,
+  buttonId,
+  argsText,
+  setArgsText,
+  onChange,
+  onPatchAction,
+  onAllowCommand,
+  refreshKey,
+}: {
+  action: Extract<ActionDef, { type: 'command' }>
+  buttonId: string
+  argsText: string
+  setArgsText: (t: string) => void
+  onChange: (a: ActionDef, coalesce?: string) => void
+  onPatchAction: (f: (a: ActionDef) => ActionDef) => void
+  onAllowCommand: (buttonId: string) => Promise<void>
+  /** Bumps after a Run, so "Last run" refetches. */
+  refreshKey: number
+}) {
+  const [error, setError] = useState<string | null>(null)
+  const [hash, setHash] = useState<string | null>(null)
+  const [busy, setBusy] = useState(false)
+  const [output, setOutput] = useState<CommandOutput | null | 'none'>('none')
+  const [outputError, setOutputError] = useState<string | null>(null)
+
+  useEffect(() => {
+    let alive = true
+    commandHash(action.program, action.args, action.cwd)
+      .then((h) => alive && setHash(h))
+      .catch(() => alive && setHash(null))
+    return () => {
+      alive = false
+    }
+  }, [action.program, action.args, action.cwd])
+
+  const refresh = useCallback(() => {
+    commandOutput(buttonId)
+      .then((o) => {
+        setOutput(o)
+        setOutputError(null)
+      })
+      .catch((e: unknown) => setOutputError(String(e)))
+  }, [buttonId])
+  useEffect(() => {
+    refresh()
+    // A run ends later than it starts: look again for a few seconds after Run.
+    if (refreshKey === 0) return
+    const iv = setInterval(refresh, 1000)
+    const stop = setTimeout(() => clearInterval(iv), 10_000)
+    return () => {
+      clearInterval(iv)
+      clearTimeout(stop)
+    }
+  }, [refresh, refreshKey])
+
+  const unconfirmed = hash !== null && action.program.trim() !== '' && action.confirmed !== hash
+  const pick = async (kind: 'program' | 'cwd') => {
+    setError(null)
+    try {
+      const path = kind === 'cwd' ? await pickFolder() : await pickFile()
+      if (path)
+        onPatchAction((a) =>
+          a.type === 'command'
+            ? kind === 'cwd'
+              ? { ...a, cwd: path }
+              : { ...a, program: path }
+            : a,
+        )
+    } catch (e) {
+      setError(String(e))
+    }
+  }
+  const allow = async () => {
+    setBusy(true)
+    setError(null)
+    try {
+      await onAllowCommand(buttonId)
+      refresh()
+    } catch (e) {
+      setError(String(e))
+    } finally {
+      setBusy(false)
+    }
+  }
+  const btn = 'rounded bg-zinc-700 px-3 py-1 text-sm hover:bg-zinc-600'
+  return (
+    <>
+      <div className="flex gap-2">
+        <input
+          aria-label="Command program"
+          data-field="program"
+          value={action.program}
+          placeholder="Program path or name"
+          onChange={(e) => onChange({ ...action, program: e.target.value }, 'program')}
+          className={`min-w-0 flex-1 ${field}`}
+        />
+        <button
+          type="button"
+          aria-label="Choose program"
+          onClick={() => void pick('program')}
+          className={btn}
+        >
+          Choose…
+        </button>
+      </div>
+      <textarea
+        aria-label="Command arguments (one per line)"
+        rows={3}
+        value={argsText}
+        placeholder="Arguments, one per line"
+        onChange={(e) => {
+          setArgsText(e.target.value)
+          onChange(
+            { ...action, args: e.target.value.split('\n').filter((l) => l.trim() !== '') },
+            'args',
+          )
+        }}
+        className={`font-mono ${field}`}
+      />
+      <div className="flex gap-2">
+        <input
+          aria-label="Working folder"
+          data-field="cwd"
+          value={action.cwd ?? ''}
+          placeholder="Working folder (optional)"
+          onChange={(e) =>
+            onChange({ ...action, cwd: e.target.value === '' ? null : e.target.value }, 'cwd')
+          }
+          className={`min-w-0 flex-1 ${field}`}
+        />
+        <button
+          type="button"
+          aria-label="Choose working folder"
+          onClick={() => void pick('cwd')}
+          className={btn}
+        >
+          Choose…
+        </button>
+        {action.cwd != null && (
+          <button type="button" onClick={() => onChange({ ...action, cwd: null })} className={btn}>
+            Clear
+          </button>
+        )}
+      </div>
+      {unconfirmed && (
+        <div
+          role="alert"
+          className="rounded-lg border border-amber-500 bg-amber-950 p-3 text-sm text-amber-200"
+        >
+          <p>Anyone with a paired phone can run this command on this computer.</p>
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => void allow()}
+            className="mt-2 rounded bg-amber-700 px-3 py-1 text-sm text-white hover:bg-amber-600 disabled:opacity-40"
+          >
+            {busy ? 'Allowing…' : 'Allow this command'}
+          </button>
+        </div>
+      )}
+      <Alert message={error} />
+      <section aria-label="Last run" className="rounded border border-zinc-800 p-2">
+        <div className="flex items-center justify-between">
+          <span className="text-xs uppercase tracking-wide text-zinc-400">Last run</span>
+          <button type="button" onClick={refresh} className="text-xs underline">
+            Refresh
+          </button>
+        </div>
+        {output === 'none' ? null : output === null ? (
+          <p className="mt-1 text-xs text-zinc-500">Has not run yet.</p>
+        ) : (
+          <>
+            <p className="mt-1 text-xs">Exit code: {output.exitCode}</p>
+            <pre className="mt-1 max-h-40 overflow-auto whitespace-pre-wrap break-words font-mono text-xs text-zinc-300">
+              {output.lines.join('\n')}
+            </pre>
+          </>
+        )}
+        <Alert message={outputError} />
+      </section>
+    </>
+  )
+}
+
+function TimerField({
+  minutes,
+  onChange,
+}: {
+  minutes: number
+  onChange: (a: ActionDef, coalesce?: string) => void
+}) {
+  const [text, setText] = useState(String(minutes))
+  const [touched, setTouched] = useState(false)
+  // Undo/redo changes the value from outside: follow it unless the text already means that value.
+  if (text.trim() !== '' && Number(text) !== minutes && Number.isInteger(Number(text))) {
+    setText(String(minutes))
+  }
+  const n = Number(text)
+  const bad = text.trim() === '' || !Number.isInteger(n) || n < 1 || n > 180
+  return (
+    <label className="block text-sm">
+      Minutes (1–180)
+      <input
+        type="number"
+        aria-label="Timer minutes"
+        min={1}
+        max={180}
+        step={1}
+        value={text}
+        onChange={(e) => {
+          setText(e.target.value)
+          const v = Number(e.target.value)
+          if (e.target.value.trim() !== '' && Number.isInteger(v))
+            onChange({ type: 'timer', minutes: v }, 'minutes')
+        }}
+        onBlur={() => setTouched(true)}
+        className={`mt-1 ${field}`}
+      />
+      {touched && bad && (
+        <span role="alert" className="mt-1 block text-xs text-red-300">
+          timer minutes {text.trim() === '' ? 'are missing' : text} must be 1 to 180
+        </span>
+      )}
+    </label>
   )
 }
 
@@ -263,12 +643,19 @@ function ObsFields({
 
 export default function ActionForm({
   action,
+  buttonId,
+  onAllowCommand,
+  saved,
   deck,
   onChange,
   onPatchAction,
   focusField,
 }: {
-  focusField?: 'scene' | 'source' | null
+  focusField?: FocusField | null
+  buttonId: string
+  /** The button is in the last saved deck. */
+  saved: boolean
+  onAllowCommand: (buttonId: string) => Promise<void>
   action: ActionDef
   deck: DeckConfig
   /** Applies to the newest action of this button, for results that arrive after an await. */
@@ -276,9 +663,20 @@ export default function ActionForm({
   onChange: (a: ActionDef, coalesce?: string) => void
 }) {
   const [error, setError] = useState<string | null>(null)
-  const [argsText, setArgsText] = useState(action.type === 'launch' ? action.args.join('\n') : '')
+  const hasArgs = action.type === 'launch' || action.type === 'command'
+  const [argsText, setArgsText] = useState(hasArgs ? action.args.join('\n') : '')
+  const [runTick, setRunTick] = useState(0)
+  const root = useRef<HTMLFieldSetElement>(null)
+  const focusedField = useRef(false)
+  // Templates arrive with an empty field (shortcut, folder, program): focus it once.
+  useEffect(() => {
+    if (focusedField.current || !focusField || focusField === 'scene' || focusField === 'source')
+      return
+    focusedField.current = true
+    root.current?.querySelector<HTMLElement>(`[data-field="${focusField}"]`)?.focus()
+  }, [focusField])
   // Undo/redo (or any outside change) can alter the args: resync unless the text already parses to them.
-  const outsideArgs = action.type === 'launch' ? action.args.join('\n') : ''
+  const outsideArgs = hasArgs ? action.args.join('\n') : ''
   if (
     outsideArgs !==
     argsText
@@ -311,7 +709,7 @@ export default function ActionForm({
   }
 
   return (
-    <fieldset>
+    <fieldset ref={root}>
       <legend className="text-xs uppercase tracking-wide text-zinc-400">Action</legend>
       <select
         aria-label="Action type"
@@ -429,7 +827,11 @@ export default function ActionForm({
           </>
         )}
         {action.type === 'obs' && (
-          <ObsFields action={action} onChange={onChange} focusField={focusField} />
+          <ObsFields
+            action={action}
+            onChange={onChange}
+            focusField={focusField === 'scene' || focusField === 'source' ? focusField : null}
+          />
         )}
         {action.type === 'system' && (
           <>
@@ -446,6 +848,66 @@ export default function ActionForm({
               ))}
             </select>
             {isLinux() && <p className="text-xs text-amber-300">Not supported on this OS</p>}
+          </>
+        )}
+        {action.type === 'command' && (
+          <CommandFields
+            action={action}
+            buttonId={buttonId}
+            argsText={argsText}
+            setArgsText={setArgsText}
+            onChange={onChange}
+            onPatchAction={onPatchAction}
+            onAllowCommand={onAllowCommand}
+            refreshKey={runTick}
+          />
+        )}
+        {action.type === 'power' && (
+          <select
+            aria-label="Power operation"
+            value={action.op}
+            onChange={(e) => onChange({ type: 'power', op: e.target.value as PowerOp })}
+            className={field}
+          >
+            {POWER_OPS.map((o) => (
+              <option key={o.op} value={o.op}>
+                {o.label}
+              </option>
+            ))}
+          </select>
+        )}
+        {action.type === 'monitor' && (
+          <select
+            aria-label="Metric"
+            value={action.metric}
+            onChange={(e) => onChange({ type: 'monitor', metric: e.target.value as Metric })}
+            className={field}
+          >
+            {METRICS.map((m) => (
+              <option key={m.metric} value={m.metric}>
+                {m.label}
+              </option>
+            ))}
+          </select>
+        )}
+        {action.type === 'timer' && <TimerField minutes={action.minutes} onChange={onChange} />}
+        {action.type === 'brightness' && (
+          <>
+            <select
+              aria-label="Brightness operation"
+              value={action.op}
+              onChange={(e) => onChange({ type: 'brightness', op: e.target.value as BrightnessOp })}
+              className={field}
+            >
+              {BRIGHTNESS_OPS.map((o) => (
+                <option key={o.op} value={o.op}>
+                  {o.label}
+                </option>
+              ))}
+            </select>
+            {(isMac() || isLinux()) && (
+              <p className="text-xs text-amber-300">Not supported on this OS</p>
+            )}
           </>
         )}
         {action.type === 'page' && (
@@ -499,7 +961,15 @@ export default function ActionForm({
       <Alert message={error} />
       {action.type !== 'page' && (
         <div className="mt-3">
-          <RunButton action={action} />
+          {action.type === 'power' ? (
+            <HoldToRun op={action.op} />
+          ) : (
+            <RunButton
+              action={action}
+              buttonId={buttonId}
+              saved={saved}
+              onRan={() => setRunTick((n) => n + 1)} />
+          )}
         </div>
       )}
     </fieldset>

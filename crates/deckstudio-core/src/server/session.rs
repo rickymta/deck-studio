@@ -48,6 +48,10 @@ pub(super) async fn session_loop<I, O>(
     // Same rule for the live state: subscribe first, then read what the layout shows.
     let mut live_rx = state.hub.subscribe();
     let mut live_open = true;
+    // A `command` that failed (or timed out) is reported to the phones showing its button.
+    let mut fail_rx = state.hub.subscribe_command_failures();
+    let mut fail_open = true;
+    let mut page_now = session.page_id.clone();
     // The live state the phone has been shown (by the layout or the last `state`).
     let mut shown = LiveSnapshot::default();
     let layout = layout_message(state, session, &mut shown);
@@ -79,7 +83,7 @@ pub(super) async fn session_loop<I, O>(
     let mut dash_open = true;
     let mut deck_open = true;
     let mut flight: Option<Flight> = None;
-    let mut queue: VecDeque<ClientMessage> = VecDeque::new();
+    let mut queue: VecDeque<Queued> = VecDeque::new();
     // A deck change that arrived while the session state was away with an action.
     let mut relayout = false;
     // A hub change waits here until `live_due`, so one session sends at most one `state`
@@ -89,6 +93,9 @@ pub(super) async fn session_loop<I, O>(
     let mut last_state_at: Option<tokio::time::Instant> = None;
     loop {
         let mut out: Vec<ServerMessage> = Vec::new();
+        if flight.is_none() {
+            page_now.clone_from(&session.page_id);
+        }
         tokio::select! {
             biased;
             () = &mut idle => return,
@@ -123,9 +130,12 @@ pub(super) async fn session_loop<I, O>(
                         | ClientMessage::Cancel { .. }
                         | ClientMessage::SetLevel { .. }),
                     ) => {
+                        // Stamp now, on arrival: a `confirm` hold is timed by when the
+                        // messages came in, not by when a busy session gets to them.
+                        let arrived = state.dispatcher.now_ms();
                         // Strict order per session: one action at a time, the rest wait.
                         if flight.is_none() {
-                            flight = Some(start_input(state, session, msg));
+                            flight = Some(start_input(state, session, msg, arrived));
                         } else if coalesce_level(&mut queue, &msg) {
                             // Merged into the queued slider message: last value wins.
                         } else if queue.len() >= MAX_QUEUED_INPUT {
@@ -134,7 +144,7 @@ pub(super) async fn session_loop<I, O>(
                             tracing::warn!("device {device_id}: input queue overflow; closing");
                             return;
                         } else {
-                            queue.push_back(msg);
+                            queue.push_back(Queued { msg, at_ms: arrived });
                         }
                     }
                     Ok(msg) => {
@@ -170,7 +180,7 @@ pub(super) async fn session_loop<I, O>(
                     out.push(layout_message(state, session, &mut shown));
                 }
                 if let Some(next) = queue.pop_front() {
-                    flight = Some(start_input(state, session, next));
+                    flight = Some(start_input(state, session, next.msg, next.at_ms));
                 }
                 // A slow action is not the phone being silent.
                 idle.as_mut().reset(tokio::time::Instant::now() + state.idle_timeout);
@@ -213,6 +223,15 @@ pub(super) async fn session_loop<I, O>(
                     out.push(msg);
                 }
             },
+            failed = fail_rx.recv(), if fail_open => match failed {
+                Ok(button_id) => {
+                    if state.deck.get().find_button(&page_now, &button_id).is_some() {
+                        out.push(error(ErrorCode::BadMessage, COMMAND_FAILED_TEXT));
+                    }
+                }
+                Err(broadcast::error::RecvError::Lagged(_)) => {}
+                Err(broadcast::error::RecvError::Closed) => fail_open = false,
+            },
             ev = dash.recv(), if dash_open => match ev {
                 Ok(DashboardEvent::Agenda) => out.push(agenda_message(state)),
                 Ok(DashboardEvent::Slides) => out.push(slides_message(state)),
@@ -236,6 +255,8 @@ pub(super) async fn session_loop<I, O>(
         }
     }
 }
+
+const COMMAND_FAILED_TEXT: &str = "The action failed on the computer";
 
 /// At most one `state` per session in this time (a burst of changes becomes one message).
 const STATE_MIN_GAP: Duration = Duration::from_millis(50);
@@ -263,23 +284,33 @@ fn layout_message(
     ServerMessage::Layout(layout)
 }
 
+/// An input message waiting behind a slow action, with the agent-clock time it arrived.
+struct Queued {
+    msg: ClientMessage,
+    at_ms: u64,
+}
+
 /// Most press/release/cancel messages kept waiting behind one slow action.
 const MAX_QUEUED_INPUT: usize = 64;
 
 /// A slider drag sends many `setLevel` and each one costs a blocking audio call: when the
 /// newest queued message is a `setLevel` for the same button, `msg` replaces its value
 /// instead of queueing (order against press/release is kept). True when merged.
-fn coalesce_level(queue: &mut VecDeque<ClientMessage>, msg: &ClientMessage) -> bool {
+fn coalesce_level(queue: &mut VecDeque<Queued>, msg: &ClientMessage) -> bool {
     let (
         ClientMessage::SetLevel {
             button_id,
             page_id,
             value,
         },
-        Some(ClientMessage::SetLevel {
-            button_id: last_button,
-            page_id: last_page,
-            value: last_value,
+        Some(Queued {
+            msg:
+                ClientMessage::SetLevel {
+                    button_id: last_button,
+                    page_id: last_page,
+                    value: last_value,
+                },
+            ..
         }),
     ) = (msg, queue.back_mut())
     else {
@@ -320,7 +351,12 @@ type Flight = tokio::sync::oneshot::Receiver<(SessionGuard, Outcome)>;
 
 /// Starts a press/release/cancel/setLevel on the blocking pool (actions may start programs or open
 /// the audio device). The session state travels with it until [`finish_input`].
-fn start_input(state: &AgentState, session: &mut DeviceSession, msg: ClientMessage) -> Flight {
+fn start_input(
+    state: &AgentState,
+    session: &mut DeviceSession,
+    msg: ClientMessage,
+    at_ms: u64,
+) -> Flight {
     let dispatcher = state.dispatcher.clone();
     let mut guard = SessionGuard {
         state: Some(std::mem::take(session)),
@@ -332,7 +368,7 @@ fn start_input(state: &AgentState, session: &mut DeviceSession, msg: ClientMessa
             guard
                 .state
                 .as_mut()
-                .map_or(Ok(Nav::Stay), |s| run_input(&dispatcher, s, msg))
+                .map_or(Ok(Nav::Stay), |s| run_input(&dispatcher, s, msg, at_ms))
         }));
         // If the receiver is gone the guard comes back in `Err` and is dropped: keys released.
         let _ = done_tx.send((guard, outcome));
@@ -385,14 +421,17 @@ fn finish_input(
             | DispatchError::Launch(_)
             | DispatchError::Sound(_)
             | DispatchError::Obs(_)
-            | DispatchError::System(_)),
+            | DispatchError::System(_)
+            | DispatchError::Command(_)
+            | DispatchError::Power(_)
+            | DispatchError::Brightness(_)),
         ) => {
             // The detail (paths, user names) stays on the computer.
             tracing::warn!("button action failed: {e}");
             let text = match e {
                 DispatchError::Media(_) => "Media keys are not supported on this computer",
                 DispatchError::Sound(_) => "Sound could not play",
-                _ => "The action failed on the computer",
+                _ => COMMAND_FAILED_TEXT,
             };
             vec![error(ErrorCode::BadMessage, text)]
         }
@@ -403,13 +442,14 @@ fn run_input(
     dispatcher: &Dispatcher,
     s: &mut DeviceSession,
     msg: ClientMessage,
+    at_ms: u64,
 ) -> Result<Nav, DispatchError> {
     match msg {
         ClientMessage::Press { button_id, page_id } => dispatcher
-            .press(s, page_id.as_deref(), &button_id)
+            .press_at(s, page_id.as_deref(), &button_id, at_ms)
             .map(|()| Nav::Stay),
         ClientMessage::Release { button_id, page_id } => {
-            dispatcher.release(s, page_id.as_deref(), &button_id)
+            dispatcher.release_at(s, page_id.as_deref(), &button_id, at_ms)
         }
         ClientMessage::Cancel { button_id, page_id } => {
             dispatcher.cancel(s, page_id.as_deref(), &button_id);

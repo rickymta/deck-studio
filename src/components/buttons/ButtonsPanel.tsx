@@ -5,6 +5,8 @@ import {
   addPage,
   buttonFromPreset,
   firstMissingObsField,
+  firstMissingTemplateField,
+  type FocusField,
   canonical,
   copyButton,
   deletePage,
@@ -27,6 +29,7 @@ import {
 } from '../../lib/deck'
 import {
   SOUND_FILTER,
+  confirmCommand,
   getDeck,
   importSound,
   listPresets,
@@ -54,10 +57,11 @@ export default function ButtonsPanel({
   const [issues, setIssues] = useState<DeckIssue[] | null>(null)
   const [conflict, setConflict] = useState<DeckConfig | null>(null)
   const [saving, setSaving] = useState(false)
+  const [allowing, setAllowing] = useState(false)
   const [presets, setPresets] = useState<Preset[]>([])
   const [pageId, setPageId] = useState('')
   const [slot, setSlotRaw] = useState<number | null>(null)
-  const [focusField, setFocusField] = useState<'scene' | 'source' | null>(null)
+  const [focusField, setFocusField] = useState<FocusField | null>(null)
   // Any selection change drops a pending "focus the scene/source field" request.
   const setSlot = useCallback((v: number | null | ((p: number | null) => number | null)) => {
     setSlotRaw(v)
@@ -67,6 +71,14 @@ export default function ButtonsPanel({
   const [history] = useState(() => new History())
 
   const dirty = deck !== null && canonical(deck) !== baseline
+  const savedIds = useMemo(() => {
+    try {
+      const d = JSON.parse(baseline) as DeckConfig
+      return new Set(d.pages.flatMap((p) => p.buttons.map((b) => b.id)))
+    } catch {
+      return new Set<string>()
+    }
+  }, [baseline])
   const latest = useRef({ baseline, dirty })
   useEffect(() => {
     latest.current = { baseline, dirty }
@@ -282,23 +294,25 @@ export default function ButtonsPanel({
       if (pageRef.current === pid) {
         setSlot(at)
         // Templates (obs-scene, …) arrive with an empty field: send the user straight to it.
-        setFocusField(firstMissingObsField(button.action))
+        setFocusField(
+          firstMissingObsField(button.action) ?? firstMissingTemplateField(button.action),
+        )
       }
     }
   }
 
-  const save = () => {
+  const save = (): Promise<boolean> => {
     const found = validateDeck(deck)
     setIssues(found)
     if (found.length > 0) {
       setSaveError(null)
-      return
+      return Promise.resolve(false)
     }
     setSaving(true)
     setSaveError(null)
     const sent = canonical(deck)
     pendingSave.current = sent
-    saveDeck(deck)
+    return saveDeck(deck)
       .then(() => {
         // Synchronously, before the passive effects: a late deck-changed read must see this.
         lastSaved.current = sent
@@ -306,12 +320,40 @@ export default function ButtonsPanel({
         latest.current = { baseline: sent, dirty: now !== null && canonical(now) !== sent }
         setBaseline(sent)
         setConflict((c) => (c && canonical(c) === sent ? null : c))
+        return true
       })
-      .catch((e: unknown) => setSaveError(String(e)))
+      .catch((e: unknown) => {
+        setSaveError(String(e))
+        return false
+      })
       .finally(() => {
         pendingSave.current = null
         setSaving(false)
       })
+  }
+
+  // Saves pending edits, then lets the backend confirm the command and adopts the stored deck.
+  const allowCommand = async (buttonId: string) => {
+    setAllowing(true)
+    try {
+      if (dirty && !(await save())) {
+        throw new Error('Fix the problems above and save, then allow the command.')
+      }
+      const next = await confirmCommand(buttonId)
+      // Same deck plus the new `confirmed`: keep selection and undo history.
+      const sent = canonical(next)
+      deckRef.current = next
+      setDeck(next)
+      setBaseline(sent)
+      latest.current = { baseline: sent, dirty: false }
+      history.push(next)
+      lastSaved.current = sent
+      setConflict(null)
+      setSaveError(null)
+      bump((n) => n + 1)
+    } finally {
+      setAllowing(false)
+    }
   }
 
   const cur = () => deckRef.current ?? deck
@@ -351,7 +393,7 @@ export default function ButtonsPanel({
         </button>
         <button
           type="button"
-          onClick={save}
+          onClick={() => void save()}
           disabled={saving || !dirty}
           className="rounded bg-sky-700 px-4 py-1 text-sm font-medium hover:bg-sky-600 disabled:opacity-40 disabled:hover:bg-sky-700"
         >
@@ -461,6 +503,9 @@ export default function ButtonsPanel({
         <Inspector
           key={`${page.id}:${selected?.id ?? ''}:${focusField ?? ''}`}
           focusField={focusField}
+          onAllowCommand={allowCommand}
+          saved={selected !== null && savedIds.has(selected.id)}
+          busy={allowing || saving}
           button={selected}
           deck={deck}
           slotCount={page.rows * page.cols}

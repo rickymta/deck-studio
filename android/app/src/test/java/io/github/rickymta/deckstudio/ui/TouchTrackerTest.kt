@@ -7,8 +7,82 @@ import org.junit.Test
 
 class TouchTrackerTest {
     private val events = mutableListOf<String>()
-    private val t = TouchTracker({ events += "P:$it" }, { events += "R:$it" }, { events += "C:$it" })
-    private val modes = mapOf("a" to "tap", "h" to "hold")
+    private var clock = 0L
+    private val t = TouchTracker({ events += "P:$it" }, { events += "R:$it" }, { events += "C:$it" }, now = { clock }, onConfirmReady = { events += "READY:$it" })
+    private val modes = mapOf("a" to "tap", "h" to "hold", "c" to "confirm")
+
+    @Test fun confirmShortPressSendsCancel() {
+        t.modeOf = { modes[it] }
+        t.down(0, "c"); clock = 1649; t.up(0)
+        assertEquals(listOf("P:c", "C:c"), events)
+    }
+
+    @Test fun confirmLongPressSendsRelease() {
+        t.modeOf = { modes[it] }
+        t.down(0, "c"); clock = 1650; t.up(0)
+        assertEquals(listOf("P:c", "R:c"), events)
+    }
+
+    @Test fun confirmReadyFiresOnceAtThreshold() {
+        t.modeOf = { modes[it] }
+        t.down(0, "c")
+        clock = 1100; t.tick()
+        assertEquals(0.6666f, t.confirmProgress("c"), 0.001f)
+        assertTrue(t.confirmAnimating())
+        clock = 1650; t.tick(); t.tick()
+        assertFalse(t.confirmAnimating())
+        assertEquals(listOf("P:c", "READY:c"), events)
+        assertEquals(1f, t.confirmProgress("c"), 0f)
+        assertTrue(t.holdingBlocksSwipe { modes[it] })
+    }
+
+    @Test fun confirmPressStampedAfterPressSent() {
+        t.modeOf = { modes[it] }
+        var stampedWhenPressed = -1f
+        val t2 = TouchTracker({ stampedWhenPressed = -2f }, {}, {}, now = { clock })
+        t2.modeOf = { modes[it] }
+        t2.down(0, "c")
+        assertEquals(-2f, stampedWhenPressed, 0f)
+    }
+
+    @Test fun layoutChangeCancelsConfirmAndForgets() {
+        t.modeOf = { modes[it] }
+        t.down(0, "c"); clock = 5000
+        t.cancelAllForLayoutChange()
+        assertEquals(listOf("P:c", "C:c"), events)
+        assertFalse(t.confirming())
+    }
+
+    @Test fun upForgetsEvenIfModeChanged() {
+        var m: String? = "confirm"
+        t.modeOf = { m }
+        t.down(0, "c"); m = "tap"; t.up(0)
+        assertFalse(t.confirming())
+    }
+
+    @Test fun confirmWithOtherButtonMultiTouch() {
+        t.modeOf = { modes[it] }
+        t.down(0, "c"); t.down(1, "a"); clock = 100
+        t.up(1)
+        clock = 1650; t.up(0)
+        assertEquals(listOf("P:c", "P:a", "R:a", "R:c"), events)
+    }
+
+    @Test fun buttonModeDecoding() {
+        val j = kotlinx.serialization.json.Json
+        val s = io.github.rickymta.deckstudio.protocol.ButtonModeSerializer
+        assertEquals("confirm", j.decodeFromString(s, "\"confirm\""))
+        assertEquals("tap", j.decodeFromString(s, "\"bogus\""))
+    }
+
+    @Test fun confirmCancelAllAndSwipeNeverRelease() {
+        t.modeOf = { modes[it] }
+        t.down(0, "c"); clock = 2000; t.cancelAll()
+        assertEquals(listOf("P:c", "C:c"), events)
+        events.clear()
+        t.down(0, "c"); clock = 4000; t.cancelForSwipe()
+        assertEquals(listOf("P:c", "C:c"), events)
+    }
 
     @Test fun downUp() {
         t.down(0, "a"); t.up(0)
@@ -53,13 +127,13 @@ class TouchTrackerTest {
     }
 
     @Test fun holding_hold_detects_mode() {
-        assertFalse(t.holdingHold { modes[it] })
+        assertFalse(t.holdingBlocksSwipe { modes[it] })
         t.down(0, "a")
-        assertFalse(t.holdingHold { modes[it] })
+        assertFalse(t.holdingBlocksSwipe { modes[it] })
         t.down(1, "h")
-        assertTrue(t.holdingHold { modes[it] })
+        assertTrue(t.holdingBlocksSwipe { modes[it] })
         t.up(1)
-        assertFalse(t.holdingHold { modes[it] })
+        assertFalse(t.holdingBlocksSwipe { modes[it] })
     }
 
     @Test fun cancelAllForLayoutChangeCancelsTapAndReleasesHold() {

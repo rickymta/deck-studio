@@ -24,6 +24,16 @@ class DetailsSlide(context: Context) : DashView(context) {
     private var cpuLoad: FloatArray? = null
     private var gpuLoad: FloatArray? = null
 
+    private var battery: BatteryChip.Model? = null
+
+    /** Latest phone battery reading (from DeckActivity's existing receiver). */
+    fun setBattery(level: Int, charging: Boolean) {
+        val m = BatteryChip.of(level, charging)
+        if (m == battery) return
+        battery = m
+        invalidate()
+    }
+
     private fun rebuild() {
         rebuildSeries()
         rebuildTiles()
@@ -114,7 +124,9 @@ class DetailsSlide(context: Context) : DashView(context) {
         val cpu = s?.cpu
         val gpu = s?.gpu
         deviceCard(c, pad, pad, cw, topH, "CPU", DashTheme.CPU, cpu?.name, cpu?.tempC?.toFloat(), cpuTemp, cpuTiles)
-        deviceCard(c, pad + cw + gap, pad, cw, topH, "GPU", DashTheme.GPU, gpu?.name, gpu?.tempC?.toFloat(), gpuTemp, gpuTiles)
+        val chipW = battery?.let { u(24f) + measure(it.text, 11f, bold = true) + (if (it.bolt) u(10f) else 0f) + u(8f) } ?: 0f
+        deviceCard(c, pad + cw + gap, pad, cw, topH, "GPU", DashTheme.GPU, gpu?.name, gpu?.tempC?.toFloat(), gpuTemp, gpuTiles, reserveRight = chipW)
+        battery?.let { batteryChip(c, pad + cw + gap + cw - u(11f), pad + u(11f), it) }
 
         val y = pad + topH + gap
         val w1 = (width - 2 * pad - 2 * gap) / 3.4f
@@ -130,13 +142,13 @@ class DetailsSlide(context: Context) : DashView(context) {
 
     private class Tile(val label: String, val value: String, val series: FloatArray? = null, val max: Float = 100f, val barFrac: Float? = null, val valueColor: Int = DashTheme.TEXT)
 
-    private fun deviceCard(c: Canvas, l: Float, t: Float, w: Float, h: Float, tag: String, color: Int, name: String?, temp: Float?, tempSeries: FloatArray?, tiles: List<Tile>) {
+    private fun deviceCard(c: Canvas, l: Float, t: Float, w: Float, h: Float, tag: String, color: Int, name: String?, temp: Float?, tempSeries: FloatArray?, tiles: List<Tile>, reserveRight: Float = 0f) {
         card(c, l, t, l + w, t + h)
         val p = u(11f)
         val tagW = measure(tag, 10f, bold = true) + u(12f)
         card(c, l + p, t + p, l + p + tagW, t + p + u(17f), (color and 0x00FFFFFF) or 0x33000000, 5f, border = false)
         text(c, tag, l + p + u(6f), t + p + u(12.5f), 10f, color, bold = true)
-        text(c, name ?: Format.DASH, l + p + tagW + u(8f), t + p + u(13f), 13f, DashTheme.TEXT, bold = true, maxW = w - 2 * p - tagW - u(8f))
+        text(c, name ?: Format.DASH, l + p + tagW + u(8f), t + p + u(13f), 13f, DashTheme.TEXT, bold = true, maxW = (w - 2 * p - tagW - u(8f) - reserveRight).coerceAtLeast(0f))
 
         val bodyTop = t + p + u(24f)
         val bodyH = t + h - p - bodyTop
@@ -165,6 +177,31 @@ class DetailsSlide(context: Context) : DashView(context) {
             val y = bodyTop + (i / 2) * (th + tg)
             tile(c, tile, x, y, tw, th, color)
         }
+    }
+
+    /** Battery outline + percent (+ bolt while charging), right-aligned at [right]. */
+    private fun batteryChip(c: Canvas, right: Float, top: Float, m: BatteryChip.Model) {
+        val color = BatteryChip.color(m.role)
+        val textW = measure(m.text, 11f, bold = true)
+        val h = u(17f)
+        var x = right - textW
+        text(c, m.text, x, top + u(12.5f), 11f, color, bold = true)
+        if (m.bolt) {
+            x -= u(10f)
+            val cx = x + u(4f)
+            val y = top + u(2f)
+            seg(c, cx + u(2f), y, cx - u(2f), y + h / 2f - u(1f), color, 1.6f)
+            seg(c, cx - u(2f), y + h / 2f - u(1f), cx + u(2f), y + h / 2f + u(1f), color, 1.6f)
+            seg(c, cx + u(2f), y + h / 2f + u(1f), cx - u(2f), y + h - u(4f), color, 1.6f)
+        }
+        val bw = u(18f)
+        val bh = u(10f)
+        val l = x - u(4f) - bw
+        val t = top + (h - bh) / 2f
+        outline(c, l, t, l + bw, t + bh, color, 2f, 1.3f)
+        seg(c, l + bw + u(1.5f), t + u(3f), l + bw + u(1.5f), t + bh - u(3f), color, 1.6f)
+        val frac = m.pct / 100f
+        if (frac > 0f) outline(c, l + u(1.5f), t + u(1.5f), l + u(1.5f) + (bw - u(3f)) * frac, t + bh - u(1.5f), color, 1f, 0.1f, fill = color)
     }
 
     private fun tile(c: Canvas, t: Tile, x: Float, y: Float, w: Float, h: Float, color: Int) {

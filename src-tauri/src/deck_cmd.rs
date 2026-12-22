@@ -12,14 +12,22 @@ use std::sync::{Arc, Mutex};
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
-use deckstudio_core::deck::{ActionDef, DeckConfig, Face, check_http_url, current_os};
+use deckstudio_core::deck::{
+    ActionDef, DeckConfig, Face, PowerOp, check_http_url, command_hash, current_os,
+};
 use deckstudio_core::deck_store::{DeckSaveError, DeckStore};
 use deckstudio_core::devices::StoreError;
+use deckstudio_core::dispatcher::{Actions, task_manager};
 use deckstudio_core::icon_store::{IconStore, MAX_ICON_INPUT};
 use deckstudio_core::input::{InputBackend, InputError};
 use deckstudio_core::keys::{Chord, Key, parse_chord};
 use deckstudio_core::launcher::Launcher;
+use deckstudio_core::live::LiveHub;
 use deckstudio_core::presets::{Preset, presets};
+use deckstudio_core::runner::{
+    BrightnessControl, CommandRunner, NoBrightness, NoPower, NoRunner, PowerControl,
+};
+use deckstudio_core::timers::{SystemClock, Timers};
 use deckstudio_sound::{MAX_SOUND_BYTES, SoundPlayer, SoundStore};
 use serde::Serialize;
 use tauri::State;
@@ -29,6 +37,16 @@ use crate::Agent;
 const NOT_RUNNING: &str = "The DeckStudio agent is not running.";
 /// Playback channel used by "try it" presses (a second press stops the sound).
 const TEST_CHANNEL: &str = "__desktop_test";
+/// Button id of "try it" runs of `command` and `timer` actions.
+const TEST_BUTTON: &str = "__desktop_test";
+
+/// What the last finished run of a `command` button printed.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CommandOutput {
+    pub exit_code: i32,
+    pub lines: Vec<String>,
+}
 
 /// The message shown in the UI when the deck store cannot be opened.
 pub fn deck_load_message(e: &StoreError) -> String {
@@ -63,6 +81,10 @@ pub struct DeckApi {
     /// Serialises save+clean-up and import+register, so a clean-up never works from a
     /// stale deck and never sees a file whose import is not registered yet.
     gate: Mutex<()>,
+    runner: Arc<dyn CommandRunner>,
+    power: Arc<dyn PowerControl>,
+    brightness: Arc<dyn BrightnessControl>,
+    timers: Arc<Timers>,
 }
 
 impl DeckApi {
@@ -84,7 +106,67 @@ impl DeckApi {
             imported_icons: Mutex::default(),
             imported_sounds: Mutex::default(),
             gate: Mutex::new(()),
+            runner: Arc::new(NoRunner),
+            power: Arc::new(NoPower),
+            brightness: Arc::new(NoBrightness),
+            timers: Arc::new(Timers::new(
+                Arc::new(SystemClock::new()),
+                Arc::new(LiveHub::new()),
+                Box::new(|_| {}),
+            )),
         }
+    }
+
+    /// Wires in the effects of `command`, `power`, `brightness` and `timer` actions (the
+    /// same ones the phone's presses use).
+    pub fn with_actions(mut self, actions: Actions) -> Self {
+        self.runner = actions.runner;
+        self.power = actions.power;
+        self.brightness = actions.brightness;
+        self.timers = actions.timers;
+        self
+    }
+
+    /// Marks the stored `command` button `button_id` as confirmed: stores the hash of its
+    /// program, args and folder, so it runs from the phone. Returns the new deck. The
+    /// button must be saved first; only this desktop command can set `confirmed`.
+    pub fn confirm_command(&self, button_id: &str) -> Result<DeckConfig, String> {
+        let _gate = lock(&self.gate);
+        let mut deck = self.deck.get();
+        let button = deck
+            .pages
+            .iter_mut()
+            .flat_map(|p| p.buttons.iter_mut())
+            .find(|b| b.id == button_id)
+            .ok_or_else(|| format!("button `{button_id}` is not saved yet; save the deck first"))?;
+        let ActionDef::Command {
+            program,
+            args,
+            cwd,
+            confirmed,
+        } = &mut button.action
+        else {
+            return Err(format!("button `{button_id}` is not a command"));
+        };
+        *confirmed = Some(command_hash(program, args, cwd.as_deref()));
+        self.deck.save(deck).map_err(|e| match e {
+            DeckSaveError::Invalid(e) => e.to_string(),
+            DeckSaveError::Store(e) => format!("Cannot save the deck: {e}"),
+        })?;
+        Ok(self.deck.get())
+    }
+
+    /// Exit code and last lines of the latest finished run of the `command` button.
+    pub fn command_output(&self, button_id: &str) -> Option<CommandOutput> {
+        self.runner
+            .last_output(button_id)
+            .map(|(exit_code, lines)| CommandOutput { exit_code, lines })
+    }
+
+    /// Runs a power action after the UI's "Hold to run" (1.5 s) was completed. There is
+    /// no other way to run one from the desktop.
+    pub fn run_power_confirmed(&self, op: PowerOp) -> Result<(), String> {
+        self.power.run(op)
     }
 
     pub fn get_deck(&self) -> DeckConfig {
@@ -132,6 +214,12 @@ impl DeckApi {
                 if self.sound_store.path(hash).is_none() {
                     return Err(format!("button `{}`: sound file is missing", b.id));
                 }
+            }
+            if let ActionDef::Command { cwd: Some(cwd), .. } = &b.action
+                && !cwd.is_empty()
+                && !Path::new(cwd).is_dir()
+            {
+                return Err(format!("button `{}`: the folder does not exist", b.id));
             }
             let on_face = b.state.as_ref().and_then(|s| s.on_face.as_ref());
             for face in [Some(&b.face), on_face].into_iter().flatten() {
@@ -189,8 +277,34 @@ impl DeckApi {
             .collect()
     }
 
-    /// Runs `action` once on this computer ("try it" in the editor).
-    pub fn run_action(&self, action: &ActionDef) -> Result<(), String> {
+    /// The id a try-it run of `button_id` uses: the real one when the button is in the
+    /// stored deck (so "Last run" and the timer show it), `TEST_BUTTON` otherwise.
+    fn run_id<'a>(&self, button_id: Option<&'a str>) -> (&'a str, bool) {
+        match button_id {
+            Some(id)
+                if self
+                    .deck
+                    .get()
+                    .pages
+                    .iter()
+                    .flat_map(|p| &p.buttons)
+                    .any(|b| b.id == id) =>
+            {
+                (id, true)
+            }
+            _ => (TEST_BUTTON, false),
+        }
+    }
+
+    /// Runs `action` once on this computer ("try it" in the editor). `button_id` is the
+    /// button being edited: a command or timer runs under it when it is saved.
+    ///
+    /// Trust model: the phone is untrusted; the desktop UI and `deck.json` are trusted.
+    /// A command runs only when its `confirmed` hash matches its program, args and
+    /// folder (and, for a saved button, the stored deck says the same), so editing a
+    /// command needs a new confirmation.
+    pub fn run_action_as(&self, action: &ActionDef, button_id: Option<&str>) -> Result<(), String> {
+        let (run_id, stored) = self.run_id(button_id);
         match action {
             ActionDef::Hotkey { chord } => {
                 let parsed =
@@ -217,7 +331,53 @@ impl DeckApi {
             ActionDef::Obs { .. } | ActionDef::System { .. } => {
                 Err("OBS and system actions run through the OBS commands.".to_owned())
             }
+            ActionDef::Command {
+                program,
+                args,
+                cwd,
+                confirmed,
+            } => {
+                // Same rule as on the phone: only a confirmed command runs.
+                let expected = command_hash(program, args, cwd.as_deref());
+                if confirmed.as_deref() != Some(expected.as_str()) {
+                    return Err("Confirm this command first.".to_owned());
+                }
+                if stored {
+                    let deck = self.deck.get();
+                    let saved = deck
+                        .pages
+                        .iter()
+                        .flat_map(|p| &p.buttons)
+                        .find(|b| b.id == run_id);
+                    let ok = matches!(
+                        saved.map(|b| &b.action),
+                        Some(ActionDef::Command { confirmed: Some(c), .. }) if *c == expected
+                    );
+                    if !ok {
+                        return Err("Confirm this command first.".to_owned());
+                    }
+                }
+                self.runner.start(run_id, program, args, cwd.as_deref())
+            }
+            ActionDef::Power { .. } => {
+                Err("Hold the button on the phone or use Hold to run.".to_owned())
+            }
+            ActionDef::Monitor { .. } => self.launcher.launch(task_manager(), &[]),
+            ActionDef::Timer { minutes } => {
+                self.timers.toggle(run_id, *minutes);
+                Ok(())
+            }
+            ActionDef::Brightness { op } => self
+                .brightness
+                .step(*op == deckstudio_core::deck::BrightnessOp::Up)
+                .map(|_| ()),
         }
+    }
+
+    /// [`Self::run_action_as`] without a button (tests).
+    #[cfg(test)]
+    pub fn run_action(&self, action: &ActionDef) -> Result<(), String> {
+        self.run_action_as(action, None)
     }
 
     /// Presses the modifiers and the key, then releases them in reverse order.
@@ -334,15 +494,45 @@ pub fn list_presets() -> Vec<Preset> {
     presets(current_os())
 }
 
+/// Confirms the saved `command` button and returns the updated deck.
 #[tauri::command]
-pub async fn run_action(agent: State<'_, Agent>, action: ActionDef) -> Result<Option<u8>, String> {
+pub async fn confirm_command(
+    agent: State<'_, Agent>,
+    button_id: String,
+) -> Result<DeckConfig, String> {
+    let api = api(&agent)?;
+    blocking(move || api.confirm_command(&button_id)).await
+}
+
+/// Exit code and last lines of the button's latest finished run; `null` before any.
+#[tauri::command]
+pub fn command_output(
+    agent: State<'_, Agent>,
+    button_id: String,
+) -> Result<Option<CommandOutput>, String> {
+    Ok(api(&agent)?.command_output(&button_id))
+}
+
+/// Runs a power action. The UI calls this only after the 1.5 s "Hold to run".
+#[tauri::command]
+pub async fn run_power_confirmed(agent: State<'_, Agent>, op: PowerOp) -> Result<(), String> {
+    let api = api(&agent)?;
+    blocking(move || api.run_power_confirmed(op)).await
+}
+
+#[tauri::command]
+pub async fn run_action(
+    agent: State<'_, Agent>,
+    action: ActionDef,
+    button_id: Option<String>,
+) -> Result<Option<u8>, String> {
     // OBS and system actions go through the OBS client / audio device, not the input
     // backend; `system.volume` answers the current level (it only reads).
     if matches!(action, ActionDef::Obs { .. } | ActionDef::System { .. }) {
         return crate::obs_cmd::parts(&agent)?.run(&action).await;
     }
     let api = api(&agent)?;
-    blocking(move || api.run_action(&action)).await?;
+    blocking(move || api.run_action_as(&action, button_id.as_deref())).await?;
     Ok(None)
 }
 
@@ -903,6 +1093,214 @@ mod tests {
             .unwrap_err();
         assert!(err.contains("http"), "{err}");
         assert!(r.launcher.calls().is_empty());
+    }
+
+    struct Effects {
+        runner: Arc<deckstudio_core::runner::RecordingRunner>,
+        power: Arc<deckstudio_core::runner::RecordingPower>,
+        brightness: Arc<deckstudio_core::runner::FakeBrightness>,
+    }
+
+    /// A rig whose command, power and brightness effects are recorded.
+    fn rig_with_effects() -> (Rig, Effects) {
+        use deckstudio_core::runner::{FakeBrightness, RecordingPower, RecordingRunner};
+        let hub = Arc::new(LiveHub::new());
+        let fx = Effects {
+            runner: Arc::new(RecordingRunner::new(hub.clone())),
+            power: Arc::new(RecordingPower::default()),
+            brightness: Arc::new(FakeBrightness::new(true, 50)),
+        };
+        let mut r = rig();
+        r.api = r.api.with_actions(Actions {
+            runner: fx.runner.clone(),
+            power: fx.power.clone(),
+            brightness: fx.brightness.clone(),
+            timers: Arc::new(Timers::new(
+                Arc::new(SystemClock::new()),
+                hub,
+                Box::new(|_| {}),
+            )),
+        });
+        (r, fx)
+    }
+
+    fn command_button(id: &str) -> ButtonDef {
+        button(
+            id,
+            Face::Glyph { text: "G".into() },
+            ActionDef::Command {
+                program: "git".into(),
+                args: vec!["pull".into()],
+                cwd: Some("/tmp".into()),
+                confirmed: None,
+            },
+        )
+    }
+
+    #[test]
+    fn confirm_command_stores_the_hash_of_the_saved_button() {
+        let (r, _) = rig_with_effects();
+        r.api
+            .save_deck(deck_of(vec![command_button("git")]))
+            .unwrap();
+        let deck = r.api.confirm_command("git").unwrap();
+        let want = command_hash("git", &["pull".to_owned()], Some("/tmp"));
+        assert_eq!(want.len(), 64);
+        let confirmed = |d: &DeckConfig| match &d.pages[0].buttons[0].action {
+            ActionDef::Command { confirmed, .. } => confirmed.clone(),
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(confirmed(&deck), Some(want.clone()));
+        // ...and it is what is stored.
+        assert_eq!(confirmed(&r.api.get_deck()), Some(want));
+    }
+
+    #[test]
+    fn confirm_command_refuses_unknown_and_non_command_buttons() {
+        let (r, _) = rig_with_effects();
+        r.api
+            .save_deck(deck_of(vec![button(
+                "t",
+                Face::Glyph { text: "T".into() },
+                text("hi"),
+            )]))
+            .unwrap();
+        let err = r.api.confirm_command("nope").unwrap_err();
+        assert!(err.contains("not saved yet"), "{err}");
+        let err = r.api.confirm_command("t").unwrap_err();
+        assert!(err.contains("not a command"), "{err}");
+    }
+
+    #[test]
+    fn editing_a_confirmed_command_needs_a_new_confirmation() {
+        let (r, _) = rig_with_effects();
+        r.api
+            .save_deck(deck_of(vec![command_button("git")]))
+            .unwrap();
+        let mut deck = r.api.confirm_command("git").unwrap();
+        if let ActionDef::Command { args, .. } = &mut deck.pages[0].buttons[0].action {
+            args.push("--force".into());
+        }
+        r.api.save_deck(deck).unwrap();
+        let ActionDef::Command {
+            program,
+            args,
+            cwd,
+            confirmed,
+        } = r.api.get_deck().pages[0].buttons[0].action.clone()
+        else {
+            panic!()
+        };
+        // The saved deck still carries the old hash, which no longer matches.
+        assert_ne!(
+            confirmed,
+            Some(command_hash(&program, &args, cwd.as_deref()))
+        );
+    }
+
+    #[test]
+    fn run_action_runs_a_command_only_when_confirmed() {
+        let (r, fx) = rig_with_effects();
+        let mut action = ActionDef::Command {
+            program: "git".into(),
+            args: vec!["status".into()],
+            cwd: Some("/tmp".into()),
+            confirmed: None,
+        };
+        assert_eq!(
+            r.api.run_action(&action).unwrap_err(),
+            "Confirm this command first."
+        );
+        assert!(fx.runner.calls().is_empty());
+        if let ActionDef::Command { confirmed, .. } = &mut action {
+            *confirmed = Some(command_hash("git", &["status".to_owned()], Some("/tmp")));
+        }
+        r.api.run_action(&action).unwrap();
+        let calls = fx.runner.calls();
+        assert_eq!(calls.len(), 1);
+        assert_eq!(calls[0].program, "git");
+        assert_eq!(calls[0].args, ["status"]);
+        assert_eq!(calls[0].cwd.as_deref(), Some("/tmp"));
+    }
+
+    #[test]
+    fn save_deck_rejects_a_command_folder_that_does_not_exist() {
+        let (r, _fx) = rig_with_effects();
+        let mut b = command_button("c");
+        if let ActionDef::Command { cwd, .. } = &mut b.action {
+            *cwd = Some("/no/such/folder-xyz".into());
+        }
+        assert_eq!(
+            r.api.save_deck(deck_of(vec![b])).unwrap_err(),
+            "button `c`: the folder does not exist"
+        );
+    }
+
+    #[test]
+    fn try_it_of_a_saved_command_and_timer_uses_the_real_button_id() {
+        let (r, fx) = rig_with_effects();
+        r.api.save_deck(deck_of(vec![command_button("c")])).unwrap();
+        let deck = r.api.confirm_command("c").unwrap();
+        let action = deck.pages[0].buttons[0].action.clone();
+        r.api.run_action_as(&action, Some("c")).unwrap();
+        // Unsaved ids fall back to the test button.
+        r.api.run_action_as(&action, Some("nope")).unwrap();
+        let ids: Vec<String> = fx
+            .runner
+            .calls()
+            .iter()
+            .map(|c| c.button_id.clone())
+            .collect();
+        assert_eq!(ids, ["c", TEST_BUTTON]);
+    }
+
+    #[test]
+    fn command_output_is_none_before_any_run() {
+        let (r, _) = rig_with_effects();
+        assert_eq!(r.api.command_output("git"), None);
+        let json = serde_json::to_value(CommandOutput {
+            exit_code: 1,
+            lines: vec!["boom".into()],
+        })
+        .unwrap();
+        assert_eq!(json, serde_json::json!({"exitCode": 1, "lines": ["boom"]}));
+    }
+
+    #[test]
+    fn power_runs_only_through_the_confirmed_command() {
+        let (r, fx) = rig_with_effects();
+        let err = r
+            .api
+            .run_action(&ActionDef::Power {
+                op: PowerOp::Shutdown,
+            })
+            .unwrap_err();
+        assert!(err.contains("Hold"), "{err}");
+        assert!(fx.power.calls().is_empty());
+        r.api.run_power_confirmed(PowerOp::Sleep).unwrap();
+        assert_eq!(fx.power.calls(), [PowerOp::Sleep]);
+    }
+
+    #[test]
+    fn run_action_monitor_timer_and_brightness() {
+        use deckstudio_core::deck::{BrightnessOp, Metric};
+        let (r, fx) = rig_with_effects();
+        r.api
+            .run_action(&ActionDef::Monitor {
+                metric: Metric::Cpu,
+            })
+            .unwrap();
+        assert!(matches!(
+            r.launcher.calls().as_slice(),
+            [LaunchCall::Launch { target, .. }] if target == task_manager()
+        ));
+        r.api
+            .run_action(&ActionDef::Brightness {
+                op: BrightnessOp::Down,
+            })
+            .unwrap();
+        assert_eq!(fx.brightness.steps(), [false]);
+        r.api.run_action(&ActionDef::Timer { minutes: 25 }).unwrap();
     }
 
     #[test]

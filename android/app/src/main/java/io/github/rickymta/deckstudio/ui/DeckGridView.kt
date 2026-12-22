@@ -14,6 +14,7 @@ import io.github.rickymta.deckstudio.protocol.ButtonView
 import io.github.rickymta.deckstudio.protocol.FaceView
 import io.github.rickymta.deckstudio.protocol.Layout
 import io.github.rickymta.deckstudio.protocol.State
+import io.github.rickymta.deckstudio.slides.DashTheme
 
 class DeckGridView(context: Context) : View(context) {
     /** (buttonId, pageId of the layout the finger touched). */
@@ -38,10 +39,12 @@ class DeckGridView(context: Context) : View(context) {
     private var layout: Layout? = null
     private var geometry: GridGeometry? = null
     private val pressed = HashSet<String>()
+    private val clock: () -> Long = { android.os.SystemClock.elapsedRealtime() }
 
     private val tracker = TouchTracker(
         onPress = {
             pressed += it
+            if (modeOf(it) == "confirm") postInvalidateOnAnimation()
             performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
             invalidate()
             onButtonPress(it, layout?.pageId)
@@ -56,10 +59,12 @@ class DeckGridView(context: Context) : View(context) {
             invalidate()
             onButtonCancel(it, layout?.pageId)
         },
+            now = clock,
+        onConfirmReady = { performHapticFeedback(HapticFeedbackConstants.LONG_PRESS) },
     ).also { it.modeOf = ::modeOf }
 
     private val slider: SliderController = SliderController(
-        now = { android.os.SystemClock.elapsedRealtime() },
+        now = clock,
         send = { id, v ->
             setButtonLevel(id, v)
             onSetLevel(id, layout?.pageId, v)
@@ -122,14 +127,14 @@ class DeckGridView(context: Context) : View(context) {
         slider.cancelTouch()
     }
 
-    /** "tap" | "hold" for a button of the current layout; null if unknown. */
+    /** "tap" | "hold" | "confirm" | "slider" for a button of the current layout; null if unknown. */
     fun modeOf(buttonId: String): String? = layout?.buttons?.firstOrNull { it.id == buttonId }?.mode
 
     /** A touch became a swipe: send `cancel` for held non-hold buttons instead of releasing. */
     fun cancelForSwipe() = tracker.cancelForSwipe()
 
     /** True while a `mode=hold` button is held (swipes must be blocked). */
-    fun holdingHold(): Boolean = tracker.holdingHold(::modeOf) || slider.dragging()
+    fun holdingBlocksSwipe(): Boolean = tracker.holdingBlocksSwipe(::modeOf) || slider.dragging()
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         super.onSizeChanged(w, h, oldw, oldh)
@@ -205,6 +210,11 @@ class DeckGridView(context: Context) : View(context) {
         val g = geometry ?: return
         val l = layout ?: return
         for (b in l.buttons) drawButton(canvas, g, b)
+        if (tracker.confirming()) {
+            tracker.tick()
+            for (b in l.buttons) if (b.mode == "confirm" && b.id in pressed) drawConfirmRing(canvas, g, b)
+            if (tracker.confirmAnimating()) postInvalidateOnAnimation() // a full ring is static
+        }
         slider.openId?.let { id -> l.buttons.firstOrNull { it.id == id }?.let { drawSliderOverlay(canvas, it) } }
     }
 
@@ -238,6 +248,24 @@ class DeckGridView(context: Context) : View(context) {
         val inset = border.strokeWidth / 2
         dst.set(rect.left + inset, rect.top + inset, rect.right - inset, rect.bottom - inset)
         canvas.drawRoundRect(dst, radius, radius, border)
+    }
+
+    private val ring = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND }
+
+    /** Arc 0→360° around the cell while a confirm button is held; the accent turns white when full. */
+    private fun drawConfirmRing(canvas: Canvas, g: GridGeometry, b: ButtonView) {
+        if (b.slot < 0 || b.slot >= layout!!.rows * layout!!.cols) return
+        val box = g.box(b.slot)
+        val p = tracker.confirmProgress(b.id)
+        ring.strokeWidth = 4f * density
+        val inset = ring.strokeWidth
+        dst.set(box.left + inset, box.top + inset, box.right - inset, box.bottom - inset)
+        ring.color = DashTheme.TEXT
+        ring.alpha = 70
+        canvas.drawRoundRect(dst, radius, radius, ring)
+        ring.color = if (p >= 1f) DashTheme.TEXT else DashTheme.WARN
+        ring.alpha = 255
+        canvas.drawArc(dst, -90f, 360f * p, false, ring)
     }
 
     private val border = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }

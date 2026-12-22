@@ -2094,3 +2094,199 @@ mod live_state {
         assert!(last.iter().any(|b| b.id == "vol" && b.level == Some(100)));
     }
 }
+
+/// Server-level behaviour of the new actions: timing of `confirm` holds, live `state`
+/// pushes and the generic error for a failing command.
+mod actions {
+    use super::*;
+    use deckstudio_core::deck::{ActionDef, BrightnessOp, Metric, PowerOp, command_hash};
+    use deckstudio_core::dispatcher::Actions;
+    use deckstudio_core::monitor::MonitorReadings;
+    use deckstudio_core::protocol::ButtonMode;
+    use deckstudio_core::runner::{BrightnessControl, ProcessRunner, RecordingPower};
+    use deckstudio_core::timers::{SystemClock, Timers};
+    use support::rig::{button, single_page_deck};
+
+    /// A brightness control whose `step` blocks until opened: a slow action in flight.
+    #[derive(Default)]
+    struct Gated {
+        entered: AtomicBool,
+        open: AtomicBool,
+    }
+
+    impl BrightnessControl for Gated {
+        fn step(&self, _: bool) -> Result<u8, String> {
+            self.entered.store(true, Ordering::SeqCst);
+            while !self.open.load(Ordering::SeqCst) {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            Ok(50)
+        }
+        fn probe(&self) -> bool {
+            true
+        }
+    }
+
+    fn helper() -> String {
+        let name = format!("argv_echo{}", std::env::consts::EXE_SUFFIX);
+        let exe = std::env::current_exe().unwrap();
+        exe.ancestors()
+            .map(|d| d.join("examples").join(&name))
+            .find(|p| p.is_file())
+            .expect("example `argv_echo` not built")
+            .to_string_lossy()
+            .into_owned()
+    }
+
+    struct A {
+        h: Harness,
+        power: Arc<RecordingPower>,
+        gate: Arc<Gated>,
+    }
+
+    async fn start_actions(buttons: Vec<deckstudio_core::deck::ButtonDef>) -> A {
+        let rig = Rig::with_deck(single_page_deck(5, buttons));
+        let hub = rig.hub.clone();
+        hub.set_brightness_available(true);
+        let power = Arc::new(RecordingPower::default());
+        let gate = Arc::new(Gated::default());
+        let actions = Actions {
+            runner: Arc::new(ProcessRunner::new(hub.clone())),
+            power: power.clone(),
+            brightness: gate.clone(),
+            timers: Arc::new(Timers::new(
+                Arc::new(SystemClock::new()),
+                hub.clone(),
+                Box::new(|_| {}),
+            )),
+        };
+        let backend: Arc<dyn InputBackend> = rig.backend.clone();
+        let h = start_rig(Arc::new(DeviceStore::in_memory()), rig, backend, |s| {
+            s.with_actions(actions).unwrap()
+        })
+        .await;
+        A { h, power, gate }
+    }
+
+    fn up() -> ActionDef {
+        ActionDef::Brightness {
+            op: BrightnessOp::Up,
+        }
+    }
+
+    fn off() -> ActionDef {
+        ActionDef::Power {
+            op: PowerOp::Shutdown,
+        }
+    }
+
+    #[tokio::test]
+    async fn short_power_press_queued_behind_a_slow_action_does_not_run() {
+        let a = start_actions(vec![
+            button("up", 0, ButtonMode::Tap, up()),
+            button("off", 1, ButtonMode::Confirm, off()),
+        ])
+        .await;
+        let (_, mut session) = a.h.login("dev1").await;
+        // A slow action holds the session...
+        session.send(&press("up")).await;
+        session.send(&release("up")).await;
+        eventually_long(|| a.gate.entered.load(Ordering::SeqCst)).await;
+        // ...a 300 ms tap of the power button queues up behind it...
+        session.send(&press("off")).await;
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        session.send(&release("off")).await;
+        // ...and is only handled after 1.6 s of waiting.
+        tokio::time::sleep(Duration::from_millis(1300)).await;
+        a.gate.open.store(true, Ordering::SeqCst);
+        barrier(&mut session).await; // ordered behind the queued input
+        assert!(a.power.calls().is_empty(), "a 300 ms tap ran shutdown");
+        // A real hold of 1.6 s does run.
+        session.send(&press("off")).await;
+        tokio::time::sleep(Duration::from_millis(2000)).await;
+        session.send(&release("off")).await;
+        barrier(&mut session).await;
+        assert_eq!(a.power.calls(), vec![PowerOp::Shutdown]);
+    }
+
+    #[tokio::test]
+    async fn monitor_and_timer_state_reach_the_session() {
+        let a = start_actions(vec![
+            button(
+                "cpu",
+                0,
+                ButtonMode::Tap,
+                ActionDef::Monitor {
+                    metric: Metric::Cpu,
+                },
+            ),
+            button("pomo", 1, ButtonMode::Tap, ActionDef::Timer { minutes: 1 }),
+        ])
+        .await;
+        let (_, mut session) = a.h.login("dev1").await;
+        a.h.rig.hub.update_monitor(Some(MonitorReadings {
+            cpu_pct: Some(37),
+            ..MonitorReadings::default()
+        }));
+        match session.recv().await {
+            ServerMessage::State { buttons } => {
+                assert_eq!(buttons.len(), 1);
+                assert_eq!(buttons[0].id, "cpu");
+                assert_eq!(buttons[0].label.as_deref(), Some("CPU 37%"));
+            }
+            other => panic!("expected state, got {other:?}"),
+        }
+        session.send(&press("pomo")).await;
+        session.send(&release("pomo")).await;
+        match session.recv().await {
+            ServerMessage::State { buttons } => {
+                assert_eq!(buttons[0].id, "pomo");
+                assert!(buttons[0].on);
+                assert_eq!(buttons[0].label.as_deref(), Some("01:00"));
+            }
+            other => panic!("expected state, got {other:?}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn failing_command_sends_the_generic_error_to_the_phone() {
+        let prog = helper();
+        let args = vec!["--exit".to_owned(), "3".to_owned()];
+        let confirmed = Some(command_hash(&prog, &args, None));
+        let a = start_actions(vec![button(
+            "run",
+            0,
+            ButtonMode::Tap,
+            ActionDef::Command {
+                program: prog,
+                args,
+                cwd: None,
+                confirmed,
+            },
+        )])
+        .await;
+        let (_, mut session) = a.h.login("dev1").await;
+        session.send(&press("run")).await;
+        session.send(&release("run")).await;
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            let left = deadline.saturating_duration_since(Instant::now());
+            match session.try_recv(left).await {
+                Some(ServerMessage::Error { message, .. }) => {
+                    assert_eq!(message, "The action failed on the computer");
+                    break;
+                }
+                Some(_) => {}
+                None => panic!("no error reached the phone"),
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn failing_command_is_not_reported_to_a_phone_on_another_page() {
+        let a = start_actions(vec![button("x", 0, ButtonMode::Tap, up())]).await;
+        let (_, mut session) = a.h.login("dev1").await;
+        a.h.rig.hub.report_command_failure("not-on-this-page");
+        session.expect_silence(Duration::from_millis(300)).await;
+    }
+}

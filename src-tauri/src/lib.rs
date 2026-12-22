@@ -11,7 +11,7 @@ use deckstudio_core::dashboard::DashboardStore;
 use deckstudio_core::deck_store::DeckStore;
 use deckstudio_core::devices::{DeviceStore, StoreError};
 use deckstudio_core::discovery::{Advertiser, advertise};
-use deckstudio_core::dispatcher::{ObsClientControl, SystemLauncher};
+use deckstudio_core::dispatcher::{Actions, ObsClientControl, SystemLauncher};
 use deckstudio_core::icon_store::IconStore;
 use deckstudio_core::input::{InputBackend, InputError};
 use deckstudio_core::launcher::Launcher;
@@ -19,7 +19,9 @@ use deckstudio_core::live::LiveHub;
 use deckstudio_core::obs::{ObsClient, keep_watched_in_sync, watched_from};
 use deckstudio_core::obs_settings::{ObsSettings, ObsSettingsStore, SecretStore};
 use deckstudio_core::pairing::PairingManager;
+use deckstudio_core::runner::{BrightnessControl, ProcessRunner, SystemBrightness, SystemPower};
 use deckstudio_core::server::{AgentState, bind, serve};
+use deckstudio_core::timers::{SystemClock, Timers};
 use deckstudio_input::EnigoBackend;
 use deckstudio_sound::{RodioOut, SoundPlayer, SoundStore};
 use serde::Serialize;
@@ -241,6 +243,31 @@ fn start_server(port: u16, app_handle: &tauri::AppHandle) -> Result<Started, Str
         SystemAudioWatcher::spawn(audio.clone(), hub.clone(), AUDIO_POLL);
     });
     let audio_control = audio.clone();
+    // Pomodoro: the end time lives here; a finished timer raises a desktop notification.
+    let notifier = alerts_task::TauriNotify(app_handle.clone());
+    let timers = Arc::new(Timers::new(
+        Arc::new(SystemClock::new()),
+        hub.clone(),
+        Box::new(move |_| {
+            alerts_task::Notify::notify(&notifier, "Pomodoro finished", "Time for a break.");
+        }),
+    ));
+    tauri::async_runtime::block_on(async {
+        timers.spawn(deck.clone());
+    });
+    // Whether the screen brightness can be changed is probed once, off the setup thread
+    // (PowerShell is slow to start); until then the brightness buttons stay dark.
+    let brightness: Arc<dyn BrightnessControl> = Arc::new(SystemBrightness);
+    {
+        let (brightness, hub) = (brightness.clone(), hub.clone());
+        std::thread::spawn(move || hub.set_brightness_available(brightness.probe()));
+    }
+    let actions = Actions {
+        runner: Arc::new(ProcessRunner::new(hub.clone())),
+        power: Arc::new(SystemPower),
+        brightness,
+        timers,
+    };
     let name = gethostname::gethostname().to_string_lossy().into_owned();
     let state = AgentState::new(
         deck.clone(),
@@ -257,7 +284,8 @@ fn start_server(port: u16, app_handle: &tauri::AppHandle) -> Result<Started, Str
         Arc::new(dashboard),
         name.clone(),
         env!("CARGO_PKG_VERSION").to_string(),
-    );
+    )
+    .with_actions(actions.clone())?;
     let serving = state.clone();
     tauri::async_runtime::spawn(async move {
         if let Err(e) = serve(listener, serving).await {
@@ -271,14 +299,9 @@ fn start_server(port: u16, app_handle: &tauri::AppHandle) -> Result<Started, Str
             None
         }
     };
-    let deck_api = Arc::new(DeckApi::new(
-        deck,
-        icons,
-        sound_store,
-        backend,
-        launcher,
-        sounds,
-    ));
+    let deck_api = Arc::new(
+        DeckApi::new(deck, icons, sound_store, backend, launcher, sounds).with_actions(actions),
+    );
     Ok(Started {
         state,
         deck_api,
@@ -488,6 +511,9 @@ pub fn run() {
             deck_cmd::builtin_icons,
             deck_cmd::list_presets,
             deck_cmd::run_action,
+            deck_cmd::confirm_command,
+            deck_cmd::command_output,
+            deck_cmd::run_power_confirmed,
             obs_cmd::get_obs_settings,
             obs_cmd::save_obs_settings,
             obs_cmd::set_obs_password,

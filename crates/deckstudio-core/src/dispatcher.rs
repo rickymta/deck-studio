@@ -1,13 +1,15 @@
 //! Turns button press/release events into input-backend, launcher and sound calls.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use deckstudio_audio::AudioControl;
 use deckstudio_sound::{SoundPlayer, SoundStore};
 use thiserror::Error;
 
-use crate::deck::{ActionDef, ButtonDef, DeckConfig, ObsOp, PageOp, SystemOp};
+use crate::deck::{
+    ActionDef, BrightnessOp, ButtonDef, DeckConfig, ObsOp, PageOp, SystemOp, command_hash,
+};
 use crate::deck_store::DeckStore;
 use crate::input::{InputBackend, InputError};
 use crate::keys::{Chord, Key, parse_chord};
@@ -15,6 +17,13 @@ pub use crate::launcher::{Launcher, SystemLauncher};
 use crate::live::{LiveHub, live_view};
 use crate::obs::{ObsClient, ObsCommand};
 pub use crate::protocol::ButtonMode;
+use crate::runner::{
+    BrightnessControl, CommandRunner, NoBrightness, NoPower, NoRunner, PowerControl,
+};
+use crate::timers::{Clock, SystemClock, Timers};
+
+/// How long a `confirm` button must be held before its release runs the action.
+pub const CONFIRM_HOLD_MS: u64 = 1500;
 
 /// Sends commands to OBS. Called from the blocking pool (the dispatcher never runs on an
 /// async worker), so an implementation may block.
@@ -70,6 +79,12 @@ pub enum DispatchError {
     Obs(String),
     #[error("system audio: {0}")]
     System(String),
+    #[error("command: {0}")]
+    Command(String),
+    #[error("power: {0}")]
+    Power(String),
+    #[error("brightness: {0}")]
+    Brightness(String),
     /// A well-formed message that makes no sense for this button.
     #[error("{0}")]
     BadMessage(String),
@@ -91,6 +106,8 @@ pub struct DeviceSession {
     pressed: HashSet<String>,
     /// Held chords in press order.
     held: Vec<(String, Chord)>,
+    /// `confirm` buttons being held: button id -> agent clock (ms) at the press.
+    confirm_since: HashMap<String, u64>,
 }
 
 impl DeviceSession {
@@ -103,6 +120,15 @@ impl DeviceSession {
     }
 }
 
+/// The effects behind `command`, `power`, `brightness` and `timer` buttons.
+#[derive(Clone)]
+pub struct Actions {
+    pub runner: Arc<dyn CommandRunner>,
+    pub power: Arc<dyn PowerControl>,
+    pub brightness: Arc<dyn BrightnessControl>,
+    pub timers: Arc<Timers>,
+}
+
 pub struct Dispatcher {
     deck: Arc<DeckStore>,
     backend: Arc<dyn InputBackend>,
@@ -112,6 +138,11 @@ pub struct Dispatcher {
     obs: Arc<dyn ObsControl>,
     audio: Arc<dyn AudioControl>,
     hub: Arc<LiveHub>,
+    runner: Arc<dyn CommandRunner>,
+    power: Arc<dyn PowerControl>,
+    brightness: Arc<dyn BrightnessControl>,
+    timers: Arc<Timers>,
+    clock: Arc<dyn Clock>,
 }
 
 impl Dispatcher {
@@ -126,6 +157,7 @@ impl Dispatcher {
         audio: Arc<dyn AudioControl>,
         hub: Arc<LiveHub>,
     ) -> Self {
+        let clock: Arc<dyn Clock> = Arc::new(SystemClock::new());
         Self {
             deck,
             backend,
@@ -134,8 +166,54 @@ impl Dispatcher {
             sound_store,
             obs,
             audio,
+            timers: Arc::new(Timers::new(clock.clone(), hub.clone(), Box::new(|_| {}))),
             hub,
+            runner: Arc::new(NoRunner),
+            power: Arc::new(NoPower),
+            brightness: Arc::new(NoBrightness),
+            clock,
         }
+    }
+
+    /// Installs `a` in place of the defaults (used while the agent state is being built).
+    pub fn install(&mut self, a: Actions) {
+        self.runner = a.runner;
+        self.power = a.power;
+        self.brightness = a.brightness;
+        self.timers = a.timers;
+    }
+
+    /// Runs `command` buttons with `runner` (default: none, every start fails).
+    #[must_use]
+    pub fn with_runner(mut self, runner: Arc<dyn CommandRunner>) -> Self {
+        self.runner = runner;
+        self
+    }
+
+    #[must_use]
+    pub fn with_power(mut self, power: Arc<dyn PowerControl>) -> Self {
+        self.power = power;
+        self
+    }
+
+    #[must_use]
+    pub fn with_brightness(mut self, brightness: Arc<dyn BrightnessControl>) -> Self {
+        self.brightness = brightness;
+        self
+    }
+
+    /// The timers `timer` buttons toggle (default: a private set nobody ticks).
+    #[must_use]
+    pub fn with_timers(mut self, timers: Arc<Timers>) -> Self {
+        self.timers = timers;
+        self
+    }
+
+    /// The clock that measures `confirm` holds (default: the system clock).
+    #[must_use]
+    pub fn with_clock(mut self, clock: Arc<dyn Clock>) -> Self {
+        self.clock = clock;
+        self
     }
 
     /// Points the session at `home` when its page no longer exists; returns the deck snapshot.
@@ -166,17 +244,39 @@ impl Dispatcher {
         Ok(Some((deck, button)))
     }
 
+    /// The agent clock (ms) used to time `confirm` holds. A session stamps each input
+    /// message with it when the message ARRIVES and passes the stamp to
+    /// [`Dispatcher::press_at`] / [`Dispatcher::release_at`], so a release that waited in
+    /// the queue behind a slow action is not measured as a long hold.
+    pub fn now_ms(&self) -> u64 {
+        self.clock.now_ms()
+    }
+
     pub fn press(
         &self,
         s: &mut DeviceSession,
         page_id: Option<&str>,
         button_id: &str,
     ) -> Result<(), DispatchError> {
+        self.press_at(s, page_id, button_id, self.now_ms())
+    }
+
+    /// [`Dispatcher::press`] for a message that arrived at `at_ms` ([`Dispatcher::now_ms`]).
+    pub fn press_at(
+        &self,
+        s: &mut DeviceSession,
+        page_id: Option<&str>,
+        button_id: &str,
+        at_ms: u64,
+    ) -> Result<(), DispatchError> {
         let Some((_, button)) = self.target(s, page_id, button_id)? else {
             return Ok(());
         };
         if !s.pressed.insert(button.id.clone()) {
             return Ok(());
+        }
+        if button.mode == ButtonMode::Confirm {
+            s.confirm_since.insert(button.id.clone(), at_ms);
         }
         if let (ButtonMode::Hold, ActionDef::Hotkey { chord }) = (button.mode, &button.action) {
             let chord = chord_of(chord)?;
@@ -196,17 +296,36 @@ impl Dispatcher {
         page_id: Option<&str>,
         button_id: &str,
     ) -> Result<Nav, DispatchError> {
+        self.release_at(s, page_id, button_id, self.now_ms())
+    }
+
+    /// [`Dispatcher::release`] for a message that arrived at `at_ms`.
+    pub fn release_at(
+        &self,
+        s: &mut DeviceSession,
+        page_id: Option<&str>,
+        button_id: &str,
+        at_ms: u64,
+    ) -> Result<Nav, DispatchError> {
         let Some((deck, button)) = self.target(s, page_id, button_id)? else {
             return Ok(Nav::Stay);
         };
         if !s.pressed.remove(&button.id) {
             return Ok(Nav::Stay);
         }
+        // `confirm`: the agent's own clock decides, never the phone. No recorded press
+        // (e.g. the mode was edited meanwhile) means it does not run.
+        let held_since = s.confirm_since.remove(&button.id);
+        if button.mode == ButtonMode::Confirm
+            && !held_since.is_some_and(|t| at_ms.saturating_sub(t) >= CONFIRM_HOLD_MS)
+        {
+            return Ok(Nav::Stay);
+        }
         // Only buttons whose own action is obs/system go dark with their backend; any other
         // button with an `obs.*` state source is display-only and still runs its action.
         if matches!(
             button.action,
-            ActionDef::Obs { .. } | ActionDef::System { .. }
+            ActionDef::Obs { .. } | ActionDef::System { .. } | ActionDef::Brightness { .. }
         ) && live_view(&button, &self.hub.snapshot()).unavailable
         {
             return Ok(Nav::Stay);
@@ -249,6 +368,50 @@ impl Dispatcher {
                 self.obs.command(cmd).map_err(DispatchError::Obs)?;
             }
             (_, ActionDef::System { op }) => self.run_system(*op)?,
+            (
+                _,
+                ActionDef::Command {
+                    program,
+                    args,
+                    cwd,
+                    confirmed,
+                },
+            ) => {
+                // Only a command the user confirmed in the desktop app runs; any edit to
+                // program, args or cwd changes the hash.
+                let expected = command_hash(program, args, cwd.as_deref());
+                if confirmed.as_deref() != Some(expected.as_str()) {
+                    return Err(DispatchError::Command(format!(
+                        "button `{}` runs a command that was not confirmed",
+                        button.id
+                    )));
+                }
+                self.runner
+                    .start(&button.id, program, args, cwd.as_deref())
+                    .map_err(DispatchError::Command)?;
+            }
+            (_, ActionDef::Power { op }) => {
+                // Validation ties `power` to `confirm`; never run it any other way.
+                if button.mode != ButtonMode::Confirm {
+                    return Err(DispatchError::Power(
+                        "a power button must use the confirm mode".into(),
+                    ));
+                }
+                self.power.run(*op).map_err(DispatchError::Power)?;
+            }
+            (_, ActionDef::Monitor { .. }) => {
+                self.launcher
+                    .launch(task_manager(), &[])
+                    .map_err(DispatchError::Launch)?;
+            }
+            (_, ActionDef::Timer { minutes }) => {
+                self.timers.toggle(&button.id, *minutes);
+            }
+            (_, ActionDef::Brightness { op }) => {
+                self.brightness
+                    .step(matches!(op, BrightnessOp::Up))
+                    .map_err(DispatchError::Brightness)?;
+            }
             (_, ActionDef::Page { op, target }) => {
                 let dest = match op {
                     PageOp::Goto | PageOp::Open => target.clone(),
@@ -362,6 +525,7 @@ impl Dispatcher {
         if !s.pressed.remove(&button.id) {
             return;
         }
+        s.confirm_since.remove(&button.id);
         if let Some(i) = s.held.iter().position(|(id, _)| *id == button.id) {
             let (_, chord) = s.held.remove(i);
             if let Err(e) = self.release_chord(&chord) {
@@ -378,6 +542,7 @@ impl Dispatcher {
             let _ = self.release_chord(&chord);
         }
         s.pressed.clear();
+        s.confirm_since.clear();
     }
 
     /// Presses modifiers then the key. If any `key_down` fails, keys already down are
@@ -406,6 +571,17 @@ impl Dispatcher {
             }
         }
         result
+    }
+}
+
+/// The program that shows the computer's load, opened by a `monitor` button.
+pub fn task_manager() -> &'static str {
+    if cfg!(windows) {
+        "taskmgr.exe"
+    } else if cfg!(target_os = "macos") {
+        "Activity Monitor.app"
+    } else {
+        "gnome-system-monitor"
     }
 }
 
