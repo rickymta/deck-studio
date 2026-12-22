@@ -75,6 +75,7 @@ fn final_key(s: &str) -> Option<Key> {
         "end" => Key::End,
         "pageup" => Key::PageUp,
         "pagedown" => Key::PageDown,
+        "grave" => Key::Char('`'),
         _ => {
             let mut chars = s.chars();
             return match (chars.next(), chars.next()) {

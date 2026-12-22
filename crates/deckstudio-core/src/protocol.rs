@@ -205,6 +205,7 @@ pub enum ButtonMode {
     Tap,
     Hold,
     Slider,
+    Confirm,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]

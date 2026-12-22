@@ -217,6 +217,13 @@ impl DeckApi {
             ActionDef::Obs { .. } | ActionDef::System { .. } => {
                 Err("OBS and system actions run through the OBS commands.".to_owned())
             }
+            ActionDef::Command { .. }
+            | ActionDef::Power { .. }
+            | ActionDef::Monitor { .. }
+            | ActionDef::Timer { .. }
+            | ActionDef::Brightness { .. } => {
+                Err("This action only runs from the phone.".to_owned())
+            }
         }
     }
 

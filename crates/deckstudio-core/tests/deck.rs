@@ -780,3 +780,162 @@ fn system_button_rejects_explicit_state_source() {
         );
     }
 }
+
+fn confirm_btn(id: &str, action: ActionDef) -> ButtonDef {
+    let mut b = btn(id, 1, action);
+    b.mode = ButtonMode::Confirm;
+    b
+}
+
+#[test]
+fn new_actions_round_trip() {
+    let cases = [
+        (
+            ActionDef::Command {
+                program: "git".into(),
+                args: vec!["pull".into()],
+                cwd: Some("/repo".into()),
+                confirmed: Some("abc".into()),
+            },
+            serde_json::json!({"type":"command","program":"git","args":["pull"],"cwd":"/repo","confirmed":"abc"}),
+        ),
+        (
+            ActionDef::Power { op: PowerOp::Sleep },
+            serde_json::json!({"type":"power","op":"sleep"}),
+        ),
+        (
+            ActionDef::Monitor {
+                metric: Metric::Net,
+            },
+            serde_json::json!({"type":"monitor","metric":"net"}),
+        ),
+        (
+            ActionDef::Timer { minutes: 25 },
+            serde_json::json!({"type":"timer","minutes":25}),
+        ),
+        (
+            ActionDef::Brightness {
+                op: BrightnessOp::Up,
+            },
+            serde_json::json!({"type":"brightness","op":"up"}),
+        ),
+    ];
+    for (action, json) in cases {
+        assert_eq!(serde_json::to_value(&action).unwrap(), json);
+        assert_eq!(serde_json::from_value::<ActionDef>(json).unwrap(), action);
+    }
+    // cwd/confirmed/args are optional on input.
+    let a: ActionDef =
+        serde_json::from_value(serde_json::json!({"type":"command","program":"x"})).unwrap();
+    assert_eq!(
+        a,
+        ActionDef::Command {
+            program: "x".into(),
+            args: vec![],
+            cwd: None,
+            confirmed: None
+        }
+    );
+    assert_eq!(
+        serde_json::to_value(ButtonMode::Confirm).unwrap(),
+        "confirm"
+    );
+    for (m, s) in [
+        (Metric::Cpu, "cpu"),
+        (Metric::Ram, "ram"),
+        (Metric::Gpu, "gpu"),
+    ] {
+        assert_eq!(serde_json::to_value(m).unwrap(), s);
+    }
+    for (o, s) in [
+        (PowerOp::Restart, "restart"),
+        (PowerOp::Shutdown, "shutdown"),
+    ] {
+        assert_eq!(serde_json::to_value(o).unwrap(), s);
+    }
+    assert_eq!(serde_json::to_value(BrightnessOp::Down).unwrap(), "down");
+    // An unconfirmed command is valid; it is only blocked at run time.
+    single(btn(
+        "c",
+        1,
+        ActionDef::Command {
+            program: "git".into(),
+            args: vec![],
+            cwd: None,
+            confirmed: None,
+        },
+    ))
+    .validate()
+    .unwrap();
+}
+
+#[test]
+fn power_requires_confirm_mode_and_back() {
+    let power = || ActionDef::Power {
+        op: PowerOp::Shutdown,
+    };
+    single(confirm_btn("p", power())).validate().unwrap();
+    assert!(matches!(
+        single(btn("p", 1, power())).validate(),
+        Err(DeckError::PowerNeedsConfirm(id)) if id == "p"
+    ));
+    assert!(matches!(
+        single(confirm_btn("t", hk("Ctrl+C"))).validate(),
+        Err(DeckError::ConfirmNeedsPower(id)) if id == "t"
+    ));
+    // hold stays hotkey-only
+    let mut b = btn("h", 1, ActionDef::Timer { minutes: 5 });
+    b.mode = ButtonMode::Hold;
+    assert!(matches!(
+        single(b).validate(),
+        Err(DeckError::HoldNeedsHotkey(_))
+    ));
+}
+
+#[test]
+fn timer_minutes_range() {
+    for (m, ok) in [(0, false), (1, true), (180, true), (181, false)] {
+        let r = single(btn("t", 1, ActionDef::Timer { minutes: m })).validate();
+        assert_eq!(r.is_ok(), ok, "minutes {m}");
+    }
+    let cmd = |program: &str, cwd: Option<&str>| {
+        single(btn(
+            "c",
+            1,
+            ActionDef::Command {
+                program: program.into(),
+                args: vec![],
+                cwd: cwd.map(Into::into),
+                confirmed: None,
+            },
+        ))
+        .validate()
+    };
+    assert!(cmd("  ", None).is_err());
+    assert!(cmd("git", Some(" ")).is_err());
+    assert!(cmd("git", Some("/r")).is_ok());
+}
+
+#[test]
+fn command_hash_is_stable_and_changes_with_args() {
+    let a = vec!["commit".to_string(), "-am".to_string(), "WIP".to_string()];
+    // FIXED vector: Task 5 ports this to TypeScript and must match.
+    // input: serde_json::to_string(&("git", ["commit","-am","WIP"], Some("/repo")))
+    //      = ["git",["commit","-am","WIP"],"/repo"]
+    assert_eq!(
+        command_hash("git", &a, Some("/repo")),
+        "7adae635f07faff40c57042ed5d0246b3c3707e79f235e2fd6721610f1917dee"
+    );
+    let h = command_hash("git", &a, None);
+    assert_eq!(h, command_hash("git", &a, None));
+    assert_eq!(h.len(), 64);
+    assert!(
+        h.bytes()
+            .all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c))
+    );
+    let mut b = a.clone();
+    b[2] = "WIP2".into();
+    assert_ne!(h, command_hash("git", &b, None));
+    assert_ne!(h, command_hash("git", &a, Some("/repo")));
+    assert_ne!(h, command_hash("git2", &a, None));
+}

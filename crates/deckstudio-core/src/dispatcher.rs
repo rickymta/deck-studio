@@ -249,6 +249,19 @@ impl Dispatcher {
                 self.obs.command(cmd).map_err(DispatchError::Obs)?;
             }
             (_, ActionDef::System { op }) => self.run_system(*op)?,
+            // Task 3 replaces this placeholder with real execution.
+            (
+                _,
+                ActionDef::Command { .. }
+                | ActionDef::Power { .. }
+                | ActionDef::Monitor { .. }
+                | ActionDef::Timer { .. }
+                | ActionDef::Brightness { .. },
+            ) => {
+                return Err(DispatchError::BadMessage(
+                    "that action is not supported yet".into(),
+                ));
+            }
             (_, ActionDef::Page { op, target }) => {
                 let dest = match op {
                     PageOp::Goto | PageOp::Open => target.clone(),

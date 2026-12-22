@@ -103,3 +103,18 @@ fn preset_punctuation_and_function_keys() {
     assert_eq!(parse_chord("f11").unwrap().key, Key::F(11));
     assert_eq!(parse_chord("ctrl+meta+q").unwrap().key, Key::Char('q'));
 }
+
+#[test]
+fn grave_key_parses() {
+    assert_eq!(
+        parse_chord("Ctrl+grave").unwrap(),
+        Chord {
+            modifiers: vec![Key::Ctrl],
+            key: Key::Char('`')
+        }
+    );
+    assert_eq!(
+        parse_chord("Ctrl+`").unwrap(),
+        parse_chord("ctrl+GRAVE").unwrap()
+    );
+}
