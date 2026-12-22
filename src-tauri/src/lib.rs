@@ -285,7 +285,7 @@ fn start_server(port: u16, app_handle: &tauri::AppHandle) -> Result<Started, Str
         name.clone(),
         env!("CARGO_PKG_VERSION").to_string(),
     )
-    .with_actions(actions);
+    .with_actions(actions)?;
     let serving = state.clone();
     tauri::async_runtime::spawn(async move {
         if let Err(e) = serve(listener, serving).await {

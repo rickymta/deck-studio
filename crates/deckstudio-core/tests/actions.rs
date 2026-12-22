@@ -333,3 +333,35 @@ fn monitor_tap_opens_the_task_manager() {
         }]
     );
 }
+
+#[test]
+fn power_outside_confirm_mode_is_refused() {
+    let t = rig(vec![button(
+        "off",
+        0,
+        ButtonMode::Tap,
+        ActionDef::Power {
+            op: PowerOp::Shutdown,
+        },
+    )]);
+    let mut s = DeviceSession::new("p");
+    assert!(matches!(
+        tap(&t.d, &mut s, "off"),
+        Err(DispatchError::Power(_))
+    ));
+    assert!(t.power.calls().is_empty());
+}
+
+#[test]
+fn confirm_hold_uses_the_arrival_stamps() {
+    // Press and release that arrived 300 ms apart, handled much later: no run.
+    let t = rig(vec![power_btn()]);
+    let mut s = DeviceSession::new("p");
+    t.d.press_at(&mut s, None, "off", 1_000).unwrap();
+    t.clock.advance_ms(5_000); // the session was busy
+    t.d.release_at(&mut s, None, "off", 1_300).unwrap();
+    assert!(t.power.calls().is_empty());
+    t.d.press_at(&mut s, None, "off", 10_000).unwrap();
+    t.d.release_at(&mut s, None, "off", 11_500).unwrap();
+    assert_eq!(t.power.calls(), vec![PowerOp::Shutdown]);
+}

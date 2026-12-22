@@ -60,6 +60,11 @@ struct RunnerState {
 }
 
 /// The real runner: one child process per running button, killed after `timeout`.
+///
+/// Platform notes: the timeout kills only the direct child, not processes it started. On
+/// Windows `.bat`/`.cmd` files run through `cmd.exe` and std refuses arguments it cannot
+/// pass safely (that is a start error), and tools shipped as scripts need their real
+/// file name (`npm.cmd`, not `npm`).
 pub struct ProcessRunner {
     hub: Arc<LiveHub>,
     timeout: Duration,
@@ -118,10 +123,13 @@ impl CommandRunner for ProcessRunner {
         args: &[String],
         cwd: Option<&str>,
     ) -> Result<(), String> {
-        let mut state = lock(&self.state);
-        if state.running.contains(button_id) {
+        // Claim the button first and release the lock before spawning (spawning can be slow).
+        if !lock(&self.state).running.insert(button_id.to_owned()) {
             return Ok(());
         }
+        let unclaim = || {
+            lock(&self.state).running.remove(button_id);
+        };
         let mut cmd = Command::new(program);
         cmd.args(args)
             .stdin(Stdio::null())
@@ -135,7 +143,10 @@ impl CommandRunner for ProcessRunner {
             use std::os::windows::process::CommandExt;
             cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
         }
-        let mut child = cmd.spawn().map_err(|e| e.to_string())?;
+        let mut child = cmd.spawn().map_err(|e| {
+            unclaim();
+            e.to_string()
+        })?;
         let (tx, rx) = mpsc::channel::<String>();
         if let Some(out) = child.stdout.take() {
             let tx = tx.clone();
@@ -146,8 +157,6 @@ impl CommandRunner for ProcessRunner {
             std::thread::spawn(move || pump(err, &tx));
         }
         drop(tx);
-        state.running.insert(button_id.to_owned());
-        drop(state);
         self.hub.update_running(button_id, true);
 
         let (id, hub, shared, timeout) = (
@@ -195,6 +204,9 @@ impl CommandRunner for ProcessRunner {
                 st.last.insert(id.clone(), (code, lines.into()));
             }
             hub.update_running(&id, false);
+            if code != 0 {
+                hub.report_command_failure(&id);
+            }
         });
         Ok(())
     }
@@ -317,7 +329,8 @@ pub fn power_argv(os: HostOs, op: PowerOp) -> Option<(&'static str, Vec<&'static
     }
 }
 
-/// The real [`PowerControl`].
+/// The real [`PowerControl`]. On Windows "sleep" may hibernate instead when hibernation is
+/// enabled (`SetSuspendState` follows the system setting).
 pub struct SystemPower;
 
 impl PowerControl for SystemPower {
@@ -421,19 +434,41 @@ Write-Output $v";
 /// scripts. Elsewhere it is unsupported.
 pub struct SystemBrightness;
 
+/// Longest a PowerShell brightness call may take before it is killed.
+#[cfg(windows)]
+const POWERSHELL_TIMEOUT: Duration = Duration::from_secs(5);
+
 #[cfg(windows)]
 fn powershell(script: &str) -> Result<u8, String> {
     use std::os::windows::process::CommandExt;
-    let out = Command::new("powershell.exe")
+    let mut child = Command::new("powershell.exe")
         .args(["-NoProfile", "-NonInteractive", "-Command", script])
         .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
         .creation_flags(0x0800_0000) // CREATE_NO_WINDOW
-        .output()
+        .spawn()
         .map_err(|e| e.to_string())?;
-    if !out.status.success() {
-        return Err(format!("powershell exited with {}", out.status));
+    let started = Instant::now();
+    let status = loop {
+        match child.try_wait().map_err(|e| e.to_string())? {
+            Some(status) => break status,
+            None if started.elapsed() >= POWERSHELL_TIMEOUT => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err("powershell timed out".into());
+            }
+            None => std::thread::sleep(Duration::from_millis(20)),
+        }
+    };
+    if !status.success() {
+        return Err(format!("powershell exited with {status}"));
     }
-    parse_brightness(&String::from_utf8_lossy(&out.stdout))
+    let mut out = String::new();
+    if let Some(mut stdout) = child.stdout.take() {
+        stdout.read_to_string(&mut out).map_err(|e| e.to_string())?;
+    }
+    parse_brightness(&out)
 }
 
 #[cfg(windows)]

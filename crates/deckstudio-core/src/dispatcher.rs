@@ -244,11 +244,30 @@ impl Dispatcher {
         Ok(Some((deck, button)))
     }
 
+    /// The agent clock (ms) used to time `confirm` holds. A session stamps each input
+    /// message with it when the message ARRIVES and passes the stamp to
+    /// [`Dispatcher::press_at`] / [`Dispatcher::release_at`], so a release that waited in
+    /// the queue behind a slow action is not measured as a long hold.
+    pub fn now_ms(&self) -> u64 {
+        self.clock.now_ms()
+    }
+
     pub fn press(
         &self,
         s: &mut DeviceSession,
         page_id: Option<&str>,
         button_id: &str,
+    ) -> Result<(), DispatchError> {
+        self.press_at(s, page_id, button_id, self.now_ms())
+    }
+
+    /// [`Dispatcher::press`] for a message that arrived at `at_ms` ([`Dispatcher::now_ms`]).
+    pub fn press_at(
+        &self,
+        s: &mut DeviceSession,
+        page_id: Option<&str>,
+        button_id: &str,
+        at_ms: u64,
     ) -> Result<(), DispatchError> {
         let Some((_, button)) = self.target(s, page_id, button_id)? else {
             return Ok(());
@@ -257,8 +276,7 @@ impl Dispatcher {
             return Ok(());
         }
         if button.mode == ButtonMode::Confirm {
-            s.confirm_since
-                .insert(button.id.clone(), self.clock.now_ms());
+            s.confirm_since.insert(button.id.clone(), at_ms);
         }
         if let (ButtonMode::Hold, ActionDef::Hotkey { chord }) = (button.mode, &button.action) {
             let chord = chord_of(chord)?;
@@ -278,6 +296,17 @@ impl Dispatcher {
         page_id: Option<&str>,
         button_id: &str,
     ) -> Result<Nav, DispatchError> {
+        self.release_at(s, page_id, button_id, self.now_ms())
+    }
+
+    /// [`Dispatcher::release`] for a message that arrived at `at_ms`.
+    pub fn release_at(
+        &self,
+        s: &mut DeviceSession,
+        page_id: Option<&str>,
+        button_id: &str,
+        at_ms: u64,
+    ) -> Result<Nav, DispatchError> {
         let Some((deck, button)) = self.target(s, page_id, button_id)? else {
             return Ok(Nav::Stay);
         };
@@ -288,7 +317,7 @@ impl Dispatcher {
         // (e.g. the mode was edited meanwhile) means it does not run.
         let held_since = s.confirm_since.remove(&button.id);
         if button.mode == ButtonMode::Confirm
-            && !held_since.is_some_and(|t| self.clock.now_ms().saturating_sub(t) >= CONFIRM_HOLD_MS)
+            && !held_since.is_some_and(|t| at_ms.saturating_sub(t) >= CONFIRM_HOLD_MS)
         {
             return Ok(Nav::Stay);
         }
@@ -362,6 +391,12 @@ impl Dispatcher {
                     .map_err(DispatchError::Command)?;
             }
             (_, ActionDef::Power { op }) => {
+                // Validation ties `power` to `confirm`; never run it any other way.
+                if button.mode != ButtonMode::Confirm {
+                    return Err(DispatchError::Power(
+                        "a power button must use the confirm mode".into(),
+                    ));
+                }
                 self.power.run(*op).map_err(DispatchError::Power)?;
             }
             (_, ActionDef::Monitor { .. }) => {

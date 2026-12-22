@@ -65,6 +65,8 @@ pub struct LiveSnapshot {
 #[derive(Debug)]
 pub struct LiveHub {
     tx: watch::Sender<LiveSnapshot>,
+    /// Ids of `command` buttons whose process failed or timed out.
+    failures: tokio::sync::broadcast::Sender<String>,
 }
 
 impl Default for LiveHub {
@@ -77,6 +79,7 @@ impl LiveHub {
     pub fn new() -> Self {
         Self {
             tx: watch::channel(LiveSnapshot::default()).0,
+            failures: tokio::sync::broadcast::channel(16).0,
         }
     }
 
@@ -142,6 +145,15 @@ impl LiveHub {
             s.brightness_available = available;
             true
         });
+    }
+
+    /// A `command` button's process ended with a non-zero code or was killed on timeout.
+    pub fn report_command_failure(&self, button_id: &str) {
+        let _ = self.failures.send(button_id.to_owned());
+    }
+
+    pub fn subscribe_command_failures(&self) -> tokio::sync::broadcast::Receiver<String> {
+        self.failures.subscribe()
     }
 
     pub fn snapshot(&self) -> LiveSnapshot {
