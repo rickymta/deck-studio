@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import {
   canonical,
+  commandHash,
+  firstMissingTemplateField,
   classifyRemote,
   updateButtonById,
   chordFromKeyEvent,
@@ -23,6 +25,7 @@ import {
   reparentPage,
   setGrid,
   validateDeck,
+  type ActionDef,
   type ButtonDef,
   type DeckConfig,
   type Preset,
@@ -644,5 +647,124 @@ describe('changeAction / mergeState', () => {
       onLabel: 'x',
     })
     expect(mergeState(null, { onBg: null })).toBeNull()
+  })
+})
+
+describe('commandHash (vectors printed by Rust command_hash)', () => {
+  it('ASCII with cwd', async () => {
+    expect(await commandHash('git', ['commit', '-am', 'WIP'], '/repo')).toBe(
+      '7adae635f07faff40c57042ed5d0246b3c3707e79f235e2fd6721610f1917dee',
+    )
+  })
+  it('no args, no cwd (null)', async () => {
+    expect(await commandHash('echo', [])).toBe(
+      '6f12e19486bed55045482e0baacd40982ad6fab8928a4bba4af8bec4a12e42b5',
+    )
+    expect(await commandHash('echo', [], null)).toBe(await commandHash('echo', []))
+  })
+  it('Unicode, quotes, backslashes and control characters', async () => {
+    expect(
+      await commandHash(
+        'päth/ü',
+        ['héllo wörld "q" & | 日本語 😀', 'a\\b', 'tab\there\nnl\u0001'],
+        'C:\\Users\\Đạt\\repo',
+      ),
+    ).toBe('1b9ea34c3c611fe519c64491afba9aee7b74bfbc41542568b8af7daca4f8ba87')
+  })
+})
+
+describe('actions pack validation', () => {
+  const btn = (action: ActionDef, mode: ButtonDef['mode'] = 'tap'): ButtonDef => ({
+    id: 'x',
+    slot: 0,
+    label: 'X',
+    face: { kind: 'none' },
+    bg: '#000000',
+    fg: '#ffffff',
+    mode,
+    action,
+    state: null,
+  })
+  const msgs = (b: ButtonDef) =>
+    validateDeck({
+      version: 1,
+      home: 'h',
+      pages: [{ id: 'h', name: 'H', parent: null, rows: 2, cols: 3, buttons: [b] }],
+    }).map((i) => i.message)
+
+  it('power requires confirm and confirm requires power', () => {
+    expect(msgs(btn({ type: 'power', op: 'sleep' }, 'confirm'))).toEqual([])
+    expect(msgs(btn({ type: 'power', op: 'sleep' }))).toEqual([
+      'button `x`: a power action requires confirm mode',
+    ])
+    expect(msgs(btn({ type: 'text', text: 'a' }, 'confirm'))).toEqual([
+      'button `x`: confirm mode requires a power action',
+    ])
+  })
+  it('modeForAction locks power to confirm and releases it again', () => {
+    expect(modeForAction({ type: 'power', op: 'restart' }, 'tap')).toBe('confirm')
+    expect(modeForAction({ type: 'text', text: '' }, 'confirm')).toBe('tap')
+    expect(modeForAction({ type: 'power', op: 'restart' }, 'confirm')).toBe('confirm')
+  })
+  it('timer minutes must be 1 to 180', () => {
+    expect(msgs(btn({ type: 'timer', minutes: 1 }))).toEqual([])
+    expect(msgs(btn({ type: 'timer', minutes: 180 }))).toEqual([])
+    expect(msgs(btn({ type: 'timer', minutes: 0 }))).toEqual([
+      'button `x`: timer minutes 0 must be 1 to 180',
+    ])
+    expect(msgs(btn({ type: 'timer', minutes: 181 }))).toEqual([
+      'button `x`: timer minutes 181 must be 1 to 180',
+    ])
+  })
+  it('command needs a program and a non-empty cwd when set', () => {
+    expect(msgs(btn({ type: 'command', program: 'git', args: [] }))).toEqual([])
+    expect(msgs(btn({ type: 'command', program: ' ', args: [] }))).toEqual([
+      'button `x`: command program is empty',
+    ])
+    expect(msgs(btn({ type: 'command', program: 'git', args: [], cwd: '' }))).toEqual([
+      'button `x`: choose a folder first',
+    ])
+  })
+  it('empty hotkey template says to record a shortcut', () => {
+    expect(msgs(btn({ type: 'hotkey', chord: '' }))).toEqual([
+      'button `x`: record a shortcut first',
+    ])
+  })
+  it('templates point at the field to fill', () => {
+    expect(firstMissingTemplateField({ type: 'hotkey', chord: '' })).toBe('hotkey')
+    expect(firstMissingTemplateField({ type: 'command', program: 'git', args: [], cwd: '' })).toBe(
+      'cwd',
+    )
+    expect(firstMissingTemplateField({ type: 'command', program: 'git', args: [] })).toBeNull()
+  })
+})
+
+describe('meeting filter', () => {
+  const m = (id: string, app?: Preset['app'], group: Preset['group'] = 'meeting'): Preset => ({
+    id,
+    name: id,
+    group,
+    app,
+    face: { kind: 'none' },
+    action: { type: 'hotkey', chord: 'ctrl+m' },
+    bg: '#000000',
+  })
+  const all = [
+    m('t1', 'teams'),
+    m('z1', 'zoom'),
+    m('g1'),
+    m('z2', 'zalo'),
+    m('sys', null, 'system'),
+  ]
+  it('filters by app, generic and all', () => {
+    const ids = (a: Parameters<typeof filterPresets>[3]) =>
+      filterPresets(all, 'meeting', '', a).map((x) => x.id)
+    expect(ids('all')).toEqual(['t1', 'z1', 'g1', 'z2'])
+    expect(ids('zoom')).toEqual(['z1'])
+    expect(ids('generic')).toEqual(['g1'])
+    expect(ids('zalo')).toEqual(['z2'])
+  })
+  it('ignores the app filter outside the meeting group', () => {
+    expect(filterPresets(all, 'system', '', 'zoom').map((x) => x.id)).toEqual(['sys'])
   })
 })

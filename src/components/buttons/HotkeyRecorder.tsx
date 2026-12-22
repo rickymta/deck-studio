@@ -55,6 +55,7 @@ export default function HotkeyRecorder({
       <div className="flex gap-2">
         <input
           aria-label="Hotkey"
+          data-field="hotkey"
           value={value}
           placeholder="ctrl+shift+m"
           onChange={(e) => onChange(e.target.value)}

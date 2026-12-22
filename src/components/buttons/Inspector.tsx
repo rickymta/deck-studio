@@ -1,4 +1,10 @@
-import { changeAction, mergeState, type ButtonDef, type DeckConfig } from '../../lib/deck'
+import {
+  changeAction,
+  mergeState,
+  type ButtonDef,
+  type DeckConfig,
+  type FocusField,
+} from '../../lib/deck'
 import ActionForm from './ActionForm'
 import FacePicker from './FacePicker'
 import StateEditor from './StateEditor'
@@ -13,8 +19,11 @@ export default function Inspector({
   onChange,
   onDelete,
   focusField,
+  onAllowCommand,
 }: {
-  focusField?: 'scene' | 'source' | null
+  focusField?: FocusField | null
+  /** Saves if needed, then confirms the command of this button. Rejects with a message. */
+  onAllowCommand: (buttonId: string) => Promise<void>
   button: ButtonDef | null
   deck: DeckConfig
   slot: number | null
@@ -74,24 +83,35 @@ export default function Inspector({
       <fieldset>
         <legend className="text-xs uppercase tracking-wide text-zinc-400">Mode</legend>
         <div role="radiogroup" aria-label="Mode" className="mt-1 flex gap-1">
-          {(button.mode === 'slider' ? (['slider'] as const) : (['tap', 'hold'] as const)).map(
-            (m) => (
-              <button
-                key={m}
-                type="button"
-                role="radio"
-                aria-checked={button.mode === m}
-                disabled={m === 'slider' || (m === 'hold' && button.action.type !== 'hotkey')}
-                onClick={() => onChange({ mode: m })}
-                className={`rounded px-3 py-1 text-sm disabled:opacity-40 ${button.mode === m ? 'bg-zinc-600 text-white' : 'bg-zinc-800 text-zinc-300 hover:bg-zinc-700'}`}
-              >
-                {m === 'tap' ? 'Tap' : m === 'hold' ? 'Hold' : 'Slider'}
-              </button>
-            ),
-          )}
+          {(button.mode === 'slider'
+            ? (['slider'] as const)
+            : button.mode === 'confirm'
+              ? (['confirm'] as const)
+              : (['tap', 'hold'] as const)
+          ).map((m) => (
+            <button
+              key={m}
+              type="button"
+              role="radio"
+              aria-checked={button.mode === m}
+              disabled={
+                m === 'slider' ||
+                m === 'confirm' ||
+                (m === 'hold' && button.action.type !== 'hotkey')
+              }
+              onClick={() => onChange({ mode: m })}
+              className={`rounded px-3 py-1 text-sm disabled:opacity-40 ${button.mode === m ? 'bg-zinc-600 text-white' : 'bg-zinc-800 text-zinc-300 hover:bg-zinc-700'}`}
+            >
+              {m === 'tap' ? 'Tap' : m === 'hold' ? 'Hold' : m === 'confirm' ? 'Confirm' : 'Slider'}
+            </button>
+          ))}
         </div>
         {button.mode === 'slider' ? (
           <p className="mt-1 text-xs text-zinc-500">The volume action is always a slider.</p>
+        ) : button.mode === 'confirm' ? (
+          <p className="mt-1 text-xs text-zinc-500">
+            Power actions need the button held for 1.5 s on the phone.
+          </p>
         ) : (
           button.action.type !== 'hotkey' && (
             <p className="mt-1 text-xs text-zinc-500">Hold is only available for hotkeys.</p>
@@ -100,6 +120,8 @@ export default function Inspector({
       </fieldset>
       <ActionForm
         action={button.action}
+        buttonId={button.id}
+        onAllowCommand={onAllowCommand}
         deck={deck}
         focusField={focusField}
         onPatchAction={(f) => onChange((b) => ({ action: f(b.action) }))}

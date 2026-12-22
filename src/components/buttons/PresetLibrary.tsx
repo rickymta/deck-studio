@@ -1,7 +1,22 @@
 import { useState } from 'react'
-import { filterPresets, type Preset } from '../../lib/deck'
+import {
+  MEETING_FILTERS,
+  filterPresets,
+  type MeetingFilter,
+  type Preset,
+  type PresetGroup,
+} from '../../lib/deck'
 import FaceThumb from './FaceThumb'
 import { PRESET_MIME } from './GridEditor'
+
+const GROUPS: { group: PresetGroup; label: string }[] = [
+  { group: 'office', label: 'Office' },
+  { group: 'stream', label: 'Stream' },
+  { group: 'system', label: 'System' },
+  { group: 'meeting', label: 'Meeting' },
+  { group: 'window', label: 'Window' },
+  { group: 'dev', label: 'Dev' },
+]
 
 export default function PresetLibrary({
   presets,
@@ -10,14 +25,15 @@ export default function PresetLibrary({
   presets: Preset[]
   onPlace: (preset: Preset) => void
 }) {
-  const [group, setGroup] = useState<'office' | 'stream'>('office')
+  const [group, setGroup] = useState<PresetGroup>('office')
+  const [app, setApp] = useState<MeetingFilter>('all')
   const [q, setQ] = useState('')
-  const shown = filterPresets(presets, group, q)
+  const shown = filterPresets(presets, group, q, app)
   return (
     <section aria-label="Preset library" className="rounded-lg border border-zinc-800 p-3">
       <div className="flex items-center gap-3">
         <div role="tablist" className="flex gap-1">
-          {(['office', 'stream'] as const).map((g) => (
+          {GROUPS.map(({ group: g, label }) => (
             <button
               key={g}
               type="button"
@@ -26,10 +42,24 @@ export default function PresetLibrary({
               onClick={() => setGroup(g)}
               className={`rounded px-3 py-1 text-sm ${group === g ? 'bg-zinc-600 text-white' : 'bg-zinc-800 text-zinc-300 hover:bg-zinc-700'}`}
             >
-              {g === 'office' ? 'Office' : 'Stream'}
+              {label}
             </button>
           ))}
         </div>
+        {group === 'meeting' && (
+          <select
+            aria-label="Meeting app"
+            value={app}
+            onChange={(e) => setApp(e.target.value as MeetingFilter)}
+            className="rounded border border-zinc-700 bg-zinc-800 px-2 py-1 text-sm"
+          >
+            {MEETING_FILTERS.map((f) => (
+              <option key={f.value} value={f.value}>
+                {f.label}
+              </option>
+            ))}
+          </select>
+        )}
         <input
           type="search"
           aria-label="Search presets"

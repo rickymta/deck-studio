@@ -15,6 +15,9 @@ export type MediaKey = 'playPause' | 'next' | 'prev' | 'mute' | 'volUp' | 'volDo
 export type PageOp = 'goto' | 'open' | 'back'
 export type ObsOp = 'setScene' | 'toggleRecord' | 'toggleStream' | 'toggleMute' | 'toggleSource'
 export type SystemOp = 'volume' | 'mute' | 'micMute'
+export type PowerOp = 'sleep' | 'restart' | 'shutdown'
+export type Metric = 'cpu' | 'ram' | 'gpu' | 'net'
+export type BrightnessOp = 'up' | 'down'
 export type ButtonMode = 'tap' | 'hold' | 'slider' | 'confirm'
 
 export type ActionDef =
@@ -27,6 +30,17 @@ export type ActionDef =
   | { type: 'page'; op: PageOp; target?: string | null }
   | { type: 'obs'; op: ObsOp; scene?: string | null; source?: string | null }
   | { type: 'system'; op: SystemOp }
+  | {
+      type: 'command'
+      program: string
+      args: string[]
+      cwd?: string | null
+      confirmed?: string | null
+    }
+  | { type: 'power'; op: PowerOp }
+  | { type: 'monitor'; metric: Metric }
+  | { type: 'timer'; minutes: number }
+  | { type: 'brightness'; op: BrightnessOp }
 
 /** Appearance while the live state is on, plus an optional explicit state source. */
 export interface StateDef {
@@ -63,11 +77,17 @@ export interface DeckConfig {
   pages: PageConfig[]
 }
 
+/** Field a placed template asks the user to fill in first. */
+export type FocusField = 'scene' | 'source' | 'hotkey' | 'cwd' | 'program'
+
+export type PresetGroup = 'office' | 'stream' | 'system' | 'meeting' | 'window' | 'dev'
+export type MeetingApp = 'teams' | 'zoom' | 'meet' | 'lark' | 'zalo'
+
 export interface Preset {
   id: string
   name: string
-  group: 'office' | 'stream' | 'system' | 'meeting' | 'window' | 'dev'
-  app?: 'teams' | 'zoom' | 'meet' | 'lark' | 'zalo' | null
+  group: PresetGroup
+  app?: MeetingApp | null
   face: Face
   action: ActionDef
   bg: string
@@ -410,7 +430,8 @@ const isHexColor = (s: string) => /^#[0-9a-fA-F]{6}$/.test(s)
 /** Mode a button must have after its action changed: volume locks slider, hold is hotkey-only. */
 export function modeForAction(a: ActionDef, mode: ButtonMode): ButtonMode {
   if (a.type === 'system' && a.op === 'volume') return 'slider'
-  if (mode === 'slider') return 'tap'
+  if (a.type === 'power') return 'confirm'
+  if (mode === 'slider' || mode === 'confirm') return 'tap'
   if (mode === 'hold' && a.type !== 'hotkey') return 'tap'
   return mode
 }
@@ -444,6 +465,15 @@ function validateModeAndState(b: ButtonDef, add: (m: string) => void) {
   }
   if (isVolume && b.mode !== 'slider') {
     add(`button \`${b.id}\`: the system volume action requires slider mode`)
+    return
+  }
+  const isPower = b.action.type === 'power'
+  if (isPower && b.mode !== 'confirm') {
+    add(`button \`${b.id}\`: a power action requires confirm mode`)
+    return
+  }
+  if (b.mode === 'confirm' && !isPower) {
+    add(`button \`${b.id}\`: confirm mode requires a power action`)
     return
   }
   const st = b.state
@@ -519,6 +549,15 @@ function validateAction(b: ButtonDef, pages: Map<string, PageConfig>, add: (m: s
       if (missing) add(`button \`${b.id}\`: OBS action needs \`${missing}\``)
       break
     }
+    case 'command':
+      if (a.program.trim() === '') add(`button \`${b.id}\`: command program is empty`)
+      if (a.cwd != null && a.cwd.trim() === '') add(`button \`${b.id}\`: choose a folder first`)
+      break
+    case 'timer':
+      if (!Number.isInteger(a.minutes) || a.minutes < 1 || a.minutes > 180) {
+        add(`button \`${b.id}\`: timer minutes ${a.minutes} must be 1 to 180`)
+      }
+      break
     default:
       break
   }
@@ -767,15 +806,57 @@ export function isIssue(r: DeckConfig | DeckIssue): r is DeckIssue {
 
 // -------------------------------------------------------------------- presets
 
-export function filterPresets(p: Preset[], group: 'office' | 'stream', q: string): Preset[] {
+export type MeetingFilter = 'all' | 'generic' | MeetingApp
+
+export const MEETING_FILTERS: { value: MeetingFilter; label: string }[] = [
+  { value: 'all', label: 'All' },
+  { value: 'teams', label: 'Teams' },
+  { value: 'zoom', label: 'Zoom' },
+  { value: 'meet', label: 'Google Meet' },
+  { value: 'lark', label: 'Lark' },
+  { value: 'zalo', label: 'Zalo' },
+  { value: 'generic', label: 'Generic' },
+]
+
+/** `app` only narrows the meeting group; `generic` = presets without an app. */
+export function filterPresets(
+  p: Preset[],
+  group: PresetGroup,
+  q: string,
+  app: MeetingFilter = 'all',
+): Preset[] {
   const needle = q.trim().toLowerCase()
   return p.filter(
     (x) =>
       x.group === group &&
+      (group !== 'meeting' ||
+        app === 'all' ||
+        (app === 'generic' ? x.app == null : x.app === app)) &&
       (needle === '' ||
         x.name.toLowerCase().includes(needle) ||
         x.id.toLowerCase().includes(needle)),
   )
+}
+
+/** Field of a freshly placed empty template the user must fill in next, if any. */
+export function firstMissingTemplateField(a: ActionDef): 'hotkey' | 'cwd' | 'program' | null {
+  if (a.type === 'hotkey' && a.chord.trim() === '') return 'hotkey'
+  if (a.type === 'command') {
+    if (a.program.trim() === '') return 'program'
+    if (a.cwd != null && a.cwd.trim() === '') return 'cwd'
+  }
+  return null
+}
+
+/** Hex SHA-256 of `JSON.stringify([program, args, cwd ?? null])`; identical to Rust `command_hash`. */
+export async function commandHash(
+  program: string,
+  args: string[],
+  cwd?: string | null,
+): Promise<string> {
+  const canon = JSON.stringify([program, args, cwd ?? null])
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(canon))
+  return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, '0')).join('')
 }
 
 export function buttonFromPreset(p: Preset): ButtonDef {
@@ -871,6 +952,11 @@ export const ACTION_TYPES: { type: ActionDef['type']; label: string }[] = [
   { type: 'page', label: 'Page / folder' },
   { type: 'obs', label: 'OBS' },
   { type: 'system', label: 'System audio' },
+  { type: 'command', label: 'Run command' },
+  { type: 'power', label: 'Power (sleep / restart / shut down)' },
+  { type: 'monitor', label: 'System monitor' },
+  { type: 'timer', label: 'Timer (Pomodoro)' },
+  { type: 'brightness', label: 'Screen brightness' },
 ]
 
 export function defaultAction(type: ActionDef['type'], deck: DeckConfig): ActionDef {
@@ -893,6 +979,16 @@ export function defaultAction(type: ActionDef['type'], deck: DeckConfig): Action
       return { type, op: 'toggleRecord' }
     case 'system':
       return { type, op: 'mute' }
+    case 'command':
+      return { type, program: '', args: [] }
+    case 'power':
+      return { type, op: 'sleep' }
+    case 'monitor':
+      return { type, metric: 'cpu' }
+    case 'timer':
+      return { type, minutes: 25 }
+    case 'brightness':
+      return { type, op: 'up' }
   }
 }
 
