@@ -40,6 +40,7 @@ const REQUIRED: &[&str] = &[
     "next",
     "prev",
     "volume-up",
+    "volume",
     "volume-down",
     "mute",
     "folder",
