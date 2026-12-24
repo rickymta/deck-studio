@@ -1,6 +1,6 @@
 # DeckStudio — Trang widget và giao diện mới (đợt 1): Thiết kế
 
-Ngày: 2026-12-24 · Trạng thái: đã duyệt hướng đi, chờ duyệt bản viết · Dựa trên:
+Ngày: 2026-12-24 · Trạng thái: đã triển khai trên nhánh `feature/quandh/widget_pages`, chờ người dùng soát và kiểm trên thiết bị thật · Dựa trên:
 [thiết kế gốc](2026-12-20-deckstudio-design.md), [slides](2026-12-21-deckstudio-slides-design.md),
 [button editor](2026-12-21-deckstudio-button-editor-design.md) · Tham khảo:
 [ersinkoc/phonebox](https://github.com/ersinkoc/phonebox) (MIT)
