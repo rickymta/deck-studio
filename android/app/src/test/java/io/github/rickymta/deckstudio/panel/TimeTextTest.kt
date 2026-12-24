@@ -3,6 +3,8 @@ package io.github.rickymta.deckstudio.panel
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
+import java.util.Calendar
+import java.util.Locale
 import java.util.TimeZone
 
 class TimeTextTest {
@@ -67,11 +69,19 @@ class TimeTextTest {
         assertEquals("PM", TimeText.amPm(newYear + 12 * hour, utc))
     }
 
-    @Test fun dates_read_as_in_the_preview() {
-        assertEquals("Friday, January 1", TimeText.longDate(newYear, utc))
-        assertEquals("January 2027", TimeText.month(newYear, utc))
-        assertEquals("Jan 1, 2027, 07:00", TimeText.dateTime(newYear + 7 * hour, utc))
-        assertEquals("Fri", TimeText.weekday("2027-01-01"))
-        assertEquals("", TimeText.weekday("tomorrow"))
+    @Test fun dates_are_in_the_given_language() {
+        assertEquals("Friday, January 1", TimeText.date(newYear, "EEEE, MMMM d", utc, Locale.US))
+        assertEquals("Freitag, 1. Januar", TimeText.date(newYear, "EEEE, d. MMMM", utc, Locale.GERMANY))
+        assertEquals("01.01 07:00", TimeText.date(newYear, "dd.MM HH:mm", TimeZone.getTimeZone("Asia/Ho_Chi_Minh"), Locale.GERMANY))
+        assertEquals("Fri", TimeText.weekday("2027-01-01", Locale.US))
+        assertEquals("ven.", TimeText.weekday("2027-01-01", Locale.FRANCE))
+        assertEquals("", TimeText.weekday("tomorrow", Locale.US))
+    }
+
+    @Test fun weekday_initials_start_on_the_first_day() {
+        // The JVM has no one-letter form and writes the names out; Android shortens them.
+        assertEquals("MTWTFSS", TimeText.weekdayInitials(Calendar.MONDAY, Locale.US).joinToString("") { it.take(1) })
+        assertEquals("SMTWTFS", TimeText.weekdayInitials(Calendar.SUNDAY, Locale.US).joinToString("") { it.take(1) })
+        assertEquals("LMMJVSD", TimeText.weekdayInitials(Calendar.MONDAY, Locale.FRANCE).joinToString("") { it.take(1).uppercase() })
     }
 }

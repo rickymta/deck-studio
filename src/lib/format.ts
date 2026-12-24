@@ -1,6 +1,8 @@
 // Text of the widgets, by the same rules as the phone app, so the preview and the phone agree.
 // A reading that is missing shows as "—".
 
+import type { Todo } from './dashboard'
+
 const DASH = '—'
 const MINUTE = 60_000
 const HOUR = 60 * MINUTE
@@ -76,6 +78,21 @@ export function fmtDue(due: string | null, time: string | null | undefined): str
   if (!due) return ''
   const [, month, day] = due.split('-')
   return `Due ${day}/${month}${time ? ` ${time}` : ''}`
+}
+
+/** "Due 31/12 16:30 · first line of the note", with the parts there are. */
+export function todoDetail(todo: Pick<Todo, 'due' | 'dueTime' | 'note'>): string {
+  const note = todo.note
+    .split('\n')
+    .map((line) => line.trim())
+    .find(Boolean)
+  return [fmtDue(todo.due, todo.dueTime), note].filter(Boolean).join(' · ')
+}
+
+/** "updated 5 h ago" for weather more than three hours old, else null. */
+export function updatedAgo(updatedAt: number, nowMs: number): string | null {
+  const age = nowMs - updatedAt
+  return age > 3 * HOUR ? `updated ${Math.floor(age / HOUR)} h ago` : null
 }
 
 /** Local calendar date of a time, `YYYY-MM-DD`. */

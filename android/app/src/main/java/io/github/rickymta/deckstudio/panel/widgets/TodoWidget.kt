@@ -40,8 +40,9 @@ class TodoWidget(
 
     // Set in arrange(): sizes for text(), the rest in pixels.
     private var titles: List<String> = emptyList()
+    private var details: List<String?> = emptyList()
     private var titleSize = 0f
-    private var dueSize = 0f
+    private var detailSize = 0f
     private var box = 0f
     private var textX = 0f
     private var listT = 0f
@@ -67,16 +68,17 @@ class TodoWidget(
     override fun arrange() {
         val em = clampDp(min(width, height) * 0.066f, 10f, 16f)
         titleSize = size(em)
-        dueSize = titleSize * DUE
+        detailSize = titleSize * DETAIL
         box = em * 1.25f
         textX = pad + box + em * GAP
         listT = belowLabel + height * 0.03f
         listB = height - pad
-        val lines = if (stacked) LINE * (1 + DUE) else LINE
+        val lines = if (stacked) LINE * (1 + DETAIL) else LINE
         rowH = max(em * (lines + 0.84f), MIN_ROW_DP * density) // no lower than a finger can hit
         val room = width - pad - textX
-        titles = rows.map { row ->
-            val beside = if (stacked || row.due == null) 0f else measure(row.due, dueSize) + em * GAP
+        details = rows.map { row -> row.detail(stacked)?.let { fit(it, detailSize, room) } }
+        titles = rows.mapIndexed { i, row ->
+            val beside = details[i]?.takeIf { !stacked }?.let { measure(it, detailSize) + em * GAP } ?: 0f
             fit(row.title, titleSize, room - beside)
         }
         scroll = scroll.coerceIn(0f, maxScroll())
@@ -96,7 +98,7 @@ class TodoWidget(
         var i = (scroll / rowH).toInt()
         var y = listT + i * rowH - scroll
         while (i < rows.size && y < listB) {
-            drawRow(canvas, rows[i], titles[i], y + rowH / 2)
+            drawRow(canvas, rows[i], titles[i], details[i], y + rowH / 2)
             i++
             y += rowH
         }
@@ -111,7 +113,7 @@ class TodoWidget(
         }
     }
 
-    private fun drawRow(c: Canvas, row: TodoRows.Row, title: String, cy: Float) {
+    private fun drawRow(c: Canvas, row: TodoRows.Row, title: String, detail: String?, cy: Float) {
         val r = box / 2
         val cx = pad + r
         val stroke = size(1.5f * density)
@@ -123,18 +125,18 @@ class TodoWidget(
             val inner = r - 0.75f * density
             outline(c, cx - inner, cy - inner, cx + inner, cy + inner, DashTheme.MUTED, size(inner), stroke)
         }
-        val under = stacked && row.due != null
+        val under = stacked && detail != null
         val em = u(titleSize)
-        val titleY = if (under) cy - em * DUE * LINE / 2 else cy
+        val titleY = if (under) cy - em * DETAIL * LINE / 2 else cy
         val color = if (row.done) DONE_TEXT else DashTheme.TEXT
         val w = text(c, title, textX, baseline(titleY, titleSize), titleSize, color)
         if (row.done) seg(c, textX, titleY + em * 0.06f, textX + w, titleY + em * 0.06f, color, size(density))
-        if (row.due != null) {
+        if (detail != null) {
             val muted = if (row.done) DONE_MUTED else DashTheme.MUTED
             if (under) {
-                text(c, row.due, textX, baseline(cy + em * LINE / 2, dueSize), dueSize, muted)
+                text(c, detail, textX, baseline(cy + em * LINE / 2, detailSize), detailSize, muted)
             } else {
-                text(c, row.due, width - pad - measure(row.due, dueSize), baseline(cy, dueSize), dueSize, muted)
+                text(c, detail, width - pad - measure(detail, detailSize), baseline(cy, detailSize), detailSize, muted)
             }
         }
     }
@@ -189,8 +191,8 @@ class TodoWidget(
         /** Width of the strip at the left edge that ticks. */
         const val HIT_DP = 48f
 
-        /** Size of the due date against the title. */
-        const val DUE = 0.8f
+        /** Size of the due date and the note against the title. */
+        const val DETAIL = 0.8f
 
         /** Space between the parts of a row against the title's size. */
         const val GAP = 0.7f

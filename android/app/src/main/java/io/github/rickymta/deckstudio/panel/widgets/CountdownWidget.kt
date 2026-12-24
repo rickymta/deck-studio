@@ -11,6 +11,7 @@ import io.github.rickymta.deckstudio.panel.string
 import io.github.rickymta.deckstudio.protocol.WidgetDef
 import io.github.rickymta.deckstudio.slides.DashTheme
 import io.github.rickymta.deckstudio.slides.Format
+import java.util.Locale
 import java.util.TimeZone
 import kotlin.math.min
 
@@ -21,6 +22,8 @@ class CountdownWidget(context: Context, def: WidgetDef, data: PanelData) : Widge
 
     private val title = def.options.string("title").ifEmpty { "Countdown" }
     private val target = def.options.string("target")
+
+    private val datePattern = datePattern("yMMMdHm")
 
     private var left: String? = null
     private var parts: List<WidgetText.Part> = emptyList()
@@ -36,7 +39,7 @@ class CountdownWidget(context: Context, def: WidgetDef, data: PanelData) : Widge
         val zone = TimeZone.getDefault()
         val ms = TimeText.parseTarget(target, zone)
         val nextLeft = if (ms == null) Format.DASH else TimeText.countdown(ms, System.currentTimeMillis())
-        val nextMoment = if (ms == null || def.h < 2) "" else TimeText.dateTime(ms, zone)
+        val nextMoment = if (ms == null || def.h < 2) "" else TimeText.date(ms, datePattern, zone, Locale.getDefault())
         if (nextLeft == left && nextMoment == moment) return false
         left = nextLeft
         parts = WidgetText.valueParts(nextLeft)

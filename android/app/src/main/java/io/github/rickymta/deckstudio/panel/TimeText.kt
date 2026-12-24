@@ -8,11 +8,14 @@ import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
 
-/** Times and dates as the widgets write them: English like the desktop preview, whatever the phone's language. */
+/** Times and dates as the widgets write them. */
 object TimeText {
     private const val MINUTE = 60_000L
     private const val HOUR = 60 * MINUTE
     private const val DAY = 24 * HOUR
+
+    /** 1970-01-04T00:00Z */
+    private const val A_SUNDAY = 3 * DAY
 
     private val TARGET = Regex("""(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})""")
     private val zoneIds: Set<String> by lazy { TimeZone.getAvailableIDs().toHashSet() }
@@ -20,9 +23,6 @@ object TimeText {
     private fun two(n: Number) = n.toString().padStart(2, '0')
 
     private fun at(ms: Long, zone: TimeZone) = Calendar.getInstance(zone, Locale.US).apply { timeInMillis = ms }
-
-    private fun format(pattern: String, ms: Long, zone: TimeZone): String =
-        SimpleDateFormat(pattern, Locale.US).apply { timeZone = zone }.format(Date(ms))
 
     /** "12d 4h", "3h 05m", "4:59", "Done". */
     fun countdown(targetMs: Long, nowMs: Long): String {
@@ -67,16 +67,17 @@ object TimeText {
 
     fun amPm(nowMs: Long, zone: TimeZone): String = if (at(nowMs, zone).get(Calendar.HOUR_OF_DAY) < 12) "AM" else "PM"
 
-    /** "Thursday, December 24" */
-    fun longDate(ms: Long, zone: TimeZone): String = format("EEEE, MMMM d", ms, zone)
-
-    /** "December 2026" */
-    fun month(ms: Long, zone: TimeZone): String = format("MMMM yyyy", ms, zone)
-
-    /** "Dec 31, 2026, 23:59" */
-    fun dateTime(ms: Long, zone: TimeZone): String = format("MMM d, yyyy, HH:mm", ms, zone)
+    /** [ms] by a SimpleDateFormat [pattern], names in the language of [locale]. */
+    fun date(ms: Long, pattern: String, zone: TimeZone, locale: Locale): String =
+        SimpleDateFormat(pattern, locale).apply { timeZone = zone }.format(Date(ms))
 
     /** "Thu" of a "YYYY-MM-DD"; empty when malformed. */
-    fun weekday(date: String): String =
-        AgendaLogic.dayOfWeek(date)?.let { DateFormatSymbols.getInstance(Locale.US).shortWeekdays[it] }.orEmpty()
+    fun weekday(date: String, locale: Locale): String =
+        AgendaLogic.dayOfWeek(date)?.let { DateFormatSymbols.getInstance(locale).shortWeekdays[it] }.orEmpty()
+
+    /** The shortest names of the seven days from [firstDay] (Calendar.MONDAY or SUNDAY): "M", "T", … */
+    fun weekdayInitials(firstDay: Int, locale: Locale): List<String> {
+        val utc = TimeZone.getTimeZone("UTC")
+        return List(7) { date(A_SUNDAY + (firstDay - Calendar.SUNDAY + it) * DAY, "EEEEE", utc, locale) }
+    }
 }

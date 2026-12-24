@@ -13,6 +13,7 @@ import io.github.rickymta.deckstudio.slides.AgendaLogic
 import io.github.rickymta.deckstudio.slides.CalendarMonth
 import io.github.rickymta.deckstudio.slides.DashTheme
 import java.util.Calendar
+import java.util.Locale
 import java.util.TimeZone
 import kotlin.math.min
 
@@ -23,7 +24,8 @@ class CalendarWidget(context: Context, def: WidgetDef, data: PanelData) : Widget
     override val kinds = setOf(PanelData.Kind.CLOCK, PanelData.Kind.TODOS)
 
     private val firstDay = if (def.options.string("weekStart") == "sun") Calendar.SUNDAY else Calendar.MONDAY
-    private val heads = Array(7) { WEEKDAYS[(firstDay - Calendar.SUNDAY + it) % 7] }
+    private val heads = TimeText.weekdayInitials(firstDay, Locale.getDefault())
+    private val monthPattern = datePattern("yMMMM")
 
     private var shownDay = ""
     private var due: Set<String> = emptySet()
@@ -42,7 +44,7 @@ class CalendarWidget(context: Context, def: WidgetDef, data: PanelData) : Widget
         if (day == shownDay && nextDue == due) return false
         shownDay = day
         due = nextDue
-        month = TimeText.month(today.timeInMillis, TimeZone.getDefault())
+        month = TimeText.date(today.timeInMillis, monthPattern, TimeZone.getDefault(), Locale.getDefault())
         weeks = CalendarMonth.build(year, month0, firstDay, today, due)
         return true
     }
@@ -59,7 +61,7 @@ class CalendarWidget(context: Context, def: WidgetDef, data: PanelData) : Widget
         val row = (height - pad - top) / (weeks.size + 1)
         for (i in heads.indices) {
             val size = daySize * 0.8f
-            text(canvas, heads[i], pad + column * (i + 0.5f), baseline(top + row / 2, size), size, DashTheme.MUTED, bold = true, align = Paint.Align.CENTER)
+            text(canvas, heads[i], pad + column * (i + 0.5f), baseline(top + row / 2, size), size, DashTheme.MUTED, bold = true, align = Paint.Align.CENTER, maxW = column)
         }
         val em = u(daySize)
         val radius = min(em, min(row, column) / 2)
@@ -82,8 +84,6 @@ class CalendarWidget(context: Context, def: WidgetDef, data: PanelData) : Widget
     }
 
     private companion object {
-        /** From Sunday. */
-        val WEEKDAYS = arrayOf("S", "M", "T", "W", "T", "F", "S")
         val DAYS = Array(32) { it.toString() }
 
         /** Muted at 40 %. */

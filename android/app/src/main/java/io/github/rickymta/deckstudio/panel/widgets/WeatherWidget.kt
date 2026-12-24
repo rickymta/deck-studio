@@ -11,12 +11,13 @@ import io.github.rickymta.deckstudio.panel.flag
 import io.github.rickymta.deckstudio.protocol.WidgetDef
 import io.github.rickymta.deckstudio.slides.DashTheme
 import io.github.rickymta.deckstudio.slides.WeatherIcons
+import java.util.Locale
 import kotlin.math.min
 
 /** The weather now: one line straight on the page while low, a card with the coming days from 3 rows up. */
 @SuppressLint("ViewConstructor") // only ever created by WidgetFactory
 class WeatherWidget(context: Context, def: WidgetDef, data: PanelData) : WidgetView(context, def, data) {
-    override val kinds = setOf(PanelData.Kind.WEATHER)
+    override val kinds = setOf(PanelData.Kind.WEATHER, PanelData.Kind.CLOCK) // the clock only for its age
 
     private val forecast = def.options.flag("forecast", true)
     private val low = def.h < 3
@@ -35,7 +36,9 @@ class WeatherWidget(context: Context, def: WidgetDef, data: PanelData) : WidgetV
     private var info: List<String> = emptyList()
 
     override fun refresh(): Boolean {
-        model = data.weather?.let { WeatherModel.of(it, forecast) }
+        val next = data.weather?.let { WeatherModel.of(it, forecast, System.currentTimeMillis(), Locale.getDefault()) }
+        if (next == model) return false
+        model = next
         return true
     }
 
@@ -86,9 +89,15 @@ class WeatherWidget(context: Context, def: WidgetDef, data: PanelData) : WidgetV
         weatherIcon(c, WeatherIcons.forCode(m.code), m.isDay, left, cy - icon / 2, left + icon, cy + icon / 2)
         text(c, m.temp, left + icon + gap, baseline(cy, tempSize), tempSize, DashTheme.TEXT, light = true)
         val line = u(infoSize) * LINE
+        val lines = if (m.age == null) info.size else info.size + 1
+        val first = cy - line * (lines - 1) / 2
         for (i in info.indices) {
-            val y = cy + line * (i - (info.size - 1) / 2f)
+            val y = first + line * i
             text(c, info[i], infoX, baseline(y, infoSize), infoSize, if (i == 0) DashTheme.TEXT else DashTheme.MUTED)
+        }
+        if (m.age != null) {
+            val size = infoSize * AGE
+            text(c, m.age, infoX, baseline(first + line * info.size, size), size, DashTheme.WARN, maxW = width - left - infoX)
         }
     }
 
@@ -116,5 +125,10 @@ class WeatherWidget(context: Context, def: WidgetDef, data: PanelData) : WidgetV
 
     private fun dayText(c: Canvas, s: String, cx: Float, cy: Float, color: Int, room: Float) {
         text(c, s, cx, baseline(cy, daySize), daySize, color, align = Paint.Align.CENTER, maxW = room)
+    }
+
+    private companion object {
+        /** Size of the age against the other lines. */
+        const val AGE = 0.8f
     }
 }

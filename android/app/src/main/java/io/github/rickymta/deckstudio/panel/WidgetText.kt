@@ -6,6 +6,7 @@ import io.github.rickymta.deckstudio.slides.AgendaLogic
 import io.github.rickymta.deckstudio.slides.Format
 import io.github.rickymta.deckstudio.slides.WeatherIcons
 import io.github.rickymta.deckstudio.slides.WxIcon
+import java.util.Locale
 import kotlin.math.max
 import kotlin.math.roundToInt
 
@@ -48,6 +49,8 @@ data class WeatherModel(
     val range: String,
     val wind: String,
     val days: List<Day>,
+    /** "updated 5 h ago" once it is too old to pass for the weather now. */
+    val age: String?,
 ) {
     data class Day(val name: String, val code: Int, val max: String, val min: String)
 
@@ -58,7 +61,7 @@ data class WeatherModel(
 
         private fun degrees(c: Double) = Format.temp(c.toFloat())
 
-        fun of(w: Weather, forecast: Boolean) = WeatherModel(
+        fun of(w: Weather, forecast: Boolean, now: Long, locale: Locale) = WeatherModel(
             place = w.place.name,
             code = w.current.code,
             isDay = w.current.isDay,
@@ -67,22 +70,29 @@ data class WeatherModel(
             range = w.daily.firstOrNull()?.let { "${degrees(it.maxC)} / ${degrees(it.minC)}" }.orEmpty(),
             wind = "${w.current.windKmh.roundToInt()} km/h",
             days = if (!forecast) emptyList() else w.daily.take(FORECAST_DAYS).map {
-                Day(TimeText.weekday(it.date), it.code, degrees(it.maxC), degrees(it.minC))
+                Day(TimeText.weekday(it.date, locale), it.code, degrees(it.maxC), degrees(it.minC))
             },
+            age = AgendaLogic.updatedAgo(w.updatedAt, now),
         )
     }
 }
 
 /** The rows of the to-do widget and the arithmetic of its scrolling. */
 object TodoRows {
-    data class Row(val id: String, val title: String, val due: String?, val done: Boolean)
+    data class Row(val id: String, val title: String, val due: String?, val note: String?, val done: Boolean) {
+        /** What stands with the title: under it ([stacked]) there is room for the note too. */
+        fun detail(stacked: Boolean): String? =
+            if (stacked) listOfNotNull(due, note).joinToString(" · ").ifEmpty { null } else due
+    }
 
     /** Open items first; [showDone] false leaves the others out. */
     fun of(todos: List<Todo>, showDone: Boolean): List<Row> = AgendaLogic.sorted(todos)
         .filter { showDone || !it.done }
-        .map { Row(it.id, it.title, AgendaLogic.dueLabel(it.due, it.dueTime), it.done) }
+        .map { Row(it.id, it.title, AgendaLogic.dueLabel(it.due, it.dueTime), firstLine(it.note), it.done) }
 
-    /** A narrow, tall list ([w] x [h] cells) has room for the due date under the title, not next to it. */
+    private fun firstLine(note: String): String? = note.lineSequence().map(String::trim).firstOrNull(String::isNotEmpty)
+
+    /** A narrow, tall list ([w] x [h] cells) has room for a second line; else the due date is next to the title. */
     fun stacked(w: Int, h: Int): Boolean = w < 6 && h >= 4
 
     fun maxScroll(count: Int, rowH: Float, viewH: Float): Float = max(0f, count * rowH - viewH)

@@ -1,4 +1,5 @@
 import { weatherLabel } from '../../lib/dashboard'
+import { updatedAgo } from '../../lib/format'
 import type { Widget } from '../../lib/panel'
 import type { PreviewData } from '../../lib/preview'
 import { flag } from './options'
@@ -26,6 +27,9 @@ export default function WeatherWidget({ widget, data }: { widget: Widget; data: 
   const today = daily[0]
   const range = today && `${degrees(today.maxC)} / ${degrees(today.minC)}`
 
+  const age = updatedAgo(weather.updatedAt, data.now)
+  const ageLine = age && <div className="truncate text-[0.8em] text-warn">{age}</div>
+
   if (widget.h < 3) {
     return (
       <WidgetCard bare className="justify-center">
@@ -44,6 +48,7 @@ export default function WeatherWidget({ widget, data }: { widget: Widget; data: 
               {place.name}
               {range && ` · ${range}`}
             </div>
+            {ageLine}
           </div>
         </div>
       </WidgetCard>
@@ -67,6 +72,7 @@ export default function WeatherWidget({ widget, data }: { widget: Widget; data: 
           <div className="truncate">{weatherLabel(current.code)}</div>
           <div className="truncate text-muted">{range}</div>
           <div className="truncate text-muted">{Math.round(current.windKmh)} km/h</div>
+          {ageLine}
         </div>
       </div>
       {forecast.length > 0 && (

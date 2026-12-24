@@ -4,10 +4,12 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Paint
+import android.text.format.DateFormat
 import android.view.MotionEvent
 import io.github.rickymta.deckstudio.protocol.WidgetDef
 import io.github.rickymta.deckstudio.slides.DashTheme
 import io.github.rickymta.deckstudio.slides.DashView
+import java.util.Locale
 import kotlin.math.max
 import kotlin.math.min
 
@@ -46,6 +48,9 @@ abstract class WidgetView(context: Context, val def: WidgetDef, val data: PanelD
 
     /** [px] kept between two sizes in dp. */
     protected fun clampDp(px: Float, minDp: Float, maxDp: Float): Float = px.coerceIn(minDp * density, maxDp * density)
+
+    /** How the phone's language writes the parts in [skeleton], for [TimeText.date]. */
+    protected fun datePattern(skeleton: String): String = DateFormat.getBestDateTimePattern(Locale.getDefault(), skeleton)
 
     /** A text size in pixels as the size [text], [fit] and [measure] take. */
     protected fun size(px: Float): Float = px / u(1f)

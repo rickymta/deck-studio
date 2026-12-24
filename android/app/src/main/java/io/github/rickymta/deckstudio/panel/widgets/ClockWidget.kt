@@ -10,6 +10,7 @@ import io.github.rickymta.deckstudio.panel.WidgetView
 import io.github.rickymta.deckstudio.panel.flag
 import io.github.rickymta.deckstudio.protocol.WidgetDef
 import io.github.rickymta.deckstudio.slides.DashTheme
+import java.util.Locale
 import java.util.TimeZone
 import kotlin.math.min
 
@@ -22,6 +23,8 @@ class ClockWidget(context: Context, def: WidgetDef, data: PanelData) : WidgetVie
     private val withDate = def.options.flag("date", true)
     private val withStatus = def.options.flag("status", false)
     private val hour12 = def.options.flag("hour12", false)
+
+    private val datePattern = datePattern("EEEEMMMMd")
 
     /** Everything shown; an option that is off leaves its text empty. */
     private data class Face(val time: String, val seconds: String, val amPm: String, val date: String, val agent: String, val status: String)
@@ -47,7 +50,7 @@ class ClockWidget(context: Context, def: WidgetDef, data: PanelData) : WidgetVie
             time = time,
             seconds = if (withSeconds) seconds else "",
             amPm = if (hour12) TimeText.amPm(now, zone) else "",
-            date = if (withDate) TimeText.longDate(now, zone) else "",
+            date = if (withDate) TimeText.date(now, datePattern, zone, Locale.getDefault()) else "",
             agent = data.agentName.orEmpty(),
             status = if (withStatus) WidgetText.status(data.agentName, data.latencyMs, data.battery) else "",
         )

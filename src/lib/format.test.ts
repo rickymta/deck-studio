@@ -9,6 +9,8 @@ import {
   fmtTemp,
   localDate,
   monthDays,
+  todoDetail,
+  updatedAgo,
   zoneTime,
 } from './format'
 
@@ -75,6 +77,23 @@ describe('format', () => {
     expect(fmtDue('2026-12-31', '16:30')).toBe('Due 31/12 16:30')
     expect(fmtDue('2027-01-05', undefined)).toBe('Due 05/01')
     expect(fmtDue(null, null)).toBe('')
+  })
+
+  it('updatedAgo speaks up after three hours, like the phone', () => {
+    expect(updatedAgo(t0, t0)).toBeNull()
+    expect(updatedAgo(t0 - 3 * HOUR, t0)).toBeNull()
+    expect(updatedAgo(t0 - 3 * HOUR - 1, t0)).toBe('updated 3 h ago')
+    expect(updatedAgo(t0 - 26 * HOUR, t0)).toBe('updated 26 h ago')
+    expect(updatedAgo(t0 + MIN, t0)).toBeNull()
+  })
+
+  it('todoDetail joins the due date and the first line of the note', () => {
+    expect(todoDetail({ due: '2026-12-31', dueTime: '16:30', note: '\n  a note \nmore' })).toBe(
+      'Due 31/12 16:30 · a note',
+    )
+    expect(todoDetail({ due: null, note: 'call back' })).toBe('call back')
+    expect(todoDetail({ due: '2026-12-31', note: ' ' })).toBe('Due 31/12')
+    expect(todoDetail({ due: null, note: '' })).toBe('')
   })
 
   it('monthDays is always six weeks from the chosen first weekday', () => {
