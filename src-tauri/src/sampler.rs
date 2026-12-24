@@ -48,7 +48,7 @@ pub fn due_ticks(
 }
 
 /// The `procs` message for one round of process samples.
-fn procs_message(samples: Vec<ProcSample>, cores: usize) -> ProcsMessage {
+pub(crate) fn procs_message(samples: Vec<ProcSample>, cores: usize) -> ProcsMessage {
     let entries = |list: Vec<ProcSample>| {
         list.into_iter()
             .map(|p| ProcEntry {
@@ -65,7 +65,12 @@ fn procs_message(samples: Vec<ProcSample>, cores: usize) -> ProcsMessage {
     }
 }
 
-fn now_ms() -> u64 {
+/// How many cores process CPU % is divided by.
+pub(crate) fn core_count() -> usize {
+    std::thread::available_parallelism().map_or(1, |n| n.get())
+}
+
+pub(crate) fn now_ms() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_millis() as u64)
@@ -87,7 +92,7 @@ fn sleep_until(state: &AgentState, deadline: Instant) -> bool {
 }
 
 fn run(state: &AgentState, mut source: impl SensorSource, mut processes: impl ProcessSource) {
-    let cores = std::thread::available_parallelism().map_or(1, |n| n.get());
+    let cores = core_count();
     let start = Instant::now();
     let tick = Duration::from_millis(TICK_MS);
     let mut n: u64 = 0;

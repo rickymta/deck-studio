@@ -26,6 +26,7 @@ use deckstudio_core::server::{AgentState, bind, serve};
 use deckstudio_core::timers::{SystemClock, Timers};
 use deckstudio_input::EnigoBackend;
 use deckstudio_media::SystemMedia;
+use deckstudio_sensors::SystemProcesses;
 use deckstudio_sound::{RodioOut, SoundPlayer, SoundStore};
 use serde::Serialize;
 use tauri::{Emitter, LogicalSize, Manager, State};
@@ -37,6 +38,7 @@ mod deck_cmd;
 mod media_task;
 mod obs_cmd;
 mod pairing_cmd;
+mod panel_cmd;
 mod sampler;
 mod secret_store;
 mod tray;
@@ -82,6 +84,8 @@ struct Agent {
     error: Option<String>,
     /// One HTTP client for every Open-Meteo request (`None` if TLS setup failed).
     http: Option<reqwest::Client>,
+    /// Process readings of the page editor's preview.
+    processes: Arc<Mutex<SystemProcesses>>,
     /// Keeps the mDNS advertisement alive; dropped on quit so the goodbye packet goes out.
     advertiser: Mutex<Option<Advertiser>>,
     /// Set once the orderly shutdown has started.
@@ -534,6 +538,7 @@ pub fn run() {
                 port,
                 error,
                 http,
+                processes: Arc::new(Mutex::new(SystemProcesses::new())),
                 advertiser: Mutex::new(advertiser),
                 exiting: AtomicBool::new(false),
                 exit_ready: AtomicBool::new(false),
@@ -575,6 +580,11 @@ pub fn run() {
             dashboard_cmd::set_slides,
             alerts_task::get_alerts,
             alerts_task::set_alerts,
+            panel_cmd::get_panel,
+            panel_cmd::save_panel,
+            panel_cmd::widget_catalog,
+            panel_cmd::panel_templates,
+            panel_cmd::preview_data,
             deck_cmd::get_deck,
             deck_cmd::save_deck,
             deck_cmd::import_icon,

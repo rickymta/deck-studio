@@ -207,6 +207,11 @@ impl AgentState {
         self.connected.load(Ordering::SeqCst)
     }
 
+    /// The name phones are told in `welcome`.
+    pub fn agent_name(&self) -> &str {
+        &self.agent_name
+    }
+
     pub fn devices(&self) -> &Arc<DeviceStore> {
         &self.devices
     }

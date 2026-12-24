@@ -444,7 +444,7 @@ fn api(agent: &Agent) -> Result<Arc<DeckApi>, String> {
         })
 }
 
-async fn blocking<T, F>(f: F) -> Result<T, String>
+pub(crate) async fn blocking<T, F>(f: F) -> Result<T, String>
 where
     T: Send + 'static,
     F: FnOnce() -> Result<T, String> + Send + 'static,
