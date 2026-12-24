@@ -76,7 +76,14 @@ impl AgentState {
         }
     }
 
-    /// The most recently published media state; `None` until the first publish.
+    /// Forgets the cached media state: nobody keeps it up to date any more. Sessions are
+    /// not told; the next login gets no `media` until something is published again.
+    pub fn clear_media(&self) {
+        *lock(&self.media) = None;
+    }
+
+    /// The most recently published media state; `None` until the first publish and after
+    /// [`clear_media`](Self::clear_media).
     pub fn latest_media(&self) -> Option<MediaMessage> {
         lock(&self.media).clone()
     }

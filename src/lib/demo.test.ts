@@ -19,9 +19,8 @@ function usedCommands(): string[] {
   return [
     ...new Set(names),
     ...['get_panel', 'save_panel', 'widget_catalog', 'panel_templates', 'preview_data'],
-    ...['plugin:app|version', 'plugin:path|resolve_directory', 'plugin:path|join'],
     ...['plugin:autostart|is_enabled', 'plugin:autostart|enable', 'plugin:autostart|disable'],
-    'plugin:dialog|open',
+    ...['plugin:app|version', 'plugin:dialog|open'],
   ]
 }
 
@@ -38,7 +37,7 @@ describe('demo', () => {
   it('knows every command the UI calls', () => {
     const commands = usedCommands()
     expect(commands.length).toBeGreaterThan(35)
-    const args = { todo: {}, ids: [], paths: ['a', 'b'], query: 'ha', deck: {}, panel: {} }
+    const args = { todo: {}, ids: [], query: 'ha', deck: {}, panel: {} }
     for (const cmd of commands) {
       expect(outcome(() => createDemo(vi.fn())(cmd, args))).not.toBe(`demo: unknown command ${cmd}`)
     }

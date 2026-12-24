@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { recentMax, trackPosition, type MediaTrack, type StatsPoint } from './preview'
+import { recentMax, shouldPoll, trackPosition, type MediaTrack, type StatsPoint } from './preview'
 
 const track: MediaTrack = {
   app: 'Player',
@@ -51,5 +51,19 @@ describe('recentMax', () => {
   it('is 0 without readings', () => {
     expect(recentMax([], down, 20_000)).toBe(0)
     expect(recentMax([at(0, null)], down, 20_000)).toBe(0)
+  })
+})
+
+describe('shouldPoll', () => {
+  const seen = { active: true, windowShown: true, documentVisible: true }
+
+  it('polls while the open section can be seen', () => {
+    expect(shouldPoll(seen)).toBe(true)
+  })
+
+  it('stops when the section, the window or the document is hidden', () => {
+    expect(shouldPoll({ ...seen, active: false })).toBe(false)
+    expect(shouldPoll({ ...seen, windowShown: false })).toBe(false)
+    expect(shouldPoll({ ...seen, documentVisible: false })).toBe(false)
   })
 })

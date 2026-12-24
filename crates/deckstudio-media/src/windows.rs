@@ -31,6 +31,37 @@ const TICKS_PER_MS: i64 = 10_000;
 pub struct Backend {
     /// Requested on the first poll and again after a failed one.
     manager: Option<Manager>,
+    cover: CoverCache,
+}
+
+/// The cover of the current track, so it is not read again on every poll.
+#[derive(Default)]
+struct CoverCache {
+    /// App, title, artist and album `art` belongs to.
+    track: Option<[String; 4]>,
+    art: Option<Vec<u8>>,
+}
+
+impl CoverCache {
+    /// The cover of `track`. Calls `read` when the track changed, and again on later polls
+    /// only while there is no cover: apps may add it after the title.
+    fn get(
+        &mut self,
+        track: [String; 4],
+        read: impl FnOnce() -> Result<Option<Vec<u8>>>,
+    ) -> Option<Vec<u8>> {
+        if self.track.as_ref() != Some(&track) {
+            self.track = Some(track);
+            self.art = None;
+        }
+        if self.art.is_none() {
+            self.art = read().unwrap_or_else(|e| {
+                tracing::debug!("cannot read the cover: {e}");
+                None
+            });
+        }
+        self.art.clone()
+    }
 }
 
 impl Backend {
@@ -47,20 +78,23 @@ impl Backend {
             None => self.manager.insert(wait(&Manager::RequestAsync()?)?),
         };
         match non_null(manager.GetCurrentSession())? {
-            Some(session) => read(&session).map(Some),
+            Some(session) => read(&session, &mut self.cover).map(Some),
             None => Ok(None),
         }
     }
 }
 
-fn read(session: &Session) -> Result<NowPlaying> {
+fn read(session: &Session, cover: &mut CoverCache) -> Result<NowPlaying> {
     let properties = wait(&session.TryGetMediaPropertiesAsync()?)?;
-    let art = non_null(properties.Thumbnail())
-        .and_then(|thumbnail| thumbnail.map(|t| read_art(&t)).transpose())
-        .unwrap_or_else(|e| {
-            tracing::debug!("cannot read the cover: {e}");
-            None
-        });
+    let app = app_name(&session.SourceAppUserModelId()?.to_string_lossy());
+    let title = properties.Title()?.to_string_lossy();
+    let artist = properties.Artist()?.to_string_lossy();
+    let album = properties.AlbumTitle()?.to_string_lossy();
+    let track = [&app, &title, &artist, &album].map(String::clone);
+    let art = cover.get(track, || match non_null(properties.Thumbnail())? {
+        Some(thumbnail) => read_art(&thumbnail),
+        None => Ok(None),
+    });
     // The position last: it must be as fresh as possible when `poll` returns.
     let playing = session.GetPlaybackInfo()?.PlaybackStatus()? == PlaybackStatus::Playing;
     let timeline = session.GetTimelineProperties()?;
@@ -74,14 +108,14 @@ fn read(session: &Session) -> Result<NowPlaying> {
         duration_ms,
     );
     Ok(NowPlaying {
-        app: app_name(&session.SourceAppUserModelId()?.to_string_lossy()),
-        title: properties.Title()?.to_string_lossy(),
-        artist: properties.Artist()?.to_string_lossy(),
-        album: properties.AlbumTitle()?.to_string_lossy(),
+        app,
+        title,
+        artist,
+        album,
         playing,
         position_ms,
         duration_ms,
-        art: art.flatten(),
+        art,
     })
 }
 
@@ -170,6 +204,36 @@ fn app_name(id: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn song(title: &str) -> [String; 4] {
+        ["Spotify", title, "Artist", "Album"].map(String::from)
+    }
+
+    #[test]
+    fn the_cover_is_read_once_per_track() {
+        let mut cover = CoverCache::default();
+        assert_eq!(cover.get(song("a"), || Ok(Some(vec![1]))), Some(vec![1]));
+        assert_eq!(cover.get(song("a"), || panic!("read again")), Some(vec![1]));
+        assert_eq!(cover.get(song("b"), || Ok(Some(vec![2]))), Some(vec![2]));
+        // Every part of the track counts.
+        for part in 0..4 {
+            let mut other = song("b");
+            other[part] = "other".into();
+            assert_eq!(cover.get(song("b"), || Ok(Some(vec![2]))), Some(vec![2]));
+            assert_eq!(cover.get(other, || Ok(Some(vec![3]))), Some(vec![3]));
+        }
+    }
+
+    #[test]
+    fn a_missing_cover_is_tried_again_and_never_taken_from_another_track() {
+        let failure = || Err(Error::from_hresult(TIMED_OUT));
+        let mut cover = CoverCache::default();
+        assert_eq!(cover.get(song("a"), || Ok(Some(vec![1]))), Some(vec![1]));
+        assert_eq!(cover.get(song("b"), failure), None);
+        assert_eq!(cover.get(song("b"), || Ok(None)), None);
+        assert_eq!(cover.get(song("b"), || Ok(Some(vec![2]))), Some(vec![2]));
+        assert_eq!(cover.get(song("b"), failure), Some(vec![2]));
+    }
 
     #[test]
     fn app_name_drops_exe_and_app_suffix() {

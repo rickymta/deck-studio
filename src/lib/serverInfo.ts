@@ -4,6 +4,8 @@ export interface ServerInfo {
   connected: number
   error: string | null
   agentId: string | null
+  /** The folder the agent keeps its files in. */
+  configDir: string | null
 }
 
 /** `host:port` for each LAN address; empty when the server failed to start. */

@@ -37,6 +37,10 @@ mismatch); `package.json` pins it with `~`.
 Notes on the agent:
 
 - The agent listens on port `8787` by default; set `DECKSTUDIO_PORT` to change it.
+- Set `DECKSTUDIO_CONFIG_DIR` to a folder to keep every file of the agent (devices, dashboard, deck, pages, OBS
+  settings, icons, sounds) there instead of in `DeckStudio` under the user config folder, e.g. to try a development
+  build next to the installed one (give it its own `DECKSTUDIO_PORT` too). The General section shows the folder in use.
+  An OBS password in the OS secret store (macOS, Windows) is not a file: both agents share it.
 - Idle timeout is 6 s: clients must send an app-level ping regularly or the connection is dropped.
 - macOS needs the Accessibility permission to simulate input. Without it the status window shows the
   error and the server does not start.

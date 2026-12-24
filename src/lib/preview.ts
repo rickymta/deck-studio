@@ -106,3 +106,13 @@ export function recentMax(
   const from = (history.at(-1)?.t ?? 0) - spanMs
   return Math.max(0, ...history.filter((p) => p.t >= from).map((p) => pick(p) ?? 0))
 }
+
+/** Whether to ask for new data: only while someone can see the preview. */
+export function shouldPoll(at: {
+  /** The Pages section is the open one. */
+  active: boolean
+  windowShown: boolean
+  documentVisible: boolean
+}): boolean {
+  return at.active && at.windowShown && at.documentVisible
+}

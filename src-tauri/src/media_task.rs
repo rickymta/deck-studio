@@ -16,6 +16,8 @@ const POLL: Duration = Duration::from_millis(1000);
 const SHUTDOWN_POLL: Duration = Duration::from_millis(200);
 /// Side of the cover sent to phones.
 const ART_PX: u32 = 160;
+/// After this many failed polls in a row the last track is no longer believed.
+const MAX_FAILURES: u32 = 5;
 
 /// What phones were last told.
 struct Sent {
@@ -28,6 +30,8 @@ struct Sent {
 struct Publisher {
     /// `None` until something was sent since media was last wanted.
     sent: Option<Sent>,
+    /// Failed polls since the last good one.
+    failures: u32,
 }
 
 impl Publisher {
@@ -39,6 +43,7 @@ impl Publisher {
         now_ms: u64,
         icons: &IconStore,
     ) -> Option<MediaMessage> {
+        self.failures = 0;
         if let Some(sent) = &self.sent {
             let elapsed = now_ms.saturating_sub(sent.at_ms);
             if !changed(sent.now_playing.as_ref(), next.as_ref(), elapsed) {
@@ -70,8 +75,24 @@ impl Publisher {
         Some(message)
     }
 
+    /// The message to send for a failed poll, if any. Phones keep the last state through a
+    /// hiccup; [`MAX_FAILURES`] in a row tell them once that nothing is playing.
+    fn offer_failure(&mut self, now_ms: u64) -> Option<MediaMessage> {
+        self.failures = self.failures.saturating_add(1);
+        if self.failures != MAX_FAILURES
+            || matches!(&self.sent, Some(sent) if sent.now_playing.is_none())
+        {
+            return None;
+        }
+        self.sent = Some(Sent {
+            at_ms: now_ms,
+            now_playing: None,
+        });
+        Some(MediaMessage::Nothing)
+    }
+
     fn forget(&mut self) {
-        self.sent = None;
+        *self = Self::default();
     }
 }
 
@@ -107,33 +128,45 @@ fn sleep_poll(state: &AgentState) -> bool {
     }
 }
 
+/// One round: polls `source` if anyone looks at media and publishes what changed.
+fn step(
+    state: &AgentState,
+    icons: &IconStore,
+    source: &mut dyn MediaSource,
+    publisher: &mut Publisher,
+) {
+    if !state.media_wanted(now_ms()) {
+        publisher.forget();
+        // A phone that logs in later must not be shown a track from before the pause.
+        state.clear_media();
+        return;
+    }
+    let message = match source.poll() {
+        Ok(next) => publisher.offer(next, now_ms(), icons),
+        Err(e) => {
+            let message = publisher.offer_failure(now_ms());
+            // Only the first failure of a streak is logged as a warning.
+            if publisher.failures == 1 {
+                tracing::warn!("cannot read the media session: {e}");
+            } else {
+                tracing::debug!("cannot read the media session: {e}");
+            }
+            message
+        }
+    };
+    if let Some(message) = message {
+        match &message {
+            MediaMessage::Track(t) => tracing::info!("media: {}", t.title),
+            MediaMessage::Nothing => tracing::info!("media: nothing playing"),
+        }
+        state.publish_media(message);
+    }
+}
+
 fn run(state: &AgentState, icons: &IconStore, source: &mut dyn MediaSource) {
     let mut publisher = Publisher::default();
-    // Only the first failure of a streak is logged as a warning.
-    let mut failing = false;
     while sleep_poll(state) {
-        if !state.media_wanted(now_ms()) {
-            publisher.forget();
-            continue;
-        }
-        match source.poll() {
-            Ok(next) => {
-                failing = false;
-                if let Some(message) = publisher.offer(next, now_ms(), icons) {
-                    match &message {
-                        MediaMessage::Track(t) => tracing::info!("media: {}", t.title),
-                        MediaMessage::Nothing => tracing::info!("media: nothing playing"),
-                    }
-                    state.publish_media(message);
-                }
-            }
-            // Phones keep the last state; the next poll tries again.
-            Err(e) if failing => tracing::debug!("cannot read the media session: {e}"),
-            Err(e) => {
-                failing = true;
-                tracing::warn!("cannot read the media session: {e}");
-            }
-        }
+        step(state, icons, source, &mut publisher);
     }
 }
 
@@ -149,10 +182,11 @@ pub fn spawn(state: AgentState, icons: Arc<IconStore>, mut source: Box<dyn Media
 
 #[cfg(test)]
 mod tests {
-    use deckstudio_media::FakeMedia;
+    use deckstudio_media::{FakeMedia, MediaError};
     use image::{Rgba, RgbaImage};
 
     use super::*;
+    use crate::test_state::agent_state;
 
     /// A 40×20 PNG: a 20×20 blue centre between red sides.
     fn cover() -> Vec<u8> {
@@ -278,6 +312,75 @@ mod tests {
             Some(MediaMessage::Nothing)
         );
         assert_eq!(publisher.offer(None, 61_000, &icons), None);
+    }
+
+    #[test]
+    fn five_failed_polls_in_a_row_mean_nothing_is_playing() {
+        let (_dir, icons) = icons();
+        let mut publisher = Publisher::default();
+        assert!(publisher.offer(Some(track(0)), 0, &icons).is_some());
+        // A hiccup changes nothing, and a good poll starts the count again.
+        for i in 1..=4 {
+            assert_eq!(publisher.offer_failure(i * 1_000), None);
+        }
+        assert_eq!(publisher.offer(Some(track(5_000)), 5_000, &icons), None);
+        for i in 6..=9 {
+            assert_eq!(publisher.offer_failure(i * 1_000), None);
+        }
+        assert_eq!(publisher.offer_failure(10_000), Some(MediaMessage::Nothing));
+        // Told once, however long it lasts; the next good poll brings the track back.
+        for i in 11..=30 {
+            assert_eq!(publisher.offer_failure(i * 1_000), None);
+        }
+        assert!(matches!(
+            publisher.offer(Some(track(31_000)), 31_000, &icons),
+            Some(MediaMessage::Track(_))
+        ));
+    }
+
+    #[test]
+    fn failures_after_nothing_playing_say_nothing_new() {
+        let (_dir, icons) = icons();
+        let mut publisher = Publisher::default();
+        assert!(publisher.offer(None, 0, &icons).is_some());
+        for i in 1..=10 {
+            assert_eq!(publisher.offer_failure(i * 1_000), None);
+        }
+        // Never read since media is wanted: phones may hold an old track.
+        publisher.forget();
+        let sent: Vec<_> = (11..=20)
+            .filter_map(|i| publisher.offer_failure(i * 1_000))
+            .collect();
+        assert_eq!(sent, [MediaMessage::Nothing]);
+    }
+
+    #[test]
+    fn the_cached_track_is_dropped_when_nobody_watches() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = agent_state(dir.path());
+        let (_icons_dir, icons) = icons();
+        let mut source = FakeMedia::new([
+            Ok(Some(track(0))),
+            Err(MediaError::Os("gone".into())),
+            Ok(Some(track(0))),
+        ]);
+        let mut publisher = Publisher::default();
+
+        state.touch_preview(now_ms());
+        step(&state, &icons, &mut source, &mut publisher);
+        assert!(matches!(state.latest_media(), Some(MediaMessage::Track(_))));
+        step(&state, &icons, &mut source, &mut publisher);
+        assert!(matches!(state.latest_media(), Some(MediaMessage::Track(_))));
+
+        // The page editor was last open long ago and no phone is connected.
+        state.touch_preview(0);
+        step(&state, &icons, &mut source, &mut publisher);
+        assert_eq!(state.latest_media(), None);
+
+        // Watched again: the same track is published anew.
+        state.touch_preview(now_ms());
+        step(&state, &icons, &mut source, &mut publisher);
+        assert!(matches!(state.latest_media(), Some(MediaMessage::Track(_))));
     }
 
     #[test]

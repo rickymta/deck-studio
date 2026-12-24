@@ -33,6 +33,7 @@ use tauri::{Emitter, LogicalSize, Manager, State};
 use tokio::sync::broadcast::error::RecvError;
 
 mod alerts_task;
+mod config_dir;
 mod dashboard_cmd;
 mod deck_cmd;
 mod media_task;
@@ -41,9 +42,13 @@ mod pairing_cmd;
 mod panel_cmd;
 mod sampler;
 mod secret_store;
+#[cfg(test)]
+mod test_state;
 mod tray;
 mod weather_task;
+mod window_shown;
 
+use config_dir::config_dir;
 use deck_cmd::DeckApi;
 
 const DEFAULT_PORT: u16 = 8787;
@@ -71,6 +76,8 @@ pub struct ServerInfo {
     pub connected: usize,
     pub error: Option<String>,
     pub agent_id: Option<String>,
+    /// The configuration folder in use.
+    pub config_dir: Option<String>,
 }
 
 /// Shared with the UI: the running server (if any) plus the port and any startup error.
@@ -187,19 +194,12 @@ struct Started {
 
 /// Starts the server. Failures are returned as the message shown in the UI.
 fn start_server(port: u16, app_handle: &tauri::AppHandle) -> Result<Started, String> {
-    let devices_path = dirs::config_dir()
-        .ok_or_else(|| "Cannot find the user configuration folder".to_owned())?
-        .join("DeckStudio")
-        .join("devices.json");
-    let devices = DeviceStore::load_or_create(devices_path).map_err(|e| e.to_string())?;
-    let dashboard_path = dirs::config_dir()
-        .ok_or_else(|| "Cannot find the user configuration folder".to_owned())?
-        .join("DeckStudio")
-        .join("dashboard.json");
-    let dashboard = DashboardStore::load_or_create(dashboard_path).map_err(|e| e.to_string())?;
-    let config_dir = dirs::config_dir()
-        .ok_or_else(|| "Cannot find the user configuration folder".to_owned())?
-        .join("DeckStudio");
+    let config_dir =
+        config_dir().ok_or_else(|| "Cannot find the user configuration folder".to_owned())?;
+    let devices =
+        DeviceStore::load_or_create(config_dir.join("devices.json")).map_err(|e| e.to_string())?;
+    let dashboard = DashboardStore::load_or_create(config_dir.join("dashboard.json"))
+        .map_err(|e| e.to_string())?;
     // A corrupt deck.json is reported (and left untouched) instead of being replaced.
     let deck = Arc::new(
         DeckStore::load_or_create(config_dir.join("deck.json"))
@@ -425,6 +425,7 @@ fn server_info(agent: State<'_, Agent>) -> ServerInfo {
         connected: agent.state.as_ref().map_or(0, AgentState::connected),
         error: agent.error.clone(),
         agent_id: agent.state.as_ref().map(|s| s.devices().agent_id()),
+        config_dir: config_dir().map(|dir| dir.display().to_string()),
     }
 }
 
@@ -477,14 +478,16 @@ fn size_main_window(app: &tauri::AppHandle) {
             tracing::warn!("cannot size window: {e}");
         }
     }
-    if let Err(e) = window.show() {
-        tracing::warn!("cannot show window: {e}");
+    match window.show() {
+        Ok(()) => window_shown::report(app, true),
+        Err(e) => tracing::warn!("cannot show window: {e}"),
     }
 }
 
 pub fn run() {
     init_tracing();
     tauri::Builder::default()
+        .manage(window_shown::Reported::default())
         .setup(|app| {
             size_main_window(app.handle());
             let port = port_from_env();
@@ -503,12 +506,10 @@ pub fn run() {
                     obs_cmd::spawn_forwarders(app.handle().clone(), &obs);
                     sampler::spawn(state.clone());
                     media_task::spawn(state.clone(), icons, Box::new(SystemMedia::new()));
-                    match dirs::config_dir() {
-                        Some(dir) => alerts_task::spawn(
-                            app.handle().clone(),
-                            state.clone(),
-                            dir.join("DeckStudio"),
-                        ),
+                    match config_dir() {
+                        Some(dir) => {
+                            alerts_task::spawn(app.handle().clone(), state.clone(), dir);
+                        }
                         None => tracing::error!("alerts disabled, no configuration folder"),
                     }
                     match deckstudio_weather::build_client() {
@@ -551,14 +552,21 @@ pub fn run() {
             tauri_plugin_autostart::MacosLauncher::LaunchAgent,
             None,
         ))
-        .on_window_event(|window, event| {
+        .on_window_event(|window, event| match event {
             // Closing the window keeps the agent running in the tray; "Quit" exits.
-            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+            tauri::WindowEvent::CloseRequested { api, .. } => {
                 api.prevent_close();
-                if let Err(e) = window.hide() {
-                    tracing::warn!("cannot hide window: {e}");
+                match window.hide() {
+                    Ok(()) => window_shown::report(window.app_handle(), false),
+                    Err(e) => tracing::warn!("cannot hide window: {e}"),
                 }
             }
+            // Minimizing and restoring have no event of their own.
+            tauri::WindowEvent::Resized(_) | tauri::WindowEvent::Focused(_) => {
+                let app = window.app_handle();
+                window_shown::report(app, window_shown::is_shown(app));
+            }
+            _ => {}
         })
         .invoke_handler(tauri::generate_handler![
             server_info,

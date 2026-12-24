@@ -1,4 +1,3 @@
-import { configDir, join } from '@tauri-apps/api/path'
 import { disable, enable, isEnabled } from '@tauri-apps/plugin-autostart'
 import { useEffect, useState, type ReactNode } from 'react'
 import Alert from '../Alert'
@@ -17,13 +16,13 @@ function Row({ label, children }: { label: string; children: ReactNode }) {
 interface Props {
   port: number | null
   version: string | null
+  /** The configuration folder in use. */
+  folder: string | null
 }
 
-export default function GeneralSection({ port, version }: Props) {
+export default function GeneralSection({ port, version, folder }: Props) {
   const [autostart, setAutostart] = useState<boolean | null>(null)
   const [autostartFailure, setAutostartFailure] = useState<string | null>(null)
-  const [folder, setFolder] = useState<string | null>(null)
-  const [folderFailure, setFolderFailure] = useState<string | null>(null)
 
   useEffect(() => {
     let active = true
@@ -33,15 +32,6 @@ export default function GeneralSection({ port, version }: Props) {
       })
       .catch((e: unknown) => {
         if (active) setAutostartFailure(String(e))
-      })
-    // The folder the agent keeps its files in: `<user configuration folder>/DeckStudio`.
-    configDir()
-      .then((dir) => join(dir, 'DeckStudio'))
-      .then((path) => {
-        if (active) setFolder(path)
-      })
-      .catch((e: unknown) => {
-        if (active) setFolderFailure(String(e))
       })
     return () => {
       active = false
@@ -72,7 +62,6 @@ export default function GeneralSection({ port, version }: Props) {
           <Row label="Version">{version ?? '—'}</Row>
           <Row label="Configuration folder">{folder ?? '—'}</Row>
         </dl>
-        <Alert message={folderFailure} />
       </Card>
     </div>
   )

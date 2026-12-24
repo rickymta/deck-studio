@@ -1539,6 +1539,24 @@ async fn media_reaches_every_session_and_new_logins() {
 }
 
 #[tokio::test]
+async fn cleared_media_is_not_sent_to_new_logins_nor_announced() {
+    let h = start().await;
+    let (_a, mut a) = h.login("dev1").await;
+    h.state.publish_media(track("Old"));
+    assert_eq!(a.recv().await, ServerMessage::Media(track("Old")));
+    h.state.clear_media();
+    assert_eq!(h.state.latest_media(), None);
+    a.expect_silence(QUIET).await;
+
+    let phone = h.pair_phone("dev2").await;
+    let mut b = phone.authenticate(connect(&h.url).await).await;
+    b.read_welcome_and_layout().await;
+    assert!(matches!(b.recv().await, ServerMessage::Slides { .. }));
+    recv_panel(&mut b).await;
+    assert!(matches!(b.recv().await, ServerMessage::Agenda { .. }));
+}
+
+#[tokio::test]
 async fn a_playing_track_is_sent_with_its_position_now() {
     let read_at = wall_ms() - 60_000;
     let playing = MediaTrack {

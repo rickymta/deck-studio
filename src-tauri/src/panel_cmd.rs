@@ -12,12 +12,13 @@ use deckstudio_core::protocol::{
 use deckstudio_core::server::AgentState;
 use deckstudio_sensors::{ProcessSource, SystemProcesses};
 use serde::Serialize;
-use tauri::State;
+use tauri::{AppHandle, State};
 
 use crate::Agent;
 use crate::deck_cmd::blocking;
 use crate::pairing_cmd::running;
 use crate::sampler::{core_count, now_ms, procs_message};
+use crate::window_shown;
 
 /// The newest battery report of any phone.
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -41,14 +42,23 @@ pub struct PreviewData {
     pub phone_battery: Option<PhoneBattery>,
 }
 
-/// Reads the preview data and tells the agent the page editor is open, so the sampler
-/// and the media task keep working without a phone.
-fn preview_snapshot(state: &AgentState, processes: &Mutex<SystemProcesses>) -> PreviewData {
-    state.touch_preview(now_ms());
-    let samples = processes
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .sample();
+/// Reads the preview data. While the window is `shown` it also samples the processes and
+/// tells the agent the page editor is open, so the sampler and the media task keep working
+/// without a phone; for a window in the tray it only returns what is already known.
+fn preview_snapshot(
+    state: &AgentState,
+    processes: &Mutex<impl ProcessSource>,
+    shown: bool,
+    now_ms: u64,
+) -> PreviewData {
+    let procs = shown.then(|| {
+        state.touch_preview(now_ms);
+        let samples = processes
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .sample();
+        procs_message(samples, core_count())
+    });
     PreviewData {
         agent_name: state.agent_name().to_owned(),
         stats: state.latest_stats(),
@@ -56,7 +66,7 @@ fn preview_snapshot(state: &AgentState, processes: &Mutex<SystemProcesses>) -> P
         weather: state.latest_weather(),
         todos: state.dashboard().todos(),
         media: state.latest_media(),
-        procs: Some(procs_message(samples, core_count())),
+        procs,
         phone_battery: state
             .last_battery()
             .map(|(pct, charging)| PhoneBattery { pct, charging }),
@@ -89,17 +99,56 @@ pub fn panel_templates() -> Vec<PageTemplate> {
 
 /// Polled by the page editor every 2 s; process CPU % is measured between two calls.
 #[tauri::command]
-pub async fn preview_data(agent: State<'_, Agent>) -> Result<PreviewData, String> {
+pub async fn preview_data(app: AppHandle, agent: State<'_, Agent>) -> Result<PreviewData, String> {
     let state = running(&agent)?.clone();
     let processes: Arc<Mutex<SystemProcesses>> = agent.processes.clone();
-    blocking(move || Ok(preview_snapshot(&state, &processes))).await
+    blocking(move || {
+        let shown = window_shown::is_shown(&app);
+        Ok(preview_snapshot(&state, &processes, shown, now_ms()))
+    })
+    .await
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use deckstudio_core::protocol::Todo;
+    use deckstudio_sensors::ProcSample;
     use serde_json::{Value, json};
+
+    use crate::test_state::agent_state;
+
+    /// Counts how often it is asked.
+    struct Counting(usize);
+
+    impl ProcessSource for Counting {
+        fn sample(&mut self) -> Vec<ProcSample> {
+            self.0 += 1;
+            Vec::new()
+        }
+    }
+
+    #[test]
+    fn a_hidden_window_neither_touches_the_preview_clock_nor_samples() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = agent_state(dir.path());
+        state.publish_media(MediaMessage::Nothing);
+        let processes = Mutex::new(Counting(0));
+        let now = 1_000_000;
+
+        let hidden = preview_snapshot(&state, &processes, false, now);
+        assert!(!state.preview_active(now) && !state.media_wanted(now));
+        assert_eq!(processes.lock().unwrap().0, 0);
+        assert_eq!(hidden.procs, None);
+        // What is known anyway is still returned.
+        assert_eq!(hidden.agent_name, "TEST-PC");
+        assert_eq!(hidden.media, Some(MediaMessage::Nothing));
+
+        let shown = preview_snapshot(&state, &processes, true, now);
+        assert!(state.preview_active(now) && state.media_wanted(now));
+        assert_eq!(processes.lock().unwrap().0, 1);
+        assert!(shown.procs.is_some());
+    }
 
     fn by<'a>(list: &'a Value, key: &str, value: &str) -> &'a Value {
         list.as_array()

@@ -134,7 +134,11 @@ export default function App() {
         />
       </div>
       <div hidden={section !== 'general'}>
-        <GeneralSection port={info?.port ?? null} version={version} />
+        <GeneralSection
+          port={info?.port ?? null}
+          version={version}
+          folder={info?.configDir ?? null}
+        />
       </div>
     </AppShell>
   )

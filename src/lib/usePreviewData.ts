@@ -2,7 +2,8 @@ import { useEffect, useState } from 'react'
 import type { DeckConfig } from './deck'
 import { getDeck } from './deckApi'
 import { previewData } from './panelApi'
-import type { PreviewData, PreviewPayload } from './preview'
+import { shouldPoll, type PreviewData, type PreviewPayload } from './preview'
+import { useWindowShown } from './useWindowShown'
 
 const POLL_MS = 2000
 const TICK_MS = 1000
@@ -18,14 +19,15 @@ const NOTHING_YET: PreviewPayload = {
   phoneBattery: null,
 }
 
-/** Live data for the page preview, refreshed only while `active`. */
+/** Live data for the page preview, refreshed only while `active` and the window is on screen. */
 export function usePreviewData(active: boolean): PreviewData {
   const [payload, setPayload] = useState(NOTHING_YET)
   const [deck, setDeck] = useState<DeckConfig | null>(null)
   const [now, setNow] = useState(() => Date.now())
+  const polling = shouldPoll({ active, ...useWindowShown() })
 
   useEffect(() => {
-    if (!active) return
+    if (!polling) return
     let current = true
     let busy = false
     // The deck changes only in the Buttons section, so once per activation is enough.
@@ -54,14 +56,14 @@ export function usePreviewData(active: boolean): PreviewData {
     const tick = () => setNow(Date.now())
     tick()
     poll()
-    const polling = setInterval(poll, POLL_MS)
-    const ticking = setInterval(tick, TICK_MS)
+    const pollTimer = setInterval(poll, POLL_MS)
+    const tickTimer = setInterval(tick, TICK_MS)
     return () => {
       current = false
-      clearInterval(polling)
-      clearInterval(ticking)
+      clearInterval(pollTimer)
+      clearInterval(tickTimer)
     }
-  }, [active])
+  }, [polling])
 
   return { ...payload, deck, now }
 }

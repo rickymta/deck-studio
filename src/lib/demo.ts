@@ -641,6 +641,7 @@ export function createDemo(emit: Emit): (cmd: string, args?: unknown) => unknown
       connected: devices.filter((d) => d.connected).length,
       error: null,
       agentId: 'demo-agent',
+      configDir: 'C:\\Users\\demo\\AppData\\Roaming\\DeckStudio',
     }),
 
     start_pairing: unavailable,
@@ -758,8 +759,6 @@ export function createDemo(emit: Emit): (cmd: string, args?: unknown) => unknown
     }),
 
     'plugin:app|version': () => version,
-    'plugin:path|resolve_directory': () => 'C:\\Users\\demo\\AppData\\Roaming',
-    'plugin:path|join': ({ paths }: { paths: string[] }) => paths.join('\\'),
     'plugin:autostart|is_enabled': () => autostart,
     'plugin:autostart|enable': () => {
       autostart = true

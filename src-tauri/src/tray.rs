@@ -6,7 +6,9 @@ use tauri::tray::{MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, Tray
 use tauri::{AppHandle, Emitter, Manager};
 use tokio::sync::broadcast::error::RecvError;
 
-const MAIN_WINDOW: &str = "main";
+use crate::window_shown;
+
+pub const MAIN_WINDOW: &str = "main";
 const MENU_OPEN: &str = "open";
 const MENU_ADD: &str = "add";
 const MENU_QUIT: &str = "quit";
@@ -27,8 +29,9 @@ pub fn show_main_window(app: &AppHandle) {
     let Some(window) = app.get_webview_window(MAIN_WINDOW) else {
         return;
     };
-    if let Err(e) = window.unminimize().and_then(|()| window.show()) {
-        tracing::warn!("cannot show main window: {e}");
+    match window.unminimize().and_then(|()| window.show()) {
+        Ok(()) => window_shown::report(app, true),
+        Err(e) => tracing::warn!("cannot show main window: {e}"),
     }
     if let Err(e) = window.set_focus() {
         tracing::warn!("cannot focus main window: {e}");

@@ -106,17 +106,6 @@ export function firstFree(page: PanelPage, w: number, h: number): { x: number; y
   return null
 }
 
-/** The cell under a pixel of the phone canvas's inner drawing area. */
-export function cellFromPoint(
-  px: number,
-  py: number,
-  frame: { width: number; height: number },
-): { x: number; y: number } {
-  const cell = (at: number, size: number, count: number) =>
-    Math.min(count - 1, Math.max(0, Math.floor((at * count) / size)))
-  return { x: cell(px, frame.width, GRID.cols), y: cell(py, frame.height, GRID.rows) }
-}
-
 // ---------------------------------------------------------------- editing
 
 function place(page: PanelPage, id: string, change: Partial<Rect>, specs: WidgetSpec[]): PanelPage {

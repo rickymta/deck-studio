@@ -2,7 +2,6 @@ import { describe, expect, it } from 'vitest'
 import {
   addWidget,
   allIds,
-  cellFromPoint,
   duplicateWidget,
   firstFree,
   inGrid,
@@ -21,13 +20,16 @@ import {
   type WidgetType,
 } from './panel'
 
-const spec = (
-  type: WidgetType,
-  w: number,
-  h: number,
-  minW: number,
-  minH: number,
-): WidgetSpec => ({ type, name: type, group: 'g', description: '', w, h, minW, minH })
+const spec = (type: WidgetType, w: number, h: number, minW: number, minH: number): WidgetSpec => ({
+  type,
+  name: type,
+  group: 'g',
+  description: '',
+  w,
+  h,
+  minW,
+  minH,
+})
 
 const SPECS = [
   spec('clock', 6, 3, 3, 2),
@@ -64,8 +66,7 @@ function frozen<T>(value: T): T {
   return value
 }
 
-const two = () =>
-  frozen(page(widget('a', 'clock', 0, 0, 6, 3), widget('b', 'clock', 6, 0, 6, 3)))
+const two = () => frozen(page(widget('a', 'clock', 0, 0, 6, 3), widget('b', 'clock', 6, 0, 6, 3)))
 
 describe('geometry', () => {
   it('overlaps only when cells are shared, not on touching edges', () => {
@@ -242,22 +243,5 @@ describe('ids and templates', () => {
       ],
     })
     expect(taken).toEqual(new Set(['home', 'home-2-clock']))
-  })
-})
-
-describe('cellFromPoint', () => {
-  const frame = { width: 1200, height: 600 }
-
-  it('returns the cell containing the point', () => {
-    expect(cellFromPoint(0, 0, frame)).toEqual({ x: 0, y: 0 })
-    expect(cellFromPoint(99.9, 99.9, frame)).toEqual({ x: 0, y: 0 })
-    expect(cellFromPoint(100, 100, frame)).toEqual({ x: 1, y: 1 })
-    expect(cellFromPoint(650, 250, frame)).toEqual({ x: 6, y: 2 })
-  })
-
-  it('cellFromPoint clamps to 0..11 / 0..5', () => {
-    expect(cellFromPoint(-50, -1, frame)).toEqual({ x: 0, y: 0 })
-    expect(cellFromPoint(1200, 600, frame)).toEqual({ x: 11, y: 5 })
-    expect(cellFromPoint(5000, 5000, frame)).toEqual({ x: 11, y: 5 })
   })
 })
