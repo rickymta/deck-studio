@@ -143,7 +143,7 @@ export default function ChartWidget({ widget, data }: { widget: Widget; data: Pr
         <Frame
           label="CPU"
           name={stats?.cpu.name}
-          chip={chipOf(stats?.cpu.tempC)}
+          chip={chipOf(stats?.cpu.tempC, stats?.cpu.powerW)}
           max={100}
           series={[
             { pick: cpuLoad, color: 'var(--color-cpu)', value: percent(stats?.cpu.loadPct) },

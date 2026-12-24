@@ -10,9 +10,6 @@ object Format {
     private fun f(fmt: String, vararg a: Any?) = String.format(Locale.ROOT, fmt, *a)
     private fun bad(v: Float?) = v == null || v.isNaN() || v.isInfinite()
 
-    /** "6.1 %" */
-    fun pct(v: Float?): String = if (bad(v)) DASH else f("%.1f %%", v)
-
     /** Whole number for big tiles: "20". */
     fun whole(v: Float?): String = if (bad(v)) DASH else v!!.roundToInt().toString()
 
@@ -57,17 +54,4 @@ object Format {
             else -> f("%.2f GB/s", bps / 1e9)
         }
     }
-
-    /** "3.65 GHz"; below 1 GHz "800 MHz". */
-    fun ghz(mhz: Int?): String = when {
-        mhz == null || mhz < 0 -> DASH
-        mhz < 1000 -> "$mhz MHz"
-        else -> f("%.2f GHz", mhz / 1000.0)
-    }
-
-    /** "36.0 W" */
-    fun watts(v: Float?): String = if (bad(v)) DASH else f("%.1f W", v)
-
-    /** "1.244 V" */
-    fun volts(v: Float?): String = if (bad(v)) DASH else f("%.3f V", v)
 }

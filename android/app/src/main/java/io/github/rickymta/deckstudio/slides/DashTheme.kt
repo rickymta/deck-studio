@@ -7,28 +7,24 @@ import kotlin.math.min
 object DashTheme {
     const val BG = 0xFF07080C.toInt()
     const val CARD = 0xFF12141B.toInt()
-    const val CARD2 = 0xFF1B2030.toInt()
     const val LINE = 0xFF23262F.toInt()
     const val TEXT = 0xFFF1F3F7.toInt()
     const val MUTED = 0xFF8B93A4.toInt()
     const val CPU = 0xFF2DD4BF.toInt()
     const val GPU = 0xFF84CC16.toInt()
     const val RAM = 0xFFA78BFA.toInt()
-    const val DISK = 0xFFC86BFF.toInt()
     /** Network down; [NET_UP] is up. */
     const val NET = 0xFFF59E0B.toInt()
     const val NET_UP = 0xFF60A5FA.toInt()
     const val MEDIA = 0xFFE879F9.toInt()
     const val WARN = 0xFFF5B942.toInt()
-    const val WEEKEND = 0xFFF08BB4.toInt()
     const val TEMP_OK = 0xFF2FD28A.toInt()
     const val TEMP_WARM = 0xFFF5B942.toInt()
     const val TEMP_HOT = 0xFFF0525A.toInt()
 
     const val CARD_RADIUS_DP = 20f
-    const val TILE_RADIUS_DP = 9f
 
-    /** Temperature ring colour: green < 75 °C, amber from 75, red from 90, grey when unknown. */
+    /** Temperature colour: green < 75 °C, amber from 75, red from 90, grey when unknown. */
     fun tempColor(c: Float?): Int = when {
         c == null || c.isNaN() -> MUTED
         c >= 90f -> TEMP_HOT

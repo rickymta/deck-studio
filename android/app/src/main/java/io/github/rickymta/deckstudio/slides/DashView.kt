@@ -8,7 +8,6 @@ import android.graphics.RectF
 import android.graphics.Typeface
 import android.view.View
 import kotlin.math.max
-import kotlin.math.min
 
 /**
  * Shared drawing kit of the widgets. Everything is sized from the view itself (u() = dp x scale of
@@ -128,21 +127,6 @@ abstract class DashView(context: Context) : View(context) {
         }
     }
 
-    /** 270 degree gauge ring starting at the lower left; [frac] null draws only the track. */
-    protected fun ring(c: Canvas, cx: Float, cy: Float, radius: Float, strokeDp: Float, frac: Float?, color: Int) {
-        rect.set(cx - radius, cy - radius, cx + radius, cy + radius)
-        paint.style = Paint.Style.STROKE
-        paint.strokeCap = Paint.Cap.ROUND
-        paint.strokeWidth = u(strokeDp)
-        paint.color = DashTheme.LINE
-        c.drawArc(rect, 135f, 270f, false, paint)
-        if (frac != null && !frac.isNaN() && frac > 0f) {
-            paint.color = color
-            c.drawArc(rect, 135f, 270f * frac.coerceIn(0f, 1f), false, paint)
-        }
-        paint.strokeCap = Paint.Cap.BUTT
-    }
-
     /**
      * Line chart (optionally with a soft area) of [s] in the box; NaN breaks the line. The points
      * are evenly spaced unless [xs] places them, 0 at the left edge and 1 at the right.
@@ -181,24 +165,6 @@ abstract class DashView(context: Context) : View(context) {
                 segStart = -1
             }
         }
-    }
-
-    protected fun maxOf(vararg series: FloatArray): Float {
-        var m = 0f
-        for (s in series) for (v in s) if (!v.isNaN()) m = max(m, v)
-        return m
-    }
-
-    protected fun minOfOrNaN(s: FloatArray): Float {
-        var m = Float.NaN
-        for (v in s) if (!v.isNaN()) m = if (m.isNaN()) v else min(m, v)
-        return m
-    }
-
-    protected fun maxOfOrNaN(s: FloatArray): Float {
-        var m = Float.NaN
-        for (v in s) if (!v.isNaN()) m = if (m.isNaN()) v else max(m, v)
-        return m
     }
 
     /** Vertical centre helper: baseline for text of [sizeDp] centred on [cy]. */

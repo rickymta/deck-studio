@@ -1,6 +1,7 @@
 import { fmtGb, fmtRate, fmtTemp } from '../../lib/format'
 import type { Widget } from '../../lib/panel'
 import { recentMax, type PreviewData, type StatsPoint, type StatsSnapshot } from '../../lib/preview'
+import { tempColor } from '../../lib/tempColor'
 import BigValue from './BigValue'
 import { flag, text } from './options'
 import Sparkline from './Sparkline'
@@ -8,11 +9,17 @@ import WidgetCard, { WidgetLabel } from './WidgetCard'
 
 const SPAN_MS = 10 * 60_000
 
+/** The big number with its unit (and its own colour), and the muted line under it. */
+interface Reading {
+  value: string
+  sub: string
+  color?: string
+}
+
 interface Source {
   label: string
   color: string
-  /** The big number with its unit, and the muted line under it. */
-  read: (stats: StatsSnapshot) => { value: string; sub: string }
+  read: (stats: StatsSnapshot) => Reading
   pick: (point: StatsPoint) => number | null
   /** Top of the chart; null fits it to the part of the history it shows. */
   max: number | null
@@ -62,7 +69,11 @@ const SOURCES: Record<string, Source> = {
   cpuTemp: {
     label: 'CPU temp',
     color: 'var(--color-cpu)',
-    read: ({ cpu }) => ({ value: fmtTemp(cpu.tempC), sub: `${percent(cpu.loadPct)} load` }),
+    read: ({ cpu }) => ({
+      value: fmtTemp(cpu.tempC),
+      sub: `${percent(cpu.loadPct)} load`,
+      color: tempColor(cpu.tempC),
+    }),
     pick: (p) => p.cpuTempC,
     max: 100,
   },
@@ -72,6 +83,7 @@ const SOURCES: Record<string, Source> = {
     read: ({ gpu }) => ({
       value: fmtTemp(gpu?.tempC ?? null),
       sub: `${percent(gpu?.loadPct)} load`,
+      color: tempColor(gpu?.tempC ?? null),
     }),
     pick: (p) => p.gpuTempC,
     max: 100,
@@ -80,7 +92,9 @@ const SOURCES: Record<string, Source> = {
 
 export default function MetricWidget({ widget, data }: { widget: Widget; data: PreviewData }) {
   const source = SOURCES[text(widget.options, 'source')] ?? SOURCES.cpu
-  const { value, sub } = data.stats ? source.read(data.stats) : { value: '—', sub: '' }
+  const { value, sub, color }: Reading = data.stats
+    ? source.read(data.stats)
+    : { value: '—', sub: '' }
   const chart = flag(widget.options, 'chart', true)
   const low = widget.h < 2
   const max = source.max ?? recentMax(data.history, source.pick, SPAN_MS)
@@ -106,7 +120,7 @@ export default function MetricWidget({ widget, data }: { widget: Widget; data: P
             </span>
           )}
         </div>
-        <BigValue text={value} className="mt-[5cqh] text-[min(33cqh,21cqw)]" />
+        <BigValue text={value} color={color} className="mt-[5cqh] text-[min(33cqh,21cqw)]" />
         {!low && (
           <span className="mt-[3.5cqh] truncate text-[clamp(9px,8cqmin,16px)] tabular-nums text-muted">
             {sub}

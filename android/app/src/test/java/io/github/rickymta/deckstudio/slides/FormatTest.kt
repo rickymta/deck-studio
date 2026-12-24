@@ -5,20 +5,14 @@ import org.junit.Test
 
 class FormatTest {
     @Test fun nullShowsDash() {
-        assertEquals("—", Format.pct(null))
         assertEquals("—", Format.temp(null))
         assertEquals("—", Format.mb(null, 32768))
         assertEquals("—", Format.mb(1, null))
         assertEquals("—", Format.rate(null))
-        assertEquals("—", Format.ghz(null))
-        assertEquals("—", Format.watts(null))
-        assertEquals("—", Format.volts(null))
         assertEquals("—", Format.gb(null, null))
-        assertEquals("—", Format.pct(Float.NaN))
+        assertEquals("—", Format.percent(Float.NaN))
         assertEquals("—", Format.whole(null))
     }
-
-    @Test fun pctOneDecimal() = assertEquals("6.1 %", Format.pct(6.1f))
 
     @Test fun rateUnits() {
         assertEquals("999 B/s", Format.rate(999))
@@ -51,13 +45,6 @@ class FormatTest {
         assertEquals("46°", Format.temp(45.5f))
         assertEquals("45°", Format.temp(45.4f))
         assertEquals("46°C", Format.tempC(46.2f))
-    }
-
-    @Test fun ghzAndWatts() {
-        assertEquals("3.65 GHz", Format.ghz(3650))
-        assertEquals("800 MHz", Format.ghz(800))
-        assertEquals("36.0 W", Format.watts(36f))
-        assertEquals("1.244 V", Format.volts(1.244f))
     }
 
     @Test fun gbPair() {

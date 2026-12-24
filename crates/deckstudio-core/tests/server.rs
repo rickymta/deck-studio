@@ -1457,13 +1457,14 @@ fn procs(name: &str) -> ProcsMessage {
     }
 }
 
+/// Paused, so it is sent exactly as it was published.
 fn track(title: &str) -> MediaMessage {
     MediaMessage::Track(MediaTrack {
         app: "Player".into(),
         title: title.into(),
         artist: "Artist".into(),
         album: "Album".into(),
-        playing: true,
+        playing: false,
         position_ms: 1_000,
         duration_ms: 200_000,
         at: 5,
@@ -1535,6 +1536,48 @@ async fn media_reaches_every_session_and_new_logins() {
     assert!(matches!(c.recv().await, ServerMessage::Agenda { .. }));
     assert!(matches!(c.recv().await, ServerMessage::Alerts(_)));
     c.expect_silence(QUIET).await;
+}
+
+#[tokio::test]
+async fn a_playing_track_is_sent_with_its_position_now() {
+    let read_at = wall_ms() - 60_000;
+    let playing = MediaTrack {
+        app: "Player".into(),
+        title: "Song".into(),
+        artist: String::new(),
+        album: String::new(),
+        playing: true,
+        position_ms: 1_000,
+        duration_ms: 200_000,
+        at: read_at,
+        art: None,
+    };
+    let h = start().await;
+    let (_a, mut a) = h.login("dev1").await;
+    h.state.publish_media(MediaMessage::Track(playing.clone()));
+    let live = a.recv().await;
+    // Logs in a minute into what the agent last read.
+    let phone = h.pair_phone("dev2").await;
+    let mut b = phone.authenticate(connect(&h.url).await).await;
+    b.read_welcome_and_layout().await;
+    assert!(matches!(b.recv().await, ServerMessage::Slides { .. }));
+    recv_panel(&mut b).await;
+    let at_login = b.recv().await;
+    for got in [live, at_login] {
+        let ServerMessage::Media(MediaMessage::Track(got)) = got else {
+            panic!("expected a track, got {got:?}");
+        };
+        assert!((read_at + 60_000..=wall_ms()).contains(&got.at));
+        assert_eq!(got.position_ms, 1_000 + (got.at - read_at));
+        assert_eq!(got.title, "Song");
+    }
+    // What is cached stays as it was read.
+    assert_eq!(h.state.latest_media(), Some(MediaMessage::Track(playing)));
+}
+
+fn wall_ms() -> u64 {
+    let since = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
+    u64::try_from(since.unwrap().as_millis()).unwrap()
 }
 
 #[tokio::test]

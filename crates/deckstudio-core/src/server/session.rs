@@ -8,7 +8,7 @@ use std::collections::VecDeque;
 use std::sync::Arc;
 use std::time::Duration;
 
-use super::{AgentEvent, AgentState, Channel, Incoming, Outgoing, error, send_encrypted};
+use super::{AgentEvent, AgentState, Channel, Incoming, Outgoing, error, now_ms, send_encrypted};
 use crate::crypto::b64e;
 use crate::dashboard::{DashboardError, DashboardEvent};
 use crate::deck::Face;
@@ -70,8 +70,8 @@ pub(super) async fn session_loop<I, O>(
     {
         return;
     }
-    if let Some(m) = state.latest_media()
-        && !send_encrypted(state, &mut channel.tx, outgoing, &ServerMessage::Media(m)).await
+    if let Some(m) = media_message(state)
+        && !send_encrypted(state, &mut channel.tx, outgoing, &m).await
     {
         return;
     }
@@ -175,7 +175,7 @@ pub(super) async fn session_loop<I, O>(
                     out.push(error(ErrorCode::BadMessage, MEDIA_FAILED_TEXT));
                 }
                 if mailbox.take_media() {
-                    out.extend(state.latest_media().map(ServerMessage::Media));
+                    out.extend(media_message(state));
                 }
                 if mailbox.take_weather() {
                     out.push(match state.latest_weather() {
@@ -498,6 +498,12 @@ fn slides_message(state: &AgentState) -> ServerMessage {
     ServerMessage::Slides {
         order: state.dashboard.enabled_order(),
     }
+}
+
+/// What is playing, if known, with the position it has reached by now.
+fn media_message(state: &AgentState) -> Option<ServerMessage> {
+    let media = state.latest_media()?;
+    Some(ServerMessage::Media(media.as_of(now_ms())))
 }
 
 fn panel_message(state: &AgentState) -> ServerMessage {

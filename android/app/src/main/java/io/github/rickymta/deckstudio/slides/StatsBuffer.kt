@@ -7,7 +7,7 @@ import io.github.rickymta.deckstudio.protocol.StatsPoint
 class StatsBuffer(private val capacity: Int = 720) {
     private val points = ArrayDeque<StatsPoint>(capacity)
 
-    /** Spacing of the stored points; [lastMinutes] and [addSampled] rely on it. */
+    /** Spacing of the stored points; [addSampled] relies on it. */
     var intervalMs: Long = 5000L
 
     /** Bumped on every change so views can skip redrawing when nothing changed. */
@@ -41,35 +41,10 @@ class StatsBuffer(private val capacity: Int = 720) {
         return true
     }
 
-    /** One value per point, NaN where the sensor was null. */
-    fun series(sel: (StatsPoint) -> Number?): FloatArray = toSeries(points, sel)
-
-    /** Same over the last [minutes] minutes only. */
-    fun series(minutes: Int, sel: (StatsPoint) -> Number?): FloatArray {
-        val from = points.size - countFor(minutes)
-        return FloatArray(points.size - from) { sel(points[from + it])?.toFloat() ?: Float.NaN }
-    }
-
-    /** The newest [n] minutes, copied exactly once. */
-    fun lastMinutes(n: Int): List<StatsPoint> {
-        val from = points.size - countFor(n)
-        return List(points.size - from) { points[from + it] }
-    }
-
     /** The points of the last [spanMs], counted from the newest one. */
     fun within(spanMs: Long): List<StatsPoint> {
         val from = (points.lastOrNull() ?: return emptyList()).t - spanMs
         return points.filter { it.t >= from }
-    }
-
-    private fun countFor(minutes: Int): Int =
-        (minutes.toLong() * 60_000L / intervalMs).toInt().coerceIn(0, points.size)
-
-    private fun toSeries(src: Collection<StatsPoint>, sel: (StatsPoint) -> Number?): FloatArray {
-        val out = FloatArray(src.size)
-        var i = 0
-        for (p in src) out[i++] = sel(p)?.toFloat() ?: Float.NaN
-        return out
     }
 
     companion object {

@@ -387,6 +387,25 @@ pub struct MediaTrack {
     pub art: Option<String>,
 }
 
+impl MediaMessage {
+    /// The message as it should be sent at `now_ms` (agent clock): phones count a playing
+    /// track's position on from when the message arrives, so it must not be an old reading.
+    #[must_use]
+    pub fn as_of(self, now_ms: u64) -> Self {
+        match self {
+            Self::Track(mut t) if t.playing => {
+                t.position_ms = t.position_ms.saturating_add(now_ms.saturating_sub(t.at));
+                if t.duration_ms > 0 {
+                    t.position_ms = t.position_ms.min(t.duration_ms);
+                }
+                t.at = now_ms;
+                Self::Track(t)
+            }
+            other => other,
+        }
+    }
+}
+
 /// JSON shape of [`MediaMessage`].
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(untagged)]
@@ -498,4 +517,52 @@ pub enum ErrorCode {
     PairingFailed,
     UnknownDevice,
     AuthFailed,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn track(playing: bool, position_ms: u64, duration_ms: u64, at: u64) -> MediaMessage {
+        MediaMessage::Track(MediaTrack {
+            app: "Player".into(),
+            title: "Song".into(),
+            artist: "Artist".into(),
+            album: "Album".into(),
+            playing,
+            position_ms,
+            duration_ms,
+            at,
+            art: None,
+        })
+    }
+
+    #[test]
+    fn a_playing_track_moves_on_up_to_its_end() {
+        let read = track(true, 10_000, 60_000, 1_000);
+        assert_eq!(
+            read.clone().as_of(6_000),
+            track(true, 15_000, 60_000, 6_000)
+        );
+        assert_eq!(read.as_of(900_000), track(true, 60_000, 60_000, 900_000));
+    }
+
+    #[test]
+    fn a_playing_track_of_unknown_length_has_no_end() {
+        let read = track(true, 10_000, 0, 1_000);
+        assert_eq!(read.as_of(901_000), track(true, 910_000, 0, 901_000));
+    }
+
+    #[test]
+    fn a_playing_track_never_moves_back() {
+        let read = track(true, 10_000, 60_000, 5_000);
+        assert_eq!(read.as_of(4_000), track(true, 10_000, 60_000, 4_000));
+    }
+
+    #[test]
+    fn what_is_not_playing_stays_as_it_was_read() {
+        let paused = track(false, 10_000, 60_000, 1_000);
+        assert_eq!(paused.clone().as_of(6_000), paused);
+        assert_eq!(MediaMessage::Nothing.as_of(6_000), MediaMessage::Nothing);
+    }
 }
