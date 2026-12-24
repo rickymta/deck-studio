@@ -49,6 +49,9 @@ Notes on the agent:
 
 ## Pairing and security (phase 2)
 
+- **Devices → Get the phone app** shows a link and a QR code (`http://<this computer>:<port>/app`) to download the Android
+  app straight from the agent, with the address and port really in use. Installers built by the release workflow carry the
+  APK; a development build offers the one last built with `./gradlew assembleDebug`.
 - In the desktop window choose **Add device** to show a pairing QR. On the phone tap **Scan QR to pair**,
   or paste the `deckstudio://pair?…` link into **Paste pairing link** (useful on emulators without a camera).
 - The pairing secret is valid for 120 s and works once; starting a new pairing cancels the previous one.
@@ -176,17 +179,24 @@ connected phone; **Revert** drops the unsaved changes. Every phone shows the sam
 | Memory & disks | RAM, video memory and up to 4 disks                                   | 6×3     | 3×2     | —                                                           |
 | Top processes  | Up to 10 processes                                                    | 4×3     | 3×2     | sort by CPU or memory                                       |
 | Now playing    | Cover, title, artist, progress, previous / play-pause / next          | 6×3     | 4×2     | —                                                           |
-| Button grid    | The current page of your buttons                                      | 12×6    | 2×1     | — (one per page)                                            |
+| Button grid    | One page of your buttons                                              | 12×6    | 2×1     | Which button page it starts on (one grid per page)          |
 
 A new page starts blank or from a template:
 
-| Template | Contents                                                                                 |
-| -------- | ---------------------------------------------------------------------------------------- |
-| Home     | Clock with status line, weather, Now playing, four metric tiles (CPU, GPU, RAM, network) |
-| System   | CPU, GPU and network charts, Memory & disks                                              |
-| Deck     | Full-page button grid                                                                    |
-| Planner  | Clock, weather with forecast, calendar, to-do list                                       |
-| Music    | Large Now playing, clock, CPU and network tiles                                          |
+| Template      | Contents                                                                                 |
+| ------------- | ---------------------------------------------------------------------------------------- |
+| Home          | Clock with status line, weather, Now playing, four metric tiles (CPU, GPU, RAM, network) |
+| System        | CPU, GPU and network charts, Memory & disks                                              |
+| Deck          | Full-page button grid                                                                    |
+| Planner       | Clock, weather with forecast, calendar, to-do list                                       |
+| Music         | Large Now playing, clock, CPU and network tiles                                          |
+| Office & Call | Full-page button grid showing the button page `office`                                   |
+| Dev           | Full-page button grid showing the button page `dev`                                      |
+
+A new installation starts with Home, System, Planner, Office & Call and Dev. Its deck has the button pages **Office & Call**
+(everyday shortcuts, microphone and Microsoft Teams call buttons, volume) and **Dev** (terminal, VS Code shortcuts, window
+snapping, volume) next to the home page **Main**. A phone app that does not know the `page` option yet shows the home page in
+every button grid.
 
 ### `panel.json`
 
@@ -203,14 +213,15 @@ The pages are stored in `panel.json` in the config folder, written atomically. T
 If the file breaks a rule or is not valid JSON, the desktop window reports it, the file is never overwritten and the agent
 does not start until it is fixed or deleted.
 
-When there is no `panel.json` yet, it is created from the slide order stored in `dashboard.json` (Details → System,
+When there is no `panel.json` yet, a new installation gets the pages listed above. If the slides stored in `dashboard.json` were
+arranged by the user, or `deck.json` has no `office` and `dev` pages, it is created from those slides instead (Details → System,
 Deck → Deck, Agenda → Planner, keeping which were on), with a new Home page first. The agent still sends the old `slides`
 message, so a phone app that was not updated keeps its three slides; an updated app talking to an older agent shows built-in
 System, Deck and Planner pages. The messages are described in [protocol/PROTOCOL.md](protocol/PROTOCOL.md).
 
 ### Data behind the widgets
 
-- The to-do list and the city are set in the **Planner** section. They live in `dashboard.json` next to `devices.json`,
+- The to-do list and the city are set in the **Planner** section; the city can also be set in the options of a Weather widget in **Pages**. They live in `dashboard.json` next to `devices.json`,
   written atomically; if it is corrupt the UI reports the error and the file is never overwritten. Ticking an item on a
   phone updates the desktop and the other phones.
 - Computer readings are sent once a second, only to phones on a page with a metric, chart or memory widget; the agent keeps
@@ -221,7 +232,7 @@ System, Deck and Planner pages. The messages are described in [protocol/PROTOCOL
   The three buttons press the computer's media keys, which are not supported on macOS. There is no volume slider in this
   widget; use a volume button in the Button grid.
 - Weather comes from [Open-Meteo](https://open-meteo.com) (no API key). The agent sends HTTPS requests to Open-Meteo containing the saved city's coordinates and timezone for the forecast, and the
-  name you type (plus the UI language) when you search for a city. It refreshes every 15 min and when the city changes, keeps the last data when a refresh fails, and retries after 1 min
+  name you type (once with the UI language and once with Vietnamese, so "Hà Nội" is found on an English system) when you search for a city. It refreshes every 15 min and when the city changes, keeps the last data when a refresh fails, and retries after 1 min
   (doubling up to 15 min). Units are °C and km/h; the forecast is the 5 days starting tomorrow. The widget says so when the
   data is more than 3 h old.
 - Verification: [docs/verification/2026-12-24-widget-pages.md](docs/verification/2026-12-24-widget-pages.md) (the earlier

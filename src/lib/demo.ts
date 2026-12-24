@@ -60,7 +60,7 @@ const CATALOG = [
   spec('media', 'Now playing', 'Media', [6, 3], [4, 2],
     'The current track with playback controls.'),
   spec('deck', 'Button grid', 'Controls', [12, 6], [2, 1],
-    'The current page of your buttons.'),
+    'One page of your buttons.'),
 ]
 
 type Cell = [
@@ -116,7 +116,11 @@ const TEMPLATES = [
     [8, 2, 4, 2, 'metric', metric('cpu')],
     [8, 4, 4, 2, 'metric', metric('net')],
   ]),
+  template('office', 'Office & Call', 'chat', [[0, 0, 12, 6, 'deck', { page: 'office' }]]),
+  template('dev', 'Dev', 'code', [[0, 0, 12, 6, 'deck', { page: 'dev' }]]),
 ]
+/** The pages of a new installation. */
+const DEFAULT_PAGES = ['home', 'system', 'planner', 'office', 'dev']
 
 // ---------------------------------------------------------------- buttons
 
@@ -270,6 +274,59 @@ const DECK: DeckConfig = {
           op: 'setScene',
           scene: 'Camera',
         }),
+      ],
+    },
+    {
+      id: 'office',
+      name: 'Office & Call',
+      parent: null,
+      rows: 2,
+      cols: 4,
+      buttons: [
+        button('office-copy', 0, 'Copy', 'copy', '#1F2937', { type: 'hotkey', chord: 'ctrl+c' }),
+        button('office-paste', 1, 'Paste', 'paste', '#1F2937', { type: 'hotkey', chord: 'ctrl+v' }),
+        button('office-undo', 2, 'Undo', 'undo', '#1F2937', { type: 'hotkey', chord: 'ctrl+z' }),
+        button('office-browser', 3, 'Browser', 'browser', '#1F2937', {
+          type: 'url',
+          url: 'https://www.google.com',
+        }),
+        button('office-mic', 4, 'Mic', 'mic', '#134E4A', { type: 'system', op: 'micMute' }),
+        button(
+          'office-volume',
+          5,
+          'Volume',
+          'volume',
+          '#3B1F4F',
+          { type: 'system', op: 'volume' },
+          { mode: 'slider' },
+        ),
+      ],
+    },
+    {
+      id: 'dev',
+      name: 'Dev',
+      parent: null,
+      rows: 2,
+      cols: 4,
+      buttons: [
+        button('dev-terminal', 0, 'Terminal', 'terminal', '#2A1E4A', {
+          type: 'hotkey',
+          chord: 'ctrl+grave',
+        }),
+        button('dev-build', 1, 'Build', 'run-build', '#2A1E4A', {
+          type: 'hotkey',
+          chord: 'ctrl+shift+b',
+        }),
+        button('dev-undo', 2, 'Undo', 'undo', '#1F2937', { type: 'hotkey', chord: 'ctrl+z' }),
+        button(
+          'dev-volume',
+          4,
+          'Volume',
+          'volume',
+          '#3B1F4F',
+          { type: 'system', op: 'volume' },
+          { mode: 'slider' },
+        ),
       ],
     },
   ],
@@ -584,7 +641,7 @@ export function createDemo(emit: Emit): (cmd: string, args?: unknown) => unknown
   const startedAt = Date.now()
   let panel: unknown = {
     version: 1,
-    pages: TEMPLATES.map((t) => ({ ...t, enabled: true })),
+    pages: DEFAULT_PAGES.map((id) => ({ ...TEMPLATES.find((t) => t.id === id)!, enabled: true })),
   }
   let deck = DECK
   let devices: DeviceView[] = [
@@ -644,6 +701,7 @@ export function createDemo(emit: Emit): (cmd: string, args?: unknown) => unknown
       configDir: 'C:\\Users\\demo\\AppData\\Roaming\\DeckStudio',
     }),
 
+    app_download: () => null,
     start_pairing: unavailable,
     cancel_pairing: () => null,
     list_devices: () => devices,

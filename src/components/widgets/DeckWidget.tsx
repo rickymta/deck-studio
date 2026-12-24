@@ -1,10 +1,13 @@
+import { deckPageOf } from '../../lib/deck'
+import type { Widget } from '../../lib/panel'
 import type { PreviewData } from '../../lib/preview'
 import FaceThumb from '../buttons/FaceThumb'
+import { text } from './options'
 import WidgetCard, { WidgetEmpty, WidgetLabel } from './WidgetCard'
 
-/** The home page of the button deck. */
-export default function DeckWidget({ data }: { data: PreviewData }) {
-  const page = data.deck?.pages.find((p) => p.id === data.deck?.home)
+/** The page of the button deck this grid starts on. */
+export default function DeckWidget({ widget, data }: { widget: Widget; data: PreviewData }) {
+  const page = data.deck && deckPageOf(data.deck, text(widget.options, 'page'))
   if (!page) {
     return (
       <WidgetCard>

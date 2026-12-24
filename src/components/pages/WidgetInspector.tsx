@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import type { DeckConfig } from '../../lib/deck'
 import { GRID, type Widget, type WidgetSpec } from '../../lib/panel'
 import Alert from '../Alert'
 import Button from '../ui/Button'
@@ -49,6 +50,7 @@ interface Props {
   widget: Widget
   spec: WidgetSpec
   notice: string | null
+  deck: DeckConfig | null
   onOptions: (patch: Record<string, unknown>) => void
   onMove: (x: number, y: number) => void
   onResize: (w: number, h: number) => void
@@ -61,6 +63,7 @@ export default function WidgetInspector({
   widget,
   spec,
   notice,
+  deck,
   onOptions,
   onMove,
   onResize,
@@ -71,7 +74,7 @@ export default function WidgetInspector({
   return (
     <Card title={spec.name} description={spec.description}>
       <div className="space-y-3">
-        <OptionsForm widget={widget} onChange={onOptions} />
+        <OptionsForm widget={widget} deck={deck} onChange={onOptions} />
       </div>
       <div className="mt-4 grid grid-cols-4 gap-2">
         <NumberField

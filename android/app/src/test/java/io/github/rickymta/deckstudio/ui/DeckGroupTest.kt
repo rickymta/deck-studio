@@ -115,6 +115,28 @@ class DeckGroupTest {
         }
     }
 
+    @Test fun a_layout_reaches_only_the_decks_of_its_root() {
+        val office = FakeDeck()
+        group.add(office, "office")
+        group.setLayout(layout(10))
+        assertNull(office.shown)
+        group.setLayout(layout(20).copy(pageId = "office", root = "office"))
+        assertEquals("home", a.shown!!.pageId)
+        assertEquals("office", office.shown!!.pageId)
+        // A folder opened on that slide is still for that slide.
+        group.setLayout(layout(30).copy(pageId = "sub", root = "office"))
+        assertEquals("home", b.shown!!.pageId)
+        assertEquals("sub", office.shown!!.pageId)
+        // Rebuilt views start from the last layout of their own root.
+        group.retire()
+        val again = FakeDeck()
+        val other = FakeDeck()
+        group.add(again, "office")
+        group.add(other, "dev")
+        assertEquals("sub", again.shown!!.pageId)
+        assertNull(other.shown)
+    }
+
     @Test fun state_before_any_layout_is_ignored() {
         group.applyState(State(listOf(ButtonState(id = "vol", on = true, unavailable = false))))
         val late = FakeDeck()

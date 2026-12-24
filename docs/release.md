@@ -51,7 +51,8 @@ git push origin v0.0.1
      build, không tạo release.
    - `draft`: tạo GitHub Release ở trạng thái **draft** tên `DeckStudio vX.Y.Z`. Release notes lấy từ mục
      `## vX.Y.Z` của `CHANGELOG.md`, không có thì GitHub tự sinh. Tag có dấu `-` được đánh dấu prerelease.
-   - `build` + `android` (song song): macOS Apple Silicon (`.dmg`), macOS Intel (`.dmg`), Windows x64
+   - `android`, rồi `build` (chờ APK để đóng gói kèm vào bộ cài, cho điện thoại tải thẳng từ máy tính):
+     macOS Apple Silicon (`.dmg`), macOS Intel (`.dmg`), Windows x64
      (`.msi`, `-setup.exe`), Linux x64 (`.deb`, `.rpm`, `.AppImage`, build trên Ubuntu 22.04 để glibc tương
      thích rộng) và APK Android. Hai bản macOS được tách thay vì universal vì universal biên dịch mọi crate
      hai lần trong một job.

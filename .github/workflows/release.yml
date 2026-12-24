@@ -3,7 +3,7 @@ name: Release
 # Phát hành khi đẩy tag vX.Y.Z (hoặc vX.Y.Z-beta.1) nằm trên nhánh main. Chạy lại cho tag đã có:
 # Actions > Release > Run workflow.
 # Luồng: prepare (kiểm tag + version, tag phải nằm trên main) -> test (toàn bộ CI) -> draft (tạo release
-#        DRAFT) -> build (desktop 4 nền tảng + Android, upload vào draft) -> publish (SHA256SUMS.txt,
+#        DRAFT) -> android (APK, upload vào draft) -> build (desktop 4 nền tảng, kèm APK, upload vào draft) -> publish (SHA256SUMS.txt,
 #        chuyển draft thành published). Test lỗi thì không build, không tạo release; build lỗi thì
 #        release giữ nguyên DRAFT.
 on:
@@ -130,9 +130,10 @@ jobs:
             gh release create "$TAG" --draft --verify-tag --title "DeckStudio $TAG" "${notes_args[@]}" "${flags[@]}"
           fi
 
+  # Chờ job android: APK được đóng gói vào bộ cài để điện thoại tải thẳng từ máy tính.
   build:
     name: Build (${{ matrix.label }})
-    needs: [prepare, draft]
+    needs: [prepare, draft, android]
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 90
     strategy:
@@ -221,6 +222,11 @@ jobs:
           Set-Content -Path $cfgPath -Value $cfg
           "TAURI_SIGN_CONFIG=$cfgPath" >> $env:GITHUB_ENV
 
+      - name: Get the APK to ship with the desktop app
+        run: |
+          gh release download "$TAG" --pattern "DeckStudio_${VERSION}_android.apk" --output src-tauri/deckstudio.apk --clobber
+          echo '{"bundle":{"resources":["deckstudio.apk"]}}' > src-tauri/tauri.apk.conf.json
+
       - name: Build bundles
         env:
           # Secret ký số: tất cả tuỳ chọn. Secret không có thì biến rỗng và bị unset ở dưới.
@@ -252,7 +258,7 @@ jobs:
             bundles=nsis
           fi
           echo "BUNDLES=$bundles" >> "$GITHUB_ENV"
-          args=(--target "${{ matrix.target }}" --bundles "$bundles")
+          args=(--target "${{ matrix.target }}" --bundles "$bundles" --config src-tauri/tauri.apk.conf.json)
           if [ -n "${TAURI_SIGN_CONFIG:-}" ]; then args+=(--config "$TAURI_SIGN_CONFIG"); fi
           pnpm tauri build "${args[@]}"
 

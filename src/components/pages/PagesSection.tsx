@@ -273,6 +273,7 @@ export default function PagesSection({ active, onActions }: Props) {
               widget={widget}
               spec={spec}
               notice={noticeAt('widget')}
+              deck={data.deck}
               onOptions={(patch) => editPage(setOptions(page, widget.id, patch))}
               onMove={(x, y) => move(widget.id, x, y)}
               onResize={(w, h) => resize(widget.id, w, h)}

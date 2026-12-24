@@ -104,6 +104,8 @@ pub enum Nav {
 pub struct DeviceSession {
     /// Page this session shows. Empty or unknown means `home` (resolved on first use).
     pub page_id: String,
+    /// The page the phone's slide starts on (its last `deckPage`); `None` means `home`.
+    pub root: Option<String>,
     pressed: HashSet<String>,
     /// Held chords in press order.
     held: Vec<(String, Chord)>,
@@ -224,6 +226,15 @@ impl Dispatcher {
             s.page_id.clone_from(&deck.home);
         }
         deck
+    }
+
+    /// Moves the session to the page a slide of the phone starts on; `home` when it is absent
+    /// or no longer exists.
+    pub fn show_page(&self, s: &mut DeviceSession, page_id: Option<String>) -> Nav {
+        s.page_id = page_id.clone().unwrap_or_default();
+        s.root = page_id;
+        self.sync_page(s);
+        Nav::Goto(s.page_id.clone())
     }
 
     /// Resolves the button for an event, or `None` when the event is for a page the

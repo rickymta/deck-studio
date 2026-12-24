@@ -8,6 +8,7 @@ use thiserror::Error;
 
 use crate::keys::parse_chord;
 use crate::live::{LiveSnapshot, live_view};
+use crate::presets::{Preset, SystemResolver, presets_where};
 use crate::protocol::{
     ButtonMode, ButtonState, ButtonView, FaceView, LayoutMessage, ServerMessage,
 };
@@ -802,6 +803,7 @@ impl DeckConfig {
     ) -> LayoutMessage {
         let Some(page) = self.page(page_id).or_else(|| self.page(&self.home)) else {
             return LayoutMessage {
+                root: None,
                 page_id: page_id.to_string(),
                 rows: 1,
                 cols: 1,
@@ -829,6 +831,7 @@ impl DeckConfig {
         }
         buttons.extend(page.buttons.iter().map(view));
         LayoutMessage {
+            root: None,
             page_id: page.id.clone(),
             rows: page.rows,
             cols: page.cols,
@@ -916,6 +919,7 @@ fn default_button(
     id: &str,
     slot: u16,
     label: &str,
+    icon: &str,
     bg: &str,
     mode: ButtonMode,
     action: ActionDef,
@@ -924,7 +928,7 @@ fn default_button(
         id: id.into(),
         slot,
         label: label.into(),
-        face: Face::None,
+        face: Face::Builtin { name: icon.into() },
         bg: bg.into(),
         fg: "#FFFFFF".into(),
         mode,
@@ -933,8 +937,131 @@ fn default_button(
     }
 }
 
-/// The six built-in buttons as a single 3x5 page "main", with shortcuts
-/// adapted to the OS (macOS: `meta` instead of `ctrl`, Show desktop = `f11`).
+/// Bottom row of both preset pages: (preset, label).
+const SOUND_ROW: [(&str, &str); 6] = [
+    ("system-volume", "Volume"),
+    ("volume-down", "Vol -"),
+    ("volume-up", "Vol +"),
+    ("system-mute", "Mute"),
+    ("play-pause", "Play/Pause"),
+    ("next", "Next"),
+];
+
+/// Everyday shortcuts, then a video call (Teams; the first button mutes the microphone of the
+/// computer, so it works in every app).
+const OFFICE_ROWS: [[(&str, &str); 6]; 3] = [
+    [
+        ("copy", "Copy"),
+        ("paste", "Paste"),
+        ("undo", "Undo"),
+        ("redo", "Redo"),
+        ("save", "Save"),
+        ("find", "Find"),
+    ],
+    [
+        ("screenshot", "Screenshot"),
+        ("show-desktop", "Desktop"),
+        ("switch-window", "Switch"),
+        ("open-browser", "Browser"),
+        ("open-calculator", "Calculator"),
+        ("lock-screen", "Lock"),
+    ],
+    [
+        ("system-mic-mute-office", "Mic"),
+        ("meeting-teams-mic", "Teams mic"),
+        ("meeting-teams-camera", "Camera"),
+        ("meeting-teams-share", "Share"),
+        ("meeting-teams-hand", "Raise hand"),
+        ("meeting-teams-leave", "Leave"),
+    ],
+];
+
+const DEV_ROWS: [[(&str, &str); 6]; 3] = [
+    [
+        ("dev-terminal", "Terminal"),
+        ("dev-vscode-terminal", "Code term"),
+        ("dev-search", "Search"),
+        ("dev-format", "Format"),
+        ("dev-comment", "Comment"),
+        ("dev-ai", "AI"),
+    ],
+    [
+        ("dev-run-build", "Build"),
+        ("dev-debug", "Debug"),
+        ("dev-stop", "Stop"),
+        ("dev-logs", "Output"),
+        ("save", "Save"),
+        ("undo", "Undo"),
+    ],
+    [
+        ("copy", "Copy"),
+        ("paste", "Paste"),
+        ("win-snap-left", "Snap left"),
+        ("win-snap-right", "Snap right"),
+        ("switch-window", "Switch"),
+        ("screenshot", "Screenshot"),
+    ],
+];
+
+/// A 4x6 page of buttons from the preset library, ending in [`SOUND_ROW`]. The place of a preset
+/// this OS does not have stays empty.
+fn preset_page(
+    id: &str,
+    name: &str,
+    rows: &[[(&str, &str); 6]; 3],
+    presets: &[Preset],
+) -> PageConfig {
+    let cells = rows.iter().chain(std::iter::once(&SOUND_ROW)).flatten();
+    let buttons = (0..)
+        .zip(cells)
+        .filter_map(|(slot, (preset, label))| {
+            let p = presets.iter().find(|p| p.id == *preset)?;
+            Some(ButtonDef {
+                id: format!("{id}-{preset}"),
+                slot,
+                label: (*label).into(),
+                face: p.face.clone(),
+                bg: p.bg.clone(),
+                fg: "#FFFFFF".into(),
+                mode: p.mode,
+                action: p.action.clone(),
+                state: p.state.clone(),
+            })
+        })
+        .collect();
+    PageConfig {
+        id: id.into(),
+        name: name.into(),
+        parent: None,
+        rows: 4,
+        cols: 6,
+        buttons,
+    }
+}
+
+/// Page ids of the button pages that slides of the default panel show.
+pub const OFFICE_PAGE: &str = "office";
+pub const DEV_PAGE: &str = "dev";
+
+/// The default pages "office" and "dev", for `os` and with the programs of this computer.
+pub fn preset_pages(os: TargetOs) -> [PageConfig; 2] {
+    let presets = presets_where(os, &SystemResolver, |id| {
+        OFFICE_ROWS
+            .iter()
+            .chain(&DEV_ROWS)
+            .chain(std::iter::once(&SOUND_ROW))
+            .flatten()
+            .any(|(preset, _)| *preset == id)
+    });
+    [
+        preset_page(OFFICE_PAGE, "Office & Call", &OFFICE_ROWS, &presets),
+        preset_page(DEV_PAGE, "Dev", &DEV_ROWS, &presets),
+    ]
+}
+
+/// The home page "main" with six buttons on a 3x5 grid, each with an icon of the built-in set
+/// and shortcuts adapted to the OS (macOS: `meta` instead of `ctrl`, Show desktop = `f11`),
+/// followed by [`preset_pages`].
 pub fn default_deck(os: TargetOs) -> DeckConfig {
     use ButtonMode::{Hold, Tap};
     let hk = |chord: &str| ActionDef::Hotkey {
@@ -945,20 +1072,21 @@ pub fn default_deck(os: TargetOs) -> DeckConfig {
     DeckConfig {
         version: 1,
         home: "main".into(),
-        pages: vec![PageConfig {
+        pages: std::iter::once(PageConfig {
             id: "main".into(),
             name: "Main".into(),
             parent: None,
             rows: 3,
             cols: 5,
             buttons: vec![
-                default_button("copy", 0, "Copy", "#1F2937", Tap, primary("c")),
-                default_button("paste", 1, "Paste", "#1F2937", Tap, primary("v")),
-                default_button("undo", 2, "Undo", "#1F2937", Tap, primary("z")),
+                default_button("copy", 0, "Copy", "copy", "#1F2937", Tap, primary("c")),
+                default_button("paste", 1, "Paste", "paste", "#1F2937", Tap, primary("v")),
+                default_button("undo", 2, "Undo", "undo", "#1F2937", Tap, primary("z")),
                 default_button(
                     "desktop",
                     3,
                     "Desktop",
+                    "desktop",
                     "#1E3A8A",
                     Tap,
                     hk(if mac { "f11" } else { "meta+d" }),
@@ -967,14 +1095,17 @@ pub fn default_deck(os: TargetOs) -> DeckConfig {
                     "hello",
                     4,
                     "Hello",
+                    "chat",
                     "#065F46",
                     Tap,
                     ActionDef::Text {
                         text: "Xin chào từ DeckStudio".into(),
                     },
                 ),
-                default_button("ptt", 5, "Talk", "#B91C1C", Hold, hk("f13")),
+                default_button("ptt", 5, "Talk", "push-to-talk", "#B91C1C", Hold, hk("f13")),
             ],
-        }],
+        })
+        .chain(preset_pages(os))
+        .collect(),
     }
 }

@@ -18,7 +18,7 @@ class FixturesTest {
         val files = dir.listFiles { f -> f.name.endsWith(".json") }!!.sortedBy { it.name }
         assertTrue("crypto.vectors.json" in files.map { it.name })
         assertTrue("alerts.cases.json" in files.map { it.name })
-        assertEquals(35, files.size)
+        assertEquals(36, files.size)
         for (f in files) {
             if (f.name == "crypto.vectors.json" || f.name == "alerts.cases.json") continue // not messages; see SessionCryptoTest, AlertRulesTest
             val text = f.readText()

@@ -7,7 +7,9 @@ import {
   zoneWithTz,
   type Zone,
 } from '../../lib/pagesEdit'
+import { deckPageChoices, type DeckConfig } from '../../lib/deck'
 import type { Widget } from '../../lib/panel'
+import PlacePicker from '../PlacePicker'
 import Button from '../ui/Button'
 import Field, { inputClass } from '../ui/Field'
 import Icon from '../ui/Icon'
@@ -143,9 +145,12 @@ const WEEK_STARTS: SelectOption[] = [
 /** The options of a widget's type; the defaults are those of the agent. */
 export default function OptionsForm({
   widget,
+  deck,
   onChange,
 }: {
   widget: Widget
+  /** The saved buttons; null until they are loaded. */
+  deck: DeckConfig | null
   onChange: (patch: Record<string, unknown>) => void
 }) {
   const form = { options: widget.options, onChange }
@@ -179,7 +184,18 @@ export default function OptionsForm({
     case 'calendar':
       return <Choice {...form} name="weekStart" label="Week starts on" choices={WEEK_STARTS} />
     case 'weather':
-      return <Flag {...form} name="forecast" label="Forecast" fallback={true} />
+      return (
+        <>
+          <div>
+            <h3 className="mb-1 text-xs uppercase tracking-wide text-muted">City</h3>
+            <PlacePicker />
+            <p className="mt-2 text-xs text-muted">
+              Used by every weather widget. Saved right away.
+            </p>
+          </div>
+          <Flag {...form} name="forecast" label="Forecast" fallback={true} />
+        </>
+      )
     case 'todo':
       return <Flag {...form} name="showDone" label="Show finished to-dos" fallback={true} />
     case 'note':
@@ -197,6 +213,24 @@ export default function OptionsForm({
           </Field>
         </>
       )
+    case 'deck': {
+      const page = text(widget.options, 'page')
+      return (
+        <>
+          <Field label="Buttons">
+            <Select
+              className="w-full"
+              value={page}
+              options={deckPageChoices(deck, page)}
+              onChange={(value) => onChange({ page: value })}
+            />
+          </Field>
+          <p className="text-xs text-muted">
+            Edit the buttons of each page in the Buttons section.
+          </p>
+        </>
+      )
+    }
     case 'metric':
       return (
         <>

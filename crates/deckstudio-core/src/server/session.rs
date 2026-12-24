@@ -138,7 +138,8 @@ pub(super) async fn session_loop<I, O>(
                         msg @ (ClientMessage::Press { .. }
                         | ClientMessage::Release { .. }
                         | ClientMessage::Cancel { .. }
-                        | ClientMessage::SetLevel { .. }),
+                        | ClientMessage::SetLevel { .. }
+                        | ClientMessage::DeckPage { .. }),
                     ) => {
                         // Stamp now, on arrival: a `confirm` hold is timed by when the
                         // messages came in, not by when a busy session gets to them.
@@ -306,7 +307,8 @@ fn layout_message(
     let deck = state.dispatcher.sync_page(session);
     let icons = &state.icons;
     let live = state.hub.snapshot();
-    let layout = deck.to_layout(&session.page_id, &|face| icon_hash(icons, face), &live);
+    let mut layout = deck.to_layout(&session.page_id, &|face| icon_hash(icons, face), &live);
+    layout.root.clone_from(&session.root);
     *shown = live;
     session.page_id.clone_from(&layout.page_id);
     ServerMessage::Layout(layout)
@@ -377,7 +379,7 @@ impl Drop for SessionGuard {
 /// An action in flight: resolves with the session state and the action's outcome.
 type Flight = tokio::sync::oneshot::Receiver<(SessionGuard, Outcome)>;
 
-/// Starts a press/release/cancel/setLevel on the blocking pool (actions may start programs or open
+/// Starts a press/release/cancel/setLevel/deckPage on the blocking pool (actions may start programs or open
 /// the audio device). The session state travels with it until [`finish_input`].
 fn start_input(
     state: &AgentState,
@@ -490,6 +492,7 @@ fn run_input(
         } => dispatcher
             .set_level(s, page_id.as_deref(), &button_id, value)
             .map(|()| Nav::Stay),
+        ClientMessage::DeckPage { page_id } => Ok(dispatcher.show_page(s, page_id)),
         _ => Ok(Nav::Stay),
     }
 }
@@ -535,7 +538,8 @@ fn handle_message(
         ClientMessage::Press { .. }
         | ClientMessage::Release { .. }
         | ClientMessage::Cancel { .. }
-        | ClientMessage::SetLevel { .. } => None,
+        | ClientMessage::SetLevel { .. }
+        | ClientMessage::DeckPage { .. } => None,
         ClientMessage::IconGet { hash } => Some(match state.icons.get(&hash) {
             Some(png) => ServerMessage::Icon {
                 hash,

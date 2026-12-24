@@ -10,6 +10,7 @@
 
 use std::collections::HashMap;
 use std::net::SocketAddr;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -18,7 +19,7 @@ use axum::Router;
 use axum::extract::rejection::ExtensionRejection;
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use axum::extract::{ConnectInfo, Request, State};
-use axum::http::StatusCode;
+use axum::http::{StatusCode, header};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
@@ -112,6 +113,8 @@ pub struct AgentState {
     preview_touched: Arc<Mutex<Option<u64>>>,
     agent_name: String,
     agent_version: String,
+    /// The Android app offered at [`APP_PATH`].
+    apk: Option<Arc<Path>>,
     hello_timeout: Duration,
     idle_timeout: Duration,
     connected: Arc<AtomicUsize>,
@@ -165,6 +168,7 @@ impl AgentState {
             preview_touched: Arc::new(Mutex::new(None)),
             agent_name,
             agent_version,
+            apk: None,
             hello_timeout: DEFAULT_HELLO_TIMEOUT,
             idle_timeout: DEFAULT_IDLE_TIMEOUT,
             connected: Arc::new(AtomicUsize::new(0)),
@@ -184,6 +188,18 @@ impl AgentState {
             .ok_or("with_actions called after the state was cloned")?;
         d.install(actions);
         Ok(self)
+    }
+
+    /// Offers the Android app in this file at [`APP_PATH`]. The file may appear later.
+    #[must_use]
+    pub fn with_apk(mut self, apk: Option<PathBuf>) -> Self {
+        self.apk = apk.map(Into::into);
+        self
+    }
+
+    /// Whether a phone can download the app from this agent right now.
+    pub fn has_apk(&self) -> bool {
+        self.apk.as_ref().is_some_and(|p| p.is_file())
     }
 
     /// How long each handshake step may wait for the phone's message. Default 5 s.
@@ -332,9 +348,13 @@ pub async fn bind(addr: SocketAddr) -> Result<TcpListener, BindError> {
     })
 }
 
+/// Where a phone's browser downloads the Android app.
+pub const APP_PATH: &str = "/app";
+
 pub fn router(state: AgentState) -> Router {
     Router::new()
         .route("/ws", get(ws_handler))
+        .route(APP_PATH, get(app_handler))
         .layer(middleware::from_fn(lan_only))
         .with_state(state)
 }
@@ -366,6 +386,36 @@ async fn lan_only(
             tracing::warn!("refused connection: peer address unknown");
             StatusCode::FORBIDDEN.into_response()
         }
+    }
+}
+
+/// The Android app as a download. It is the same public file for everyone and holds no
+/// secret, so it needs no pairing; [`lan_only`] still applies.
+async fn app_handler(State(state): State<AgentState>) -> Response {
+    let Some(path) = state.apk.clone() else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    match tokio::task::spawn_blocking(move || std::fs::read(path)).await {
+        Ok(Ok(apk)) => {
+            let name = format!(
+                "attachment; filename=\"DeckStudio_{}.apk\"",
+                state.agent_version
+            );
+            let headers = [
+                (
+                    header::CONTENT_TYPE,
+                    "application/vnd.android.package-archive".to_owned(),
+                ),
+                (header::CONTENT_DISPOSITION, name),
+                (header::CACHE_CONTROL, "no-store".to_owned()),
+            ];
+            (headers, apk).into_response()
+        }
+        Ok(Err(e)) => {
+            tracing::warn!("cannot read the phone app: {e}");
+            StatusCode::NOT_FOUND.into_response()
+        }
+        Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
     }
 }
 
