@@ -8,6 +8,7 @@ use serde_json::{Map, Value};
 use thiserror::Error;
 
 use crate::dashboard::{SlideSetting, is_valid_date, is_valid_hhmm};
+use crate::deck::{DEV_PAGE, DeckConfig, OFFICE_PAGE};
 use crate::protocol::{PanelMessage, PanelPageView, SlideId};
 
 pub const GRID_COLS: u8 = 12;
@@ -27,6 +28,7 @@ const MAX_ZONE_LABEL_CHARS: usize = 20;
 const MAX_ZONE_ID_CHARS: usize = 64;
 const MAX_TITLE_CHARS: usize = 40;
 const MAX_NOTE_CHARS: usize = 500;
+const MAX_DECK_PAGE_CHARS: usize = 64;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -123,7 +125,12 @@ pub enum WidgetKind {
         sort: ProcSort,
     },
     Media {},
-    Deck {},
+    Deck {
+        /// The page of the deck this grid starts on; empty means its home page. A page that does
+        /// not exist (any more) is allowed and shows the home page.
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        page: String,
+    },
 }
 
 fn on() -> bool {
@@ -306,7 +313,7 @@ const CATALOG: [WidgetSpec; 14] = [
     spec("media", "Now playing", "Media", (6, 3), (4, 2),
         "The current track with playback controls."),
     spec("deck", "Button grid", "Controls", (12, 6), (2, 1),
-        "The current page of your buttons."),
+        "One page of your buttons."),
 ];
 
 /// Every widget type, in the order they are offered.
@@ -339,7 +346,7 @@ impl WidgetKind {
             Self::Memory {} => "memory",
             Self::Processes { .. } => "processes",
             Self::Media {} => "media",
-            Self::Deck {} => "deck",
+            Self::Deck { .. } => "deck",
         }
     }
 }
@@ -369,6 +376,7 @@ pub fn templates() -> Vec<PageTemplate> {
         chart: true,
     };
     let chart = |source| K::Chart { source };
+    let deck = |page: &str| vec![(0, 0, 12, 6, K::Deck { page: page.into() })];
     vec![
         template(
             "home",
@@ -395,7 +403,7 @@ pub fn templates() -> Vec<PageTemplate> {
                 (6, 3, 6, 3, chart(ChartSource::Net)),
             ],
         ),
-        template("deck", "Deck", "grid", vec![(0, 0, 12, 6, K::Deck {})]),
+        template("deck", "Deck", "grid", deck("")),
         template(
             "planner",
             "Planner",
@@ -426,6 +434,8 @@ pub fn templates() -> Vec<PageTemplate> {
                 (8, 4, 4, 2, metric(MetricSource::Net)),
             ],
         ),
+        template("office", "Office & Call", "chat", deck(OFFICE_PAGE)),
+        template("dev", "Dev", "code", deck(DEV_PAGE)),
     ]
 }
 
@@ -493,19 +503,50 @@ pub fn page_from_template(id: &str, taken: &HashSet<String>) -> Option<PanelPage
     })
 }
 
-/// First-run panel: Home (enabled) first, then one page per stored slide in
-/// order, keeping its flag.
+/// The panel of a new installation.
+pub fn default_panel() -> PanelConfig {
+    panel_of(["home", "system", "planner", "office", "dev"].map(|t| (t, true)))
+}
+
+/// The panel to start with when there is no `panel.json`: [`default_panel`], or the pages of the
+/// old slides ([`panel_from_slides`]) for someone who had arranged those, or whose deck has no
+/// pages for the default panel's button grids.
+pub fn first_run_panel(slides: &[SlideSetting], deck: &DeckConfig) -> PanelConfig {
+    let untouched = slides.iter().all(|s| s.enabled)
+        && slides
+            .iter()
+            .map(|s| s.id)
+            .eq([SlideId::Details, SlideId::Deck, SlideId::Agenda]);
+    if untouched
+        && [OFFICE_PAGE, DEV_PAGE]
+            .iter()
+            .all(|p| deck.page(p).is_some())
+    {
+        default_panel()
+    } else {
+        panel_from_slides(slides)
+    }
+}
+
+/// Home (enabled) first, then one page per stored slide in order, keeping its flag.
 pub fn panel_from_slides(slides: &[SlideSetting]) -> PanelConfig {
-    let wanted = std::iter::once(("home", true)).chain(slides.iter().map(|s| {
-        let template = match s.id {
-            SlideId::Details => "system",
-            SlideId::Deck => "deck",
-            SlideId::Agenda => "planner",
-        };
-        (template, s.enabled)
-    }));
+    panel_of(
+        std::iter::once(("home", true)).chain(slides.iter().map(|s| {
+            let template = match s.id {
+                SlideId::Details => "system",
+                SlideId::Deck => "deck",
+                SlideId::Agenda => "planner",
+            };
+            (template, s.enabled)
+        })),
+    )
+}
+
+/// One page per (template, enabled), in order.
+fn panel_of(wanted: impl IntoIterator<Item = (&'static str, bool)>) -> PanelConfig {
     let mut taken = HashSet::new();
     let pages = wanted
+        .into_iter()
         .filter_map(|(template, enabled)| {
             let mut page = page_from_template(template, &taken)?;
             page.enabled = enabled;
@@ -579,6 +620,8 @@ pub enum PanelError {
     NoteTitleTooLong { page: String, widget: String },
     #[error("page `{page}`: widget `{widget}`: note text is over 500 characters")]
     NoteTextTooLong { page: String, widget: String },
+    #[error("page `{page}`: widget `{widget}`: button page id is over 64 characters")]
+    DeckPageTooLong { page: String, widget: String },
 }
 
 impl PanelConfig {
@@ -660,7 +703,8 @@ fn validate_page<'a>(
         }
         validate_rect(&page.id, widget)?;
         validate_options(&page.id, widget)?;
-        if matches!(widget.kind, WidgetKind::Deck {}) && std::mem::replace(&mut has_deck, true) {
+        if matches!(widget.kind, WidgetKind::Deck { .. }) && std::mem::replace(&mut has_deck, true)
+        {
             return Err(PanelError::SecondDeck {
                 page: page_id,
                 widget: widget_id,
@@ -736,6 +780,9 @@ fn validate_options(page: &str, widget: &Widget) -> Result<(), PanelError> {
             if longer(text, MAX_NOTE_CHARS) {
                 return Err(PanelError::NoteTextTooLong { page, widget: id });
             }
+        }
+        WidgetKind::Deck { page: deck_page } if longer(deck_page, MAX_DECK_PAGE_CHARS) => {
+            return Err(PanelError::DeckPageTooLong { page, widget: id });
         }
         _ => {}
     }

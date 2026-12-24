@@ -1,6 +1,7 @@
 use std::collections::HashSet;
 
 use deckstudio_core::dashboard::SlideSetting;
+use deckstudio_core::deck::{TargetOs, default_deck};
 use deckstudio_core::panel::*;
 use deckstudio_core::protocol::SlideId;
 use serde_json::json;
@@ -127,7 +128,9 @@ fn every_template_validates_as_a_page() {
             ("system", "System"),
             ("deck", "Deck"),
             ("planner", "Planner"),
-            ("music", "Music")
+            ("music", "Music"),
+            ("office", "Office & Call"),
+            ("dev", "Dev")
         ]
     );
     for t in all {
@@ -472,7 +475,7 @@ fn page_name_icon_and_widget_count_are_checked() {
 
 #[test]
 fn second_deck_widget_on_a_page_is_rejected() {
-    let deck = |id: &str, x| widget(id, x, 0, 2, 1, WidgetKind::Deck {});
+    let deck = |id: &str, x| widget(id, x, 0, 2, 1, deck_of(""));
     assert_eq!(
         check(vec![deck("a", 0), deck("b", 2)]),
         Err(PanelError::SecondDeck {
@@ -581,6 +584,66 @@ fn note_length_limits() {
             page: "p".into(),
             widget: "w".into()
         })
+    );
+}
+
+fn deck_of(page: &str) -> WidgetKind {
+    WidgetKind::Deck { page: page.into() }
+}
+
+#[test]
+fn deck_widget_page_is_optional_on_the_wire() {
+    assert_eq!(
+        serde_json::to_value(widget("w", 0, 0, 2, 1, deck_of(""))).unwrap()["options"],
+        json!({})
+    );
+    let office = widget("w", 0, 0, 2, 1, deck_of("office"));
+    let wire = serde_json::to_value(&office).unwrap();
+    assert_eq!(wire["options"], json!({"page":"office"}));
+    assert_eq!(serde_json::from_value::<Widget>(wire).unwrap(), office);
+    assert_eq!(check(vec![office]), Ok(()));
+    assert_eq!(
+        check(vec![widget("w", 0, 0, 2, 1, deck_of(&"x".repeat(64)))]),
+        Ok(())
+    );
+    assert_eq!(
+        check(vec![widget("w", 0, 0, 2, 1, deck_of(&"x".repeat(65)))]),
+        Err(PanelError::DeckPageTooLong {
+            page: "p".into(),
+            widget: "w".into()
+        })
+    );
+}
+
+#[test]
+fn a_new_installation_starts_with_the_default_panel() {
+    let slide = |id, enabled| SlideSetting { id, enabled };
+    let untouched = [SlideId::Details, SlideId::Deck, SlideId::Agenda].map(|id| slide(id, true));
+    let deck = default_deck(TargetOs::Windows);
+    let panel = first_run_panel(&untouched, &deck);
+    assert_eq!(panel, default_panel());
+    assert_eq!(panel.validate(), Ok(()));
+    assert!(panel.pages.iter().all(|p| p.enabled));
+    let ids: Vec<_> = panel.pages.iter().map(|p| p.id.as_str()).collect();
+    assert_eq!(ids, ["home", "system", "planner", "office", "dev"]);
+    // Every button grid shows a page the default deck has.
+    for page in &panel.pages[3..] {
+        assert_eq!(page.widgets[0].kind, deck_of(&page.id));
+        assert!(deck.page(&page.id).is_some());
+    }
+
+    // Upgrades: arranged slides are kept, and a deck without the new pages gets the old one.
+    let mut arranged = untouched;
+    arranged[0].enabled = false;
+    assert_eq!(
+        first_run_panel(&arranged, &deck),
+        panel_from_slides(&arranged)
+    );
+    let mut old_deck = deck;
+    old_deck.pages.truncate(1);
+    assert_eq!(
+        first_run_panel(&untouched, &old_deck),
+        panel_from_slides(&untouched)
     );
 }
 

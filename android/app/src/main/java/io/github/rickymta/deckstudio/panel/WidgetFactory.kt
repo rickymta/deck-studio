@@ -57,7 +57,7 @@ class WidgetFactory(val data: PanelData, val actions: Actions, val icons: IconCa
         "memory" -> MemoryWidget(context, def, data)
         "processes" -> ProcessesWidget(context, def, data)
         "media" -> MediaWidget(context, def, data, actions, icons)
-        "deck" -> DeckWidget(context, actions, icons).also(decks::add)
+        "deck" -> DeckWidget(context, actions, icons).also { decks.add(it, def.options.string("page")) }
         else -> PlaceholderWidget(context, def, data)
     }
 }

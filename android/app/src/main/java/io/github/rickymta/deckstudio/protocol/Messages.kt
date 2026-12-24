@@ -85,6 +85,11 @@ data class IconGet(val hash: String) : ClientMessage
 @SerialName("setLevel")
 data class SetLevel(val buttonId: String, val pageId: String? = null, val value: Int) : ClientMessage
 
+/** The visible slide's button grid starts on this deck page; null means the home page. */
+@Serializable
+@SerialName("deckPage")
+data class DeckPage(val pageId: String? = null) : ClientMessage
+
 /** Presses a media key on the computer: "playPause" | "next" | "prev". */
 @Serializable
 @SerialName("mediaCmd")
@@ -174,6 +179,8 @@ data class Layout(
     val rows: Int,
     val cols: Int,
     val buttons: List<ButtonView>,
+    /** The page asked for with [DeckPage]: which grids this layout is for. Null: the home page. */
+    val root: String? = null,
 ) : ServerMessage
 
 @Serializable

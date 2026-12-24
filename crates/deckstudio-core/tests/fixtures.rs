@@ -31,7 +31,7 @@ fn every_fixture_round_trips() {
         assert_eq!(again, original, "{name}");
         seen += 1;
     }
-    assert_eq!(seen, 33);
+    assert_eq!(seen, 34);
 }
 
 #[test]
@@ -60,7 +60,12 @@ fn panel_fixture_holds_the_documented_pages() {
     );
     let grid = &deck.widgets[0];
     assert_eq!((grid.x, grid.y, grid.w, grid.h), (0, 0, 12, 6));
-    assert_eq!(grid.kind, WidgetKind::Deck {});
+    assert_eq!(
+        grid.kind,
+        WidgetKind::Deck {
+            page: String::new()
+        }
+    );
 }
 
 #[test]

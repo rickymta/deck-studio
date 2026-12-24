@@ -145,14 +145,20 @@ mod tests {
         // Linux cuts process names to 15 bytes.
         let is_me = |s: &ProcSample| !s.name.is_empty() && exe.starts_with(&s.name);
 
+        let burn_cpu = || {
+            let start = std::time::Instant::now();
+            while start.elapsed() < sysinfo::MINIMUM_CPU_UPDATE_INTERVAL * 2 {
+                std::hint::spin_loop();
+            }
+        };
+
         let mut source = SystemProcesses::new();
         source.sample();
-        std::thread::sleep(sysinfo::MINIMUM_CPU_UPDATE_INTERVAL * 2);
+        // Busy here too: on Linux sysinfo reports 0 for a process that had used no whole clock
+        // tick (10 ms) of CPU at the previous sample.
+        burn_cpu();
         source.sample();
-        let start = std::time::Instant::now();
-        while start.elapsed() < sysinfo::MINIMUM_CPU_UPDATE_INTERVAL * 2 {
-            std::hint::spin_loop();
-        }
+        burn_cpu();
         let third = source.sample();
 
         let me = third.iter().find(|s| is_me(s)).expect("own process listed");

@@ -6,6 +6,14 @@ export interface PairingView {
   expiresInMs: number
 }
 
+/** Where phones download the Android app from this computer. */
+export interface AppDownload {
+  /** One link per network address, the likeliest first. */
+  urls: string[]
+  /** QR code of the first link. */
+  qrSvg: string
+}
+
 export interface DeviceView {
   deviceId: string
   name: string

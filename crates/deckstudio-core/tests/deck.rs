@@ -50,6 +50,51 @@ fn goto(op: PageOp, target: &str) -> ActionDef {
 }
 
 #[test]
+fn default_deck_has_office_and_dev_pages_with_volume() {
+    let icons = tempfile::tempdir().unwrap();
+    let icons = deckstudio_core::icon_store::IconStore::open(icons.path().join("icons")).unwrap();
+    let slot = |p: &PageConfig, slot| {
+        let b = p.buttons.iter().find(|b| b.slot == slot);
+        b.map(|b| b.id.clone())
+    };
+    for os in [TargetOs::Windows, TargetOs::MacOs, TargetOs::Linux] {
+        let d = default_deck(os);
+        let ids: Vec<_> = d.pages.iter().map(|p| p.id.as_str()).collect();
+        assert_eq!(ids, ["main", OFFICE_PAGE, DEV_PAGE]);
+        for p in &d.pages[1..] {
+            assert_eq!((p.rows, p.cols, p.parent.as_deref()), (4, 6, None));
+            for b in &p.buttons {
+                let Face::Builtin { name } = &b.face else {
+                    panic!("{} has no built-in icon", b.id)
+                };
+                assert!(icons.builtin_hash(name).is_some(), "unknown icon {name}");
+                // Nothing on these pages runs a command, which would need a confirmation first.
+                assert!(!matches!(b.action, ActionDef::Command { .. }), "{}", b.id);
+            }
+        }
+    }
+    let w = default_deck(TargetOs::Windows);
+    for p in &w.pages[1..] {
+        assert_eq!(
+            p.buttons.len(),
+            24,
+            "{}: every preset exists on Windows",
+            p.id
+        );
+        assert_eq!(slot(p, 18), Some(format!("{}-system-volume", p.id)));
+        assert_eq!(p.buttons[18].mode, ButtonMode::Slider);
+    }
+    let office = w.page(OFFICE_PAGE).unwrap();
+    assert_eq!(slot(office, 12).unwrap(), "office-system-mic-mute-office");
+    assert_eq!(slot(office, 17).unwrap(), "office-meeting-teams-leave");
+    // macOS has no media keys: their places stay empty, the volume slider is there.
+    let m = default_deck(TargetOs::MacOs);
+    let dev = m.page(DEV_PAGE).unwrap();
+    assert_eq!(slot(dev, 18).unwrap(), "dev-system-volume");
+    assert_eq!(slot(dev, 19), None);
+}
+
+#[test]
 fn default_deck_is_valid_and_has_six_buttons() {
     for os in [TargetOs::Windows, TargetOs::MacOs, TargetOs::Linux] {
         let d = default_deck(os);
@@ -67,6 +112,39 @@ fn default_deck_is_valid_and_has_six_buttons() {
         hk("meta+d")
     );
     assert_eq!(w.find_button("main", "ptt").unwrap().mode, ButtonMode::Hold);
+}
+
+#[test]
+fn default_deck_buttons_use_built_in_icons() {
+    let dir = tempfile::tempdir().unwrap();
+    let icons = deckstudio_core::icon_store::IconStore::open(dir.path().join("icons")).unwrap();
+    for os in [TargetOs::Windows, TargetOs::MacOs, TargetOs::Linux] {
+        let d = default_deck(os);
+        let faces: Vec<_> = d
+            .page("main")
+            .unwrap()
+            .buttons
+            .iter()
+            .map(|b| {
+                let Face::Builtin { name } = &b.face else {
+                    panic!("{} has no built-in icon: {:?}", b.id, b.face)
+                };
+                assert!(icons.builtin_hash(name).is_some(), "unknown icon {name}");
+                (b.id.as_str(), name.as_str())
+            })
+            .collect();
+        assert_eq!(
+            faces,
+            [
+                ("copy", "copy"),
+                ("paste", "paste"),
+                ("undo", "undo"),
+                ("desktop", "desktop"),
+                ("hello", "chat"),
+                ("ptt", "push-to-talk"),
+            ]
+        );
+    }
 }
 
 #[test]

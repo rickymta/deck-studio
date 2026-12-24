@@ -186,6 +186,7 @@ mod tests {
             lat: 21.0,
             lon: 105.8,
             timezone: "Asia/Bangkok".into(),
+            population: None,
         });
         let j = serde_json::to_value(&v).unwrap();
         assert_eq!(j["admin1"], "Hà Nội");

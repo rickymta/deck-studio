@@ -3,6 +3,7 @@ import { endpoints, type ServerInfo } from '../../lib/serverInfo'
 import Alert from '../Alert'
 import DeviceList from '../DeviceList'
 import PairingPanel from '../PairingPanel'
+import PhoneAppCard from '../PhoneAppCard'
 import Card from '../ui/Card'
 
 interface Props {
@@ -18,6 +19,7 @@ export default function DevicesSection({ info, devices, failure, now, onChanged 
   const list = info ? endpoints(info) : []
   return (
     <div className="space-y-4">
+      <PhoneAppCard addresses={list.join()} />
       <PairingPanel devices={devices} />
       <Alert message={failure} />
       <DeviceList devices={devices} now={now} onChanged={onChanged} />

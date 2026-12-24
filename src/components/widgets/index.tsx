@@ -46,7 +46,7 @@ export function WidgetPreview({ widget, data }: { widget: Widget; data: PreviewD
     case 'media':
       return <MediaWidget widget={widget} data={data} />
     case 'deck':
-      return <DeckWidget data={data} />
+      return <DeckWidget widget={widget} data={data} />
     default:
       return (
         <WidgetCard>

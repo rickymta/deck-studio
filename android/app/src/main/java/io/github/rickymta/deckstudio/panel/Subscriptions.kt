@@ -2,7 +2,7 @@ package io.github.rickymta.deckstudio.panel
 
 import io.github.rickymta.deckstudio.protocol.PanelPage
 
-/** Which live streams the visible page needs from the agent. */
+/** What the visible page needs from the agent: live streams and a page of buttons. */
 object Subscriptions {
     data class Want(val stats: Boolean, val procs: Boolean)
 
@@ -18,4 +18,8 @@ object Subscriptions {
             procs = page.widgets.any { it.type == "processes" },
         )
     }
+
+    /** The deck page the button grid of [page] starts on ("" is the home page); null without a grid. */
+    fun deckPage(page: PanelPage?): String? =
+        page?.widgets?.firstOrNull { it.type == "deck" }?.options?.string("page")
 }

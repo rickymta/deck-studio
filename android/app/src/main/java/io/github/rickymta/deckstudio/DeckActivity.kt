@@ -103,6 +103,9 @@ class DeckActivity : Activity() {
 
     /** What the agent currently streams to us (our last subscribe). Main thread. */
     private var subscribed = Subscriptions.NONE
+
+    /** The deck page last asked for on this connection; a session starts on the home page (""). */
+    private var deckPage = ""
     private lateinit var latency: TextView
     private lateinit var overlay: View
     private lateinit var overlayText: TextView
@@ -469,14 +472,20 @@ class DeckActivity : Activity() {
         data.changed(PanelData.Kind.WEATHER)
     }
 
-    /** Subscribes to what the visible page needs, only when that differs from the last subscribe. */
+    /** Asks for what the visible page needs, only when that differs from what was asked last. */
     private fun syncSubscription() {
         val c = conn ?: return
         if (!welcomed) return
-        val want = Subscriptions.want(pages.firstOrNull { it.id == pager.current() }, paused)
+        val page = pages.firstOrNull { it.id == pager.current() }
+        val want = Subscriptions.want(page, paused)
         if (want != subscribed) {
             subscribed = want
             c.subscribe(want.stats, want.procs)
+        }
+        val root = Subscriptions.deckPage(page)
+        if (root != null && root != deckPage) {
+            deckPage = root
+            c.deckPage(root.ifEmpty { null })
         }
     }
 
@@ -545,6 +554,7 @@ class DeckActivity : Activity() {
         alertsThisConnection = false
         icons.activate() // the encrypted session is up: icon requests may go out
         subscribed = Subscriptions.NONE // a fresh session starts unsubscribed
+        deckPage = "" // and on the home page
         syncSubscription()
         policy.onConnected()
         overlay.visibility = View.GONE

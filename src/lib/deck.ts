@@ -220,6 +220,7 @@ const NAMED_KEYS = new Set([
   'left',
   'right',
   'home',
+  'grave',
   'end',
   'pageup',
   'pagedown',
@@ -1019,4 +1020,28 @@ export function updateButtonById(
   const b = findPage(d, pageId)?.buttons.find((x) => x.id === buttonId)
   if (!b) return d
   return updateButton(d, pageId, b.slot, typeof patch === 'function' ? patch(b) : patch)
+}
+
+/** A request to open a page of the deck in the button editor, on one of its slots if given. */
+export interface DeckTarget {
+  pageId: string
+  slot: number | null
+}
+
+/** The page a button grid shows for its `page` option: the home page when empty or gone. */
+export const deckPageOf = (deck: DeckConfig, id: string) =>
+  deck.pages.find((p) => p.id === id) ?? deck.pages.find((p) => p.id === deck.home)
+
+/** Choices for the `page` option of a button grid; `current` stays listed when it is gone. */
+export function deckPageChoices(deck: DeckConfig | null, current: string) {
+  const pages = deck?.pages ?? []
+  const home = pages.find((p) => p.id === deck?.home)
+  const choices = [
+    { value: '', label: home ? `Home page (${home.name})` : 'Home page' },
+    ...pages.filter((p) => p !== home).map((p) => ({ value: p.id, label: p.name })),
+  ]
+  if (deck && current === deck.home) choices[0].value = current
+  else if (!choices.some((c) => c.value === current))
+    choices.push({ value: current, label: deck ? `${current} (missing)` : current })
+  return choices
 }

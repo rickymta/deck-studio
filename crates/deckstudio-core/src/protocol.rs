@@ -83,6 +83,12 @@ pub enum ClientMessage {
         page_id: Option<String>,
         value: u8,
     },
+    /// The phone shows a slide whose button grid starts on this page of the deck; absent or
+    /// unknown means `home`. Answered with a `layout` that carries the same `root`.
+    DeckPage {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        page_id: Option<String>,
+    },
     /// Phone battery level (encrypted phase only); `pct > 100` is a bad message.
     Battery {
         pct: u8,
@@ -175,6 +181,10 @@ pub struct PanelPageView {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LayoutMessage {
+    /// The page the phone last asked for with `deckPage`; absent for `home`. It says which
+    /// button grids this layout is for, also while a folder below that page is shown.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub root: Option<String>,
     pub page_id: String,
     pub rows: u8,
     pub cols: u8,

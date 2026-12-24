@@ -20,7 +20,7 @@ use deckstudio_core::protocol::{
     NetStats, PanelMessage, ProcEntry, ProcsMessage, RamStats, ServerMessage, SlideId, StatsPoint,
     StatsSnapshot, WeatherDay, WeatherMessage, WeatherNow, WeatherPlace,
 };
-use deckstudio_core::server::{AgentEvent, AgentState, BindError, bind, router, serve};
+use deckstudio_core::server::{APP_PATH, AgentEvent, AgentState, BindError, bind, router, serve};
 use deckstudio_sound::SoundPlayer;
 use futures_util::SinkExt;
 use tokio_tungstenite::tungstenite::Message;
@@ -1053,6 +1053,53 @@ async fn non_lan_peer_gets_403_before_upgrade() {
     assert_ne!(response.status(), StatusCode::FORBIDDEN);
 }
 
+#[tokio::test]
+async fn the_phone_app_is_offered_on_the_lan_only() {
+    use axum::body::{Body, to_bytes};
+    use axum::extract::connect_info::MockConnectInfo;
+    use axum::http::{Request, StatusCode};
+    use tower::ServiceExt;
+
+    let h = start().await;
+    let get = async |state: &AgentState, peer: &str| {
+        router(state.clone())
+            .layer(MockConnectInfo(peer.parse::<SocketAddr>().unwrap()))
+            .oneshot(
+                Request::builder()
+                    .uri(APP_PATH)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap()
+    };
+    let lan = "192.168.1.9:5555";
+    assert!(!h.state.has_apk());
+    assert_eq!(get(&h.state, lan).await.status(), StatusCode::NOT_FOUND);
+
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("app.apk");
+    let state = h.state.clone().with_apk(Some(file.clone()));
+    // Not built yet, then there.
+    assert!(!state.has_apk());
+    assert_eq!(get(&state, lan).await.status(), StatusCode::NOT_FOUND);
+    std::fs::write(&file, b"PK-apk").unwrap();
+    assert!(state.has_apk());
+    let response = get(&state, lan).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(
+        response.headers()["content-type"],
+        "application/vnd.android.package-archive"
+    );
+    let disposition = response.headers()["content-disposition"].to_str().unwrap();
+    assert!(disposition.contains("DeckStudio_") && disposition.contains(".apk"));
+    let body = to_bytes(response.into_body(), 1024).await.unwrap();
+    assert_eq!(&body[..], b"PK-apk");
+
+    let refused = get(&state, "8.8.8.8:5555").await;
+    assert_eq!(refused.status(), StatusCode::FORBIDDEN);
+}
+
 // ---- Task 6: pushes -------------------------------------------------------------------
 
 const QUIET: Duration = Duration::from_millis(150);
@@ -1799,6 +1846,42 @@ async fn layout_change_releases_held_keys() {
     s.send(&release_on("main", "ptt")).await;
     barrier(&mut s).await;
     assert_eq!(h.backend.events().len(), 4);
+}
+
+#[tokio::test]
+async fn deck_page_shows_the_page_of_a_slide() {
+    let h = start_sample(Rig::new()).await;
+    let (_, mut s) = h.login("dev1").await;
+    let to = |page: Option<&str>| ClientMessage::DeckPage {
+        page_id: page.map(Into::into),
+    };
+    // A key held on the page that goes away is released before the new layout.
+    s.send(&press_on("main", "ptt")).await;
+    s.send(&to(Some("sub"))).await;
+    let layout = expect_layout(&mut s).await;
+    assert_eq!(
+        (layout.root.as_deref(), layout.page_id.as_str()),
+        (Some("sub"), "sub")
+    );
+    assert_eq!(h.backend.events(), ptt_down_up());
+    // Its buttons work, and moving to another page keeps saying which slide it is for.
+    s.send(&press_on("sub", "__back")).await;
+    s.send(&release_on("sub", "__back")).await;
+    let layout = expect_layout(&mut s).await;
+    assert_eq!(
+        (layout.root.as_deref(), layout.page_id.as_str()),
+        (Some("sub"), "main")
+    );
+    // A page that does not exist shows home; no page means home.
+    s.send(&to(Some("gone"))).await;
+    let layout = expect_layout(&mut s).await;
+    assert_eq!(
+        (layout.root.as_deref(), layout.page_id.as_str()),
+        (Some("gone"), "main")
+    );
+    s.send(&to(None)).await;
+    let layout = expect_layout(&mut s).await;
+    assert_eq!((layout.root, layout.page_id.as_str()), (None, "main"));
 }
 
 #[tokio::test]

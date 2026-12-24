@@ -1,6 +1,7 @@
 use deckstudio_core::dashboard::SavedPlace;
 use deckstudio_weather::{
-    Backoff, build_client, forecast_url, geocode_url, parse_forecast, parse_geocode,
+    Backoff, PlaceCandidate, build_client, forecast_url, geocode_url, merge_places, parse_forecast,
+    parse_geocode,
 };
 use std::time::Duration;
 
@@ -54,6 +55,43 @@ fn parse_geocode_maps_results() {
     assert_eq!(r[0].admin1.as_deref(), Some("Hà Nội"));
     assert_eq!(r[0].timezone, "Asia/Bangkok");
     assert_eq!(r[1].admin1, None);
+}
+
+fn candidate(name: &str, lat: f64, population: Option<u64>) -> PlaceCandidate {
+    PlaceCandidate {
+        name: name.into(),
+        country: "Vietnam".into(),
+        admin1: None,
+        lat,
+        lon: 106.0,
+        timezone: "Asia/Bangkok".into(),
+        population,
+    }
+}
+
+#[test]
+fn merge_places_puts_the_larger_best_match_first_without_repeats() {
+    // What Open-Meteo returns for "Hà Nội" in English and in Vietnamese.
+    let village = candidate("Hà Nội", 20.47, None);
+    let capital = candidate("Hà Nội", 21.02, Some(8_053_663));
+    assert_eq!(
+        merge_places(
+            vec![village.clone()],
+            vec![capital.clone(), village.clone()]
+        ),
+        [capital, village]
+    );
+}
+
+#[test]
+fn merge_places_keeps_the_ui_language_on_a_tie_and_when_the_other_is_empty() {
+    let en = candidate("Da Nang", 16.07, Some(988_561));
+    let vi = candidate("Đà Nẵng", 16.07, Some(988_561));
+    assert_eq!(merge_places(vec![en.clone()], vec![vi.clone()]), [en]);
+    let only_vi = vec![vi];
+    assert_eq!(merge_places(vec![], only_vi.clone()), only_vi);
+    assert_eq!(merge_places(only_vi.clone(), vec![]), only_vi);
+    assert!(merge_places(vec![], vec![]).is_empty());
 }
 
 #[test]
@@ -131,6 +169,18 @@ async fn live_search_hanoi() {
         .unwrap();
     assert!(!r.is_empty());
     println!("{r:?}");
+}
+
+#[tokio::test]
+#[ignore = "calls the live Open-Meteo API"]
+async fn live_search_finds_vietnamese_names_on_an_english_system() {
+    let client = build_client().unwrap();
+    for (query, lat) in [("Hà Nội", 21.0), ("Ha Noi", 21.0), ("Hồ Chí Minh", 10.8)] {
+        let r = deckstudio_weather::search_places(&client, query, "en-US")
+            .await
+            .unwrap();
+        assert!((r[0].lat - lat).abs() < 0.2, "{query}: {r:?}");
+    }
 }
 
 #[tokio::test]

@@ -1,6 +1,7 @@
 //! DeckStudio desktop shell: runs the agent server and exposes its status to the UI.
 
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -19,7 +20,7 @@ use deckstudio_core::live::LiveHub;
 use deckstudio_core::obs::{ObsClient, keep_watched_in_sync, watched_from};
 use deckstudio_core::obs_settings::{ObsSettings, ObsSettingsStore, SecretStore};
 use deckstudio_core::pairing::PairingManager;
-use deckstudio_core::panel::panel_from_slides;
+use deckstudio_core::panel::first_run_panel;
 use deckstudio_core::panel_store::PanelStore;
 use deckstudio_core::runner::{BrightnessControl, ProcessRunner, SystemBrightness, SystemPower};
 use deckstudio_core::server::{AgentState, bind, serve};
@@ -138,6 +139,18 @@ fn begin_shutdown(app: &tauri::AppHandle) {
     });
 }
 
+/// The Android app to offer to phones: the one shipped with the installer (see release.yml), or
+/// in a development build the APK last built from this checkout.
+fn apk_file(app: &tauri::AppHandle) -> Option<PathBuf> {
+    if cfg!(debug_assertions) {
+        let built = "../android/app/build/outputs/apk/debug/app-debug.apk";
+        return Some(Path::new(env!("CARGO_MANIFEST_DIR")).join(built));
+    }
+    app.path()
+        .resolve("deckstudio.apk", tauri::path::BaseDirectory::Resource)
+        .ok()
+}
+
 fn port_from_env() -> u16 {
     std::env::var("DECKSTUDIO_PORT")
         .ok()
@@ -205,10 +218,10 @@ fn start_server(port: u16, app_handle: &tauri::AppHandle) -> Result<Started, Str
         DeckStore::load_or_create(config_dir.join("deck.json"))
             .map_err(|e| deck_cmd::deck_load_message(&e))?,
     );
-    // Same for panel.json; the first run builds its pages from the stored slides.
+    // Same for panel.json; the first run picks its pages from the stored slides and the deck.
     let panel = Arc::new(
         PanelStore::load_or_create(config_dir.join("panel.json"), || {
-            panel_from_slides(&dashboard.slides())
+            first_run_panel(&dashboard.slides(), &deck.get())
         })
         .map_err(|e| panel_load_message(&e))?,
     );
@@ -302,7 +315,8 @@ fn start_server(port: u16, app_handle: &tauri::AppHandle) -> Result<Started, Str
         name.clone(),
         env!("CARGO_PKG_VERSION").to_string(),
     )
-    .with_actions(actions.clone())?;
+    .with_actions(actions.clone())?
+    .with_apk(apk_file(app_handle));
     let serving = state.clone();
     tauri::async_runtime::spawn(async move {
         if let Err(e) = serve(listener, serving).await {
@@ -570,6 +584,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             server_info,
+            pairing_cmd::app_download,
             pairing_cmd::start_pairing,
             pairing_cmd::cancel_pairing,
             pairing_cmd::list_devices,

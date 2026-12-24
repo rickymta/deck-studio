@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
-import { canonical } from '../../lib/deck'
+import { canonical, deckPageOf, type DeckTarget } from '../../lib/deck'
 import type { SectionActions } from '../../lib/dirty'
 import {
   LAST_SHOWN,
@@ -49,10 +49,12 @@ interface Notice {
 interface Props {
   active: boolean
   onActions: (actions: SectionActions) => void
+  /** Opens the button editor. */
+  onEditButtons: (target: DeckTarget) => void
 }
 
 /** The page editor: works on a copy of the panel until it is saved. */
-export default function PagesSection({ active, onActions }: Props) {
+export default function PagesSection({ active, onActions, onEditButtons }: Props) {
   const [specs, setSpecs] = useState<WidgetSpec[]>([])
   const [templates, setTemplates] = useState<PageTemplate[]>([])
   const [saved, setSaved] = useState<PanelConfig | null>(null)
@@ -137,6 +139,7 @@ export default function PagesSection({ active, onActions }: Props) {
   )
   const page = draft.pages[index]
   const widget = page.widgets.find((w) => w.id === widgetId)
+  const grid = page.widgets.find((w) => w.type === 'deck')
   const spec = specs.find((s) => s.type === widget?.type)
   const noticeAt = (at: Notice['at']) => (notice?.at === at ? notice.text : null)
 
@@ -161,6 +164,11 @@ export default function PagesSection({ active, onActions }: Props) {
   }
   const move = (id: string, x: number, y: number) => editPage(moveWidget(page, id, x, y, specs))
   const resize = (id: string, w: number, h: number) => editPage(resizeWidget(page, id, w, h, specs))
+  const editButtons = (id: string, slot: number | null) => {
+    const option = page.widgets.find((w) => w.id === id)?.options.page
+    const target = data.deck && deckPageOf(data.deck, typeof option === 'string' ? option : '')
+    if (target) onEditButtons({ pageId: target.id, slot })
+  }
   const remove = (id: string) => {
     editPage(removeWidget(page, id))
     setWidgetId(null)
@@ -250,6 +258,7 @@ export default function PagesSection({ active, onActions }: Props) {
               if (isLastShown(draft, page.id)) refuseLastShown()
               else setDialog('delete')
             }}
+            onEditButtons={grid ? () => editButtons(grid.id, null) : null}
           />
           <Alert message={saveError} />
           <PhoneCanvas
@@ -264,6 +273,7 @@ export default function PagesSection({ active, onActions }: Props) {
             onMove={move}
             onResize={resize}
             onRemove={remove}
+            onEditButtons={editButtons}
           />
         </div>
         <div className="lg:col-start-2 lg:row-start-2 min-[102.5rem]:row-span-2 min-[102.5rem]:row-start-1">
@@ -273,6 +283,8 @@ export default function PagesSection({ active, onActions }: Props) {
               widget={widget}
               spec={spec}
               notice={noticeAt('widget')}
+              deck={data.deck}
+              onEditButtons={() => editButtons(widget.id, null)}
               onOptions={(patch) => editPage(setOptions(page, widget.id, patch))}
               onMove={(x, y) => move(widget.id, x, y)}
               onResize={(w, h) => resize(widget.id, w, h)}
@@ -287,6 +299,9 @@ export default function PagesSection({ active, onActions }: Props) {
                 Select a widget on the phone to change it. Drag it to move it, or drag its corner to
                 resize it.
               </p>
+              {grid && (
+                <p className="mt-2 text-sm">Double-click a button on the phone to edit it.</p>
+              )}
             </Card>
           )}
         </div>

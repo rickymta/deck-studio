@@ -5,7 +5,7 @@ use std::time::Instant;
 
 use deckstudio_core::netfilter::is_lan_peer;
 use deckstudio_core::pairing::pairing_uri;
-use deckstudio_core::server::AgentEvent;
+use deckstudio_core::server::{APP_PATH, AgentEvent};
 use qrcode::QrCode;
 use qrcode::render::svg;
 use serde::Serialize;
@@ -84,6 +84,35 @@ pub fn qr_svg(data: &str) -> Result<String, String> {
         .build())
 }
 
+/// Where phones download the Android app from this computer.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AppDownload {
+    /// One link per LAN address, the likeliest first.
+    pub urls: Vec<String>,
+    /// QR code of the first link.
+    pub qr_svg: String,
+}
+
+/// The links for `addrs`, or `None` when there is no LAN address.
+pub fn app_download_view(addrs: &[Ipv4Addr], port: u16) -> Result<Option<AppDownload>, String> {
+    let Some(best) = pick_pairing_host(addrs) else {
+        return Ok(None);
+    };
+    // Link-local addresses belong to adapters without a network, so they are no alternative.
+    let others = addrs.iter().filter(|ip| {
+        **ip != best && !ip.is_loopback() && !ip.is_link_local() && is_lan_peer(IpAddr::V4(**ip))
+    });
+    let urls: Vec<String> = std::iter::once(&best)
+        .chain(others)
+        .map(|ip| format!("http://{ip}:{port}{APP_PATH}"))
+        .collect();
+    Ok(Some(AppDownload {
+        qr_svg: qr_svg(&urls[0])?,
+        urls,
+    }))
+}
+
 /// The payload of the `devices-changed` UI event.
 ///
 /// `None` for events the device list does not care about (battery reports).
@@ -105,6 +134,15 @@ pub(crate) fn running(agent: &Agent) -> Result<&deckstudio_core::server::AgentSt
             .clone()
             .unwrap_or_else(|| NOT_RUNNING.to_owned())
     })
+}
+
+/// `None` when this build carries no phone app or the computer has no LAN address.
+#[tauri::command]
+pub fn app_download(agent: State<'_, Agent>) -> Result<Option<AppDownload>, String> {
+    if !running(&agent)?.has_apk() {
+        return Ok(None);
+    }
+    app_download_view(&crate::lan_ipv4_addresses(), agent.port)
 }
 
 #[tauri::command]
@@ -213,6 +251,24 @@ mod tests {
     #[test]
     fn pick_none_when_empty() {
         assert_eq!(pick_pairing_host(&[]), None);
+    }
+
+    #[test]
+    fn app_links_use_every_lan_address_and_the_port_in_use() {
+        let addrs = [
+            ip("127.0.0.1"),
+            ip("169.254.21.224"),
+            ip("10.0.0.5"),
+            ip("8.8.8.8"),
+            ip("192.168.1.9"),
+        ];
+        let view = app_download_view(&addrs, 9001).unwrap().unwrap();
+        assert_eq!(
+            view.urls,
+            ["http://192.168.1.9:9001/app", "http://10.0.0.5:9001/app"]
+        );
+        assert_eq!(view.qr_svg, qr_svg("http://192.168.1.9:9001/app").unwrap());
+        assert_eq!(app_download_view(&addrs[..1], 9001), Ok(None));
     }
 
     #[test]

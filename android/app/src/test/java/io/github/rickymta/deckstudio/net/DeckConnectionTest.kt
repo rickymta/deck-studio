@@ -250,6 +250,10 @@ class DeckConnectionTest {
         assertTrue(conn!!.mediaCmd("playPause"))
         assertEquals(fixtureCompact("client.subscribe.json"), String(nextAgentSaw() as ByteArray))
         assertEquals(fixtureCompact("client.mediaCmd.json"), String(nextAgentSaw() as ByteArray))
+        assertTrue(conn!!.deckPage("office"))
+        assertTrue(conn!!.deckPage(null))
+        assertEquals(fixtureCompact("client.deckPage.json"), String(nextAgentSaw() as ByteArray))
+        assertEquals("""{"type":"deckPage"}""", String(nextAgentSaw() as ByteArray))
     }
 
     @Test fun cancel_subscribe_todoSet_are_encrypted_binary() {

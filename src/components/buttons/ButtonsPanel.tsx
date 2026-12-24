@@ -25,6 +25,7 @@ import {
   type ButtonDef,
   type DeckConfig,
   type DeckIssue,
+  type DeckTarget,
   type Preset,
 } from '../../lib/deck'
 import {
@@ -47,8 +48,11 @@ import Button from '../ui/Button'
 
 export default function ButtonsPanel({
   onDirtyChange,
+  target = null,
 }: {
   onDirtyChange?: (dirty: boolean) => void
+  /** The page and slot to open; every new object opens it again. */
+  target?: DeckTarget | null
 }) {
   const [deck, setDeck] = useState<DeckConfig | null>(null)
   const [baseline, setBaseline] = useState('')
@@ -68,6 +72,15 @@ export default function ButtonsPanel({
     setSlotRaw(v)
     setFocusField(null)
   }, [])
+  const [opened, setOpened] = useState<DeckTarget | null>(null)
+  if (target !== opened) {
+    setOpened(target)
+    if (target) {
+      setPageId(target.pageId)
+      setSlotRaw(target.slot)
+      setFocusField(null)
+    }
+  }
   const [, bump] = useState(0)
   const [history] = useState(() => new History())
 

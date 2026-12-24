@@ -11,6 +11,7 @@ import io.github.rickymta.deckstudio.protocol.Battery
 import io.github.rickymta.deckstudio.protocol.Cancel
 import io.github.rickymta.deckstudio.protocol.Challenge
 import io.github.rickymta.deckstudio.protocol.ClientMessage
+import io.github.rickymta.deckstudio.protocol.DeckPage
 import io.github.rickymta.deckstudio.protocol.ErrorMsg
 import io.github.rickymta.deckstudio.protocol.Hello
 import io.github.rickymta.deckstudio.protocol.Icon
@@ -139,6 +140,8 @@ class DeckConnection(
 
     /** Every call sets both pushes: `stats` and `procs`. */
     fun subscribe(stats: Boolean, procs: Boolean = false): Boolean = sendEncrypted(Subscribe(stats, procs))
+
+    fun deckPage(pageId: String?): Boolean = sendEncrypted(DeckPage(pageId))
 
     fun mediaCmd(cmd: String): Boolean = sendEncrypted(MediaCmd(cmd))
 

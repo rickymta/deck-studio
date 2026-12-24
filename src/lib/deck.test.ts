@@ -25,6 +25,8 @@ import {
   reparentPage,
   setGrid,
   validateDeck,
+  deckPageChoices,
+  deckPageOf,
   type ActionDef,
   type ButtonDef,
   type DeckConfig,
@@ -766,5 +768,51 @@ describe('meeting filter', () => {
   })
   it('ignores the app filter outside the meeting group', () => {
     expect(filterPresets(all, 'system', '', 'zoom').map((x) => x.id)).toEqual(['sys'])
+  })
+})
+
+describe('named keys', () => {
+  it('knows grave, which the VS Code terminal preset uses', () => {
+    const button = btn('t', 0, { action: { type: 'hotkey', chord: 'ctrl+grave' } })
+    const page = { id: 'main', name: 'Main', parent: null, rows: 1, cols: 1, buttons: [button] }
+    expect(validateDeck({ version: 1, home: 'main', pages: [page] })).toEqual([])
+  })
+})
+
+describe('button page of a grid', () => {
+  const page = (id: string, name: string) => ({
+    id,
+    name,
+    parent: null,
+    rows: 1,
+    cols: 1,
+    buttons: [],
+  })
+  const deck: DeckConfig = {
+    version: 1,
+    home: 'main',
+    pages: [page('main', 'Main'), page('dev', 'Dev')],
+  }
+
+  it('is the chosen page, or home when none is chosen or it is gone', () => {
+    expect(deckPageOf(deck, 'dev')?.id).toBe('dev')
+    expect(deckPageOf(deck, '')?.id).toBe('main')
+    expect(deckPageOf(deck, 'gone')?.id).toBe('main')
+  })
+
+  it('offers home first and keeps a missing choice visible', () => {
+    const all = [
+      { value: '', label: 'Home page (Main)' },
+      { value: 'dev', label: 'Dev' },
+    ]
+    expect(deckPageChoices(deck, '')).toEqual(all)
+    expect(deckPageChoices(deck, 'dev')).toEqual(all)
+    expect(deckPageChoices(deck, 'gone')).toEqual([
+      ...all,
+      { value: 'gone', label: 'gone (missing)' },
+    ])
+    // The home page may also have been chosen by its id.
+    expect(deckPageChoices(deck, 'main')[0]).toEqual({ value: 'main', label: 'Home page (Main)' })
+    expect(deckPageChoices(null, 'dev').map((c) => c.value)).toEqual(['', 'dev'])
   })
 })

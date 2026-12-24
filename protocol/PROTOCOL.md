@@ -35,6 +35,7 @@ Sizes:
 | phone → agent | `press` | `buttonId`, `pageId?` | Finger down on a button |
 | phone → agent | `release` | `buttonId`, `pageId?` | Finger up on the same button that was pressed |
 | phone → agent | `cancel` | `buttonId`, `pageId?` | The finger on that button turned out to be a swipe: drop that press (encrypted phase only) |
+| phone → agent | `deckPage` | `pageId?` | The visible slide has a button grid that starts on this page of the deck (its `page` option); absent or unknown means the home page. Answered with a `layout` with the same `root`; everything held is released first. Sent only when the page differs from the last one asked for: a session starts on the home page (encrypted phase only) |
 | phone → agent | `subscribe` | `stats` (bool), `procs` (bool, absent means `false`) | Start/stop `stats` and `procs` pushes for this session; every `subscribe` sets both (encrypted phase only) |
 | phone → agent | `mediaCmd` | `cmd` = `"playPause"` \| `"next"` \| `"prev"` | Press that media key on the computer, whether or not something is playing. No answer on success; a computer without media keys (macOS) → `error badMessage`, connection stays (encrypted phase only) |
 | phone → agent | `todoSet` | `id`, `done` | Mark a to-do done/undone (encrypted phase only) |
@@ -43,7 +44,7 @@ Sizes:
 | agent → phone | `paired` | `agentId` | `pair` accepted; the phone now derives the token |
 | agent → phone | `challenge` | `nonceS` | Reply to `hello` |
 | agent → phone | `welcome` | `agentName`, `agentVersion`, `agentId` | `auth` accepted; first encrypted frame |
-| agent → phone | `layout` | `pageId`, `rows`, `cols`, `buttons[]` (`id`, `slot`, `label`, `face`, `bg`, `fg`, `mode` = `"tap"` \| `"hold"` \| `"slider"`, `on`, `unavailable`, `level?`) | Grid to render |
+| agent → phone | `layout` | `root?`, `pageId`, `rows`, `cols`, `buttons[]` (`id`, `slot`, `label`, `face`, `bg`, `fg`, `mode` = `"tap"` \| `"hold"` \| `"slider"`, `on`, `unavailable`, `level?`) | Grid to render. `root` is the page last asked for with `deckPage` (absent for the home page), also while a folder below it is shown: only button grids that start on that page show this layout |
 | agent → phone | `state` | `buttons[]` of `{id, on, unavailable, level?, face?, bg?, label?}` | Live state of the buttons on the session's current page: only the buttons that changed, at most one `state` per 50 ms per session. A present field is set, an absent one is kept. `face`/`bg`/`label` (the "on" look) appear while `on`, and again with the base look when the button turns off |
 | phone → agent | `setLevel` | `buttonId`, `pageId?`, `value` (0–100) | Slider position while dragging and on release. `101`–`255` is clamped to 100; a `value` outside `u8` → `error badMessage`; a stale `pageId` is ignored; a button that is not a slider → `badMessage`, an unknown one → `unknownButton`. The phone sends at most 20 per second plus the final value on release; the agent coalesces queued `setLevel` for the same button (encrypted phase only) |
 | phone → agent | `iconGet` | `hash` | Ask for the PNG of a face `hash` (encrypted phase only; at most 4 in flight) |
@@ -88,7 +89,8 @@ Each entry of `panel.pages[].widgets` is `{"id","type","x","y","w","h","options"
 | `metric` | `source` (`"cpu"` \| `"gpu"` \| `"ram"` \| `"net"` \| `"cpuTemp"` \| `"gpuTemp"`), `chart` (bool) |
 | `chart` | `source` (`"cpu"` \| `"gpu"` \| `"net"`) |
 | `processes` | `sort` (`"cpu"` \| `"memory"`) |
-| `battery`, `memory`, `media`, `deck` | none (`{}`) |
+| `deck` | `page` (id of the deck page the grid starts on, at most 64 characters; absent or empty: the home page) |
+| `battery`, `memory`, `media` | none (`{}`) |
 
 ## Pairing QR
 
@@ -224,6 +226,11 @@ Incoming WebSocket messages larger than 16 KiB are refused (the connection is dr
 The agent binds `0.0.0.0` but answers HTTP 403 to peers whose source IP is outside:
 IPv4 loopback, `10/8`, `172.16/12`, `192.168/16`, link-local `169.254/16`, CGNAT `100.64/10`;
 IPv6 `::1`, ULA `fc00::/7`, link-local `fe80::/10`.
+
+## Phone app download
+
+`GET /app` answers the Android app (`application/vnd.android.package-archive`, as an attachment), or 404 when the agent has
+none. It needs no pairing: the file is public and holds no secret. The LAN rule above applies.
 
 ## Discovery
 

@@ -243,9 +243,20 @@ pub fn presets(os: TargetOs) -> Vec<Preset> {
 
 /// [`presets`] with the lookups injected.
 pub fn presets_with(os: TargetOs, resolver: &dyn Resolver) -> Vec<Preset> {
+    presets_where(os, resolver, |_| true)
+}
+
+/// The presets whose id `wanted` accepts. Programs are looked up only for those, which matters:
+/// searching `PATH` for one that is missing reads every folder on it.
+pub fn presets_where(
+    os: TargetOs,
+    resolver: &dyn Resolver,
+    wanted: impl Fn(&str) -> bool,
+) -> Vec<Preset> {
     let raw: Vec<RawPreset> = serde_json::from_str(include_str!("../assets/presets.json"))
         .expect("assets/presets.json is valid (checked by the tests)");
     raw.into_iter()
+        .filter(|r| wanted(&r.id))
         .filter_map(|r| {
             let action = resolve(r.action(os)?, os, resolver)?;
             let bg = r.group.default_bg();
@@ -269,7 +280,7 @@ mod tests {
     use super::*;
     use crate::deck::{
         BrightnessOp, ButtonDef, DeckConfig, Metric, ObsOp, PageConfig, PowerOp, SystemOp,
-        current_os, default_deck,
+        current_os,
     };
     use crate::icon_store::IconStore;
     use crate::protocol::ButtonMode;
@@ -351,8 +362,7 @@ mod tests {
     }
 
     fn deck_with(p: &Preset) -> DeckConfig {
-        let mut deck = default_deck(TargetOs::Windows);
-        deck.pages = vec![PageConfig {
+        let pages = vec![PageConfig {
             id: "main".into(),
             name: "Main".into(),
             parent: None,
@@ -370,7 +380,11 @@ mod tests {
                 state: p.state.clone(),
             }],
         }];
-        deck
+        DeckConfig {
+            version: 1,
+            home: "main".into(),
+            pages,
+        }
     }
 
     fn get<'a>(list: &'a [Preset], id: &str) -> &'a Preset {

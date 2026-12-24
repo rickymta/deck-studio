@@ -17,29 +17,34 @@ interface DeckHandle {
 }
 
 /**
- * Every live button grid. Only the one on the visible page can be touched, but all of them get the
- * same layout, state and cancels, so none can be left with a stuck press. Main thread only.
+ * Every live button grid. Each belongs to a root, the deck page its slide starts on ("" is the home
+ * page), and gets only the layouts for that root. Only the grid on the visible page can be touched,
+ * but all of them get every state and cancel, so none can be left with a stuck press. Main thread only.
  */
 class DeckGroup<D : DeckHandle> {
     private val decks = ArrayList<D>()
+    private val roots = HashMap<D, String>()
 
-    /** The agent's layout with later states merged in: a grid created afterwards starts from it. */
-    private var layout: Layout? = null
+    /** The last layout of each root with later states merged in: a grid created afterwards starts from it. */
+    private val layouts = HashMap<String, Layout>()
 
     val members: List<D> get() = decks
 
-    fun add(deck: D) {
+    fun add(deck: D, root: String = "") {
         decks += deck
-        layout?.let(deck::setLayout)
+        roots[deck] = root
+        layouts[root]?.let(deck::setLayout)
     }
 
     fun setLayout(m: Layout) {
-        layout = m
-        decks.forEach { it.setLayout(m) }
+        val root = m.root.orEmpty()
+        layouts[root] = m
+        decks.forEach { if (roots[it] == root) it.setLayout(m) }
     }
 
+    /** Button ids are unique in the whole deck, so a state changes only the grids that show its buttons. */
     fun applyState(m: State) {
-        layout = layout?.let { l -> StateMerge.apply(l, m) { true } }
+        for (entry in layouts) entry.setValue(StateMerge.apply(entry.value, m) { true })
         decks.forEach { it.applyState(m) }
     }
 
@@ -57,5 +62,6 @@ class DeckGroup<D : DeckHandle> {
         cancelForSwipe()
         cancelAll()
         decks.clear()
+        roots.clear()
     }
 }
