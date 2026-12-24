@@ -341,7 +341,7 @@ pub struct StatsPoint {
 impl StatsPoint {
     pub fn from_snapshot(s: &StatsSnapshot) -> Self {
         let ram_pct = (s.ram.total_mb > 0)
-            .then(|| (s.ram.used_mb as f64 / s.ram.total_mb as f64 * 100.0) as f32);
+            .then_some((s.ram.used_mb as f64 / s.ram.total_mb as f64 * 100.0) as f32);
         Self {
             t: s.t,
             cpu_load_pct: s.cpu.load_pct,
