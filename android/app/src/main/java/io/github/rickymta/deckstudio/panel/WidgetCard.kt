@@ -1,0 +1,48 @@
+package io.github.rickymta.deckstudio.panel
+
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.RectF
+import android.graphics.Typeface
+import io.github.rickymta.deckstudio.slides.DashTheme
+import kotlin.math.max
+import kotlin.math.min
+
+/** The card and its label, drawn the same by every widget. Real dp, not scaled with the widget. */
+class WidgetCard(private val density: Float) {
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val labelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        typeface = Typeface.DEFAULT_BOLD
+        letterSpacing = 0.14f
+    }
+    private val rect = RectF()
+
+    /** Space between the card's edge and its content. */
+    fun pad(width: Int, height: Int): Float = (min(width, height) * 0.07f).coerceIn(7f * density, 18f * density)
+
+    /** Card fill with a 1 dp border inside the bounds. */
+    fun draw(c: Canvas, width: Int, height: Int) {
+        val stroke = max(1f, density)
+        val radius = DashTheme.CARD_RADIUS_DP * density
+        rect.set(stroke / 2, stroke / 2, width - stroke / 2, height - stroke / 2)
+        paint.style = Paint.Style.FILL
+        paint.color = DashTheme.CARD
+        c.drawRoundRect(rect, radius, radius, paint)
+        paint.style = Paint.Style.STROKE
+        paint.strokeWidth = stroke
+        paint.color = DashTheme.LINE
+        c.drawRoundRect(rect, radius, radius, paint)
+    }
+
+    /** Uppercase bold label at the top left; shrinks rather than leaving the card. */
+    fun label(c: Canvas, text: String, color: Int, width: Int, height: Int) {
+        val pad = pad(width, height)
+        val s = text.uppercase()
+        labelPaint.color = color
+        labelPaint.textSize = (min(width, height) * 0.072f).coerceIn(8f * density, 13f * density)
+        val room = width - 2 * pad
+        val w = labelPaint.measureText(s)
+        if (w > room && room > 0f) labelPaint.textSize *= room / w
+        c.drawText(s, pad, pad - labelPaint.ascent(), labelPaint)
+    }
+}

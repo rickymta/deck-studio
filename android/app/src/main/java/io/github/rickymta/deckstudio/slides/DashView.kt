@@ -11,8 +11,8 @@ import kotlin.math.max
 import kotlin.math.min
 
 /**
- * Shared drawing kit of the stats slides. Everything is sized from the view (u() = dp x scale of
- * an 800 x 400 dp frame), nothing is a fixed pixel. Draws only when invalidated by new data.
+ * Shared drawing kit of the widgets. Everything is sized from the view itself (u() = dp x scale of
+ * a 200 x 100 dp reference cell), nothing is a fixed pixel. Draws only when invalidated by new data.
  */
 abstract class DashView(context: Context) : View(context) {
     private val density = resources.displayMetrics.density

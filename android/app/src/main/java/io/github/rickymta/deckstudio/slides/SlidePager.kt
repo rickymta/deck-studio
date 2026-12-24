@@ -2,20 +2,23 @@ package io.github.rickymta.deckstudio.slides
 
 import android.content.Context
 import android.graphics.Canvas
+import android.graphics.Matrix
 import android.graphics.Paint
+import android.graphics.RadialGradient
 import android.graphics.RectF
+import android.graphics.Shader
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 
 /**
- * Horizontal pager of full-size slides, hand-written (no AndroidX). One finger swipes >= 48 dp
+ * Horizontal pager of full-size pages, hand-written (no AndroidX). One finger swipes >= 48 dp
  * switch slide with a short (<= 200 ms) slide animation; nothing animates otherwise.
- * Swipe decisions live in [SwipeDecider]; here the order matters: [onSwipeStart] (the grid's
+ * Swipe decisions live in [SwipeDecider]; here the order matters: [onSwipeStart] (the deck grids'
  * cancelForSwipe) runs inside the decision, before onInterceptTouchEvent returns true.
  */
 class SlidePager(context: Context) : ViewGroup(context) {
-    /** Called when a user swipe begins, before the gesture is intercepted: DeckGridView.cancelForSwipe(). */
+    /** Called when a user swipe begins, before the gesture is intercepted: DeckGroup.cancelForSwipe(). */
     var onSwipeStart: () -> Unit = {}
 
     /** True while a `mode=hold` button is held: swipes are then blocked. */
@@ -44,6 +47,7 @@ class SlidePager(context: Context) : ViewGroup(context) {
 
     private val dotPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val dotRect = RectF()
+    private val glowPaint = Paint(Paint.ANTI_ALIAS_FLAG)
 
     init {
         setWillNotDraw(false)
@@ -61,15 +65,16 @@ class SlidePager(context: Context) : ViewGroup(context) {
     }
 
     /**
-     * Replaces the slide list. The same list is a no-op; views are reused, never recreated.
+     * Replaces the slide list. The same ids with the same views are a no-op; a view that stays in
+     * the list stays attached, one that does not is removed.
      * [placeholder] marks a stand-in list shown before the agent's real one (see [SlideChoice]).
      */
     fun setSlides(newIds: List<String>, placeholder: Boolean = false, viewFor: (String) -> View) {
-        if (newIds == ids) {
+        val newViews = newIds.map(viewFor)
+        if (newIds == ids && newViews == views) {
             if (!placeholder) placeholderList = false
             return
         }
-        val newViews = newIds.map(viewFor)
         for (old in views) if (old !in newViews) removeView(old)
         for (v in newViews) if (v.parent !== this) addView(v, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
         val before = current()
@@ -173,6 +178,23 @@ class SlidePager(context: Context) : ViewGroup(context) {
         for (v in views) v.layout(0, 0, r - l, b - t)
     }
 
+    /** A very faint light in the upper right corner, as in the desktop preview. */
+    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+        super.onSizeChanged(w, h, oldw, oldh)
+        if (w == 0 || h == 0) return
+        glowPaint.shader = RadialGradient(0f, 0f, 1f, GLOW, GLOW and 0x00FFFFFF, Shader.TileMode.CLAMP).apply {
+            setLocalMatrix(Matrix().apply {
+                setScale(w * 0.49f, h * 0.63f)
+                postTranslate(w * 0.85f, 0f)
+            })
+        }
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        super.onDraw(canvas)
+        canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), glowPaint)
+    }
+
     override fun dispatchDraw(canvas: Canvas) {
         super.dispatchDraw(canvas)
         val n = ids.size
@@ -197,5 +219,6 @@ class SlidePager(context: Context) : ViewGroup(context) {
 
     companion object {
         const val SLIDE_MS = 180L
+        private const val GLOW = 0x0CFFFFFF
     }
 }
