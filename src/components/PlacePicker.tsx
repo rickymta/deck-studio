@@ -11,18 +11,19 @@ import {
 import { useDashboardChanged } from '../lib/useDashboardChanged'
 import Alert from './Alert'
 import Button from './ui/Button'
-import Card from './ui/Card'
 import { inputClass } from './ui/Field'
 
 const KINDS: ['place', 'weather'] = ['place', 'weather']
 const DEBOUNCE_MS = 400
 const MAX_RESULTS = 5
 
+/** Shows and changes the one city used by every weather widget. */
 export default function PlacePicker() {
   const [place, setPlace] = useState<SavedPlace | null>(null)
   const [weather, setWeather] = useState<WeatherMessage | null>(null)
   const [query, setQuery] = useState('')
-  const [results, setResults] = useState<PlaceView[]>([])
+  /** Matches of the current text; null until its search has finished. */
+  const [results, setResults] = useState<PlaceView[] | null>(null)
   const [failure, setFailure] = useState<string | null>(null)
   const [loadError, setLoadError] = useState<string | null>(null)
   const [liveError, setLiveError] = useState<string | null>(null)
@@ -66,7 +67,7 @@ export default function PlacePicker() {
     invoke('set_place', { place: toSavedPlace(p) })
       .then(() => {
         setQuery('')
-        setResults([])
+        setResults(null)
         setFailure(null)
         load()
       })
@@ -88,10 +89,11 @@ export default function PlacePicker() {
       })
   }
 
-  const shown = query.trim() === '' ? [] : results
+  const searching = query.trim() !== ''
+  const shown = (searching && results) || []
 
   return (
-    <Card title="Weather city">
+    <div>
       <Alert message={failure} />
       <Alert message={loadError} />
       <Alert message={liveError} />
@@ -120,10 +122,16 @@ export default function PlacePicker() {
         value={query}
         onChange={(e) => {
           setQuery(e.target.value)
-          setResults([])
+          setResults(null)
+          setFailure(null)
         }}
         className={`mt-3 w-full ${inputClass}`}
       />
+      {searching && !failure && shown.length === 0 && (
+        <p className="mt-2 text-sm text-muted" role="status">
+          {results ? 'No city found. Try another spelling.' : 'Searching…'}
+        </p>
+      )}
       {shown.length > 0 && (
         <ul className="mt-2 divide-y divide-line overflow-hidden rounded-lg border border-line">
           {shown.map((p) => (
@@ -139,6 +147,6 @@ export default function PlacePicker() {
           ))}
         </ul>
       )}
-    </Card>
+    </div>
   )
 }

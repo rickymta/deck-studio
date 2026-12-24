@@ -4,6 +4,8 @@ use serde::Deserialize;
 use std::time::Duration;
 
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
+/// Language searched next to the one of the UI (see [`search_places`]).
+const ALSO_SEARCH_IN: &str = "vi";
 const BACKOFF_START_SECS: u64 = 60;
 const BACKOFF_MAX_SECS: u64 = 900;
 
@@ -23,6 +25,7 @@ pub struct PlaceCandidate {
     pub lat: f64,
     pub lon: f64,
     pub timezone: String,
+    pub population: Option<u64>,
 }
 
 /// Builds the HTTP client used for every Open-Meteo request. TLS runs on rustls with the
@@ -97,6 +100,7 @@ struct GeocodeResult {
     latitude: f64,
     longitude: f64,
     timezone: String,
+    population: Option<u64>,
 }
 
 pub fn parse_geocode(json: &str) -> Result<Vec<PlaceCandidate>, WeatherError> {
@@ -111,8 +115,22 @@ pub fn parse_geocode(json: &str) -> Result<Vec<PlaceCandidate>, WeatherError> {
             lat: g.latitude,
             lon: g.longitude,
             timezone: g.timezone,
+            population: g.population,
         })
         .collect())
+}
+
+/// Joins the matches of two searches for the same text, without repeating a place. The list
+/// whose best match has more inhabitants goes first (`a` on a tie); each keeps its own order.
+pub fn merge_places(a: Vec<PlaceCandidate>, b: Vec<PlaceCandidate>) -> Vec<PlaceCandidate> {
+    let best = |v: &[PlaceCandidate]| v.first().map(|p| p.population.unwrap_or(0));
+    let (mut merged, rest) = if best(&b) > best(&a) { (b, a) } else { (a, b) };
+    for p in rest {
+        if !merged.iter().any(|m| m.lat == p.lat && m.lon == p.lon) {
+            merged.push(p);
+        }
+    }
+    merged
 }
 
 #[derive(Deserialize)]
@@ -222,12 +240,33 @@ async fn get_text(client: &reqwest::Client, url: &str) -> Result<String, Weather
         .map_err(|e| WeatherError::Http(e.without_url().to_string()))
 }
 
-pub async fn search_places(
+async fn search_in(
     client: &reqwest::Client,
     query: &str,
     language: &str,
 ) -> Result<Vec<PlaceCandidate>, WeatherError> {
     parse_geocode(&get_text(client, &geocode_url(query, language)).await?)
+}
+
+/// Searches in `language` and also in Vietnamese: the geocoder only knows a place by its names in
+/// the language asked for, so "Hà Nội" in English finds a village but not the capital.
+/// Fails only when both searches fail.
+pub async fn search_places(
+    client: &reqwest::Client,
+    query: &str,
+    language: &str,
+) -> Result<Vec<PlaceCandidate>, WeatherError> {
+    if geocode_language(language) == ALSO_SEARCH_IN {
+        return search_in(client, query, language).await;
+    }
+    match tokio::join!(
+        search_in(client, query, language),
+        search_in(client, query, ALSO_SEARCH_IN)
+    ) {
+        (Ok(a), Ok(b)) => Ok(merge_places(a, b)),
+        (Ok(found), Err(_)) | (Err(_), Ok(found)) => Ok(found),
+        (Err(e), Err(_)) => Err(e),
+    }
 }
 
 pub async fn fetch_forecast(
