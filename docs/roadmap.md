@@ -108,6 +108,31 @@ cập nhật ngay không cần cài lại app.
 **Xong khi**: nút "Ghi hình" trên điện thoại đổi màu đúng khi bắt đầu/dừng ghi, kể cả khi bấm trong
 chính OBS chứ không phải từ điện thoại.
 
+## Trang widget (đợt 1)
+
+Thiết kế: [docs/superpowers/specs/2026-12-24-deckstudio-widget-pages-design.md](superpowers/specs/2026-12-24-deckstudio-widget-pages-design.md)
+
+> **Đã triển khai, chờ kiểm trên điện thoại và app desktop thật** (nhánh `feature/quandh/widget_pages`): điện thoại bỏ 3
+> slide cố định, hiện các trang widget tự xếp trên lưới 12 × 6 (`panel.json`); 14 loại widget, 5 mẫu trang; widget mới
+> Now playing (chỉ Windows có thông tin bài), Top processes, Note, Countdown, World clocks; cửa sổ máy tính có thanh trên,
+> thanh bên (Pages · Buttons · Planner · Devices · General), trình chỉnh trang kéo-thả có xem trước, và chế độ demo trên
+> trình duyệt (`pnpm dev`). Build/test xanh (Rust 558, vitest 190, Android 318). Chưa chạy trên điện thoại hay emulator nào,
+> chưa kiểm trong cửa sổ Tauri thật, chưa build trên macOS/Linux; chi tiết ở
+> [docs/verification/2026-12-24-widget-pages.md](verification/2026-12-24-widget-pages.md).
+
+Nâng cấp từ v0.0.3: `panel.json` được tạo ở lần chạy đầu từ thứ tự slide đang lưu, thêm trang Home lên đầu; agent vẫn
+gửi `slides` nên app điện thoại bản cũ còn đủ 3 slide. Tab Dashboard thành mục Planner, bỏ phần xếp slide. Lịch trên điện
+thoại bỏ mũi tên chuyển tháng và màu cuối tuần. Tốc độ mạng tính theo bước 1000 (B/s, KB/s, MB/s).
+
+Đợt này không làm:
+
+- Hạn mức / phiên AI coding, GitHub, Home Assistant, MQTT, webhook, quy tắc tự động.
+- Bộ trộn âm thanh từng ứng dụng, thanh âm lượng trong widget Now playing.
+- Panel trên trình duyệt cho iPhone/tablet, kết nối USB, bố cục dọc.
+- Mỗi điện thoại một bố cục riêng.
+- Bộ giao diện thay thế, Smart Stack, đổi phông chữ.
+- Đa ngôn ngữ cho giao diện.
+
 ## Giai đoạn 5 — USB và hoàn thiện phía Android
 
 - Agent phát hiện `adb`, tự chạy `adb reverse` cho thiết bị đã ghép nối; điện thoại ưu tiên USB.
