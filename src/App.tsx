@@ -4,12 +4,12 @@ import { listen } from '@tauri-apps/api/event'
 import { useCallback, useEffect, useState } from 'react'
 import Alert from './components/Alert'
 import ButtonsPanel from './components/buttons/ButtonsPanel'
-import PagesGallery from './components/pages/PagesGallery'
+import PagesSection from './components/pages/PagesSection'
 import DevicesSection from './components/sections/DevicesSection'
 import GeneralSection from './components/sections/GeneralSection'
 import PlannerSection from './components/sections/PlannerSection'
 import AppShell from './components/shell/AppShell'
-import type { SectionId } from './lib/dirty'
+import type { SectionActions, SectionId } from './lib/dirty'
 import type { DevicesChanged, DeviceView } from './lib/pairing'
 import type { ServerInfo } from './lib/serverInfo'
 
@@ -23,6 +23,7 @@ export default function App() {
   const [deviceFailure, setDeviceFailure] = useState<string | null>(null)
   const [now, setNow] = useState(() => Date.now())
   const [section, setSection] = useState<SectionId>('pages')
+  const [pagesActions, setPagesActions] = useState<SectionActions>({ dirty: false })
   const [buttonsDirty, setButtonsDirty] = useState(false)
 
   const refreshDevices = useCallback(() => {
@@ -100,9 +101,9 @@ export default function App() {
       section={section}
       onSection={setSection}
       info={{ version, connected: info?.connected ?? 0 }}
-      actions={null}
+      actions={section === 'pages' ? pagesActions : null}
       dirty={{
-        pages: false,
+        pages: pagesActions.dirty,
         buttons: buttonsDirty,
         planner: false,
         devices: false,
@@ -115,7 +116,7 @@ export default function App() {
         </div>
       )}
       <div hidden={section !== 'pages'}>
-        <PagesGallery active={section === 'pages'} />
+        <PagesSection active={section === 'pages'} onActions={setPagesActions} />
       </div>
       <div hidden={section !== 'buttons'}>
         <ButtonsPanel onDirtyChange={setButtonsDirty} />

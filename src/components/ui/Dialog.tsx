@@ -14,6 +14,8 @@ interface Props {
 export default function Dialog({ open, title, onClose, children, footer }: Props) {
   const ref = useRef<HTMLDialogElement>(null)
   const titleId = useId()
+  // Whether the press under way began on the backdrop, which is the `<dialog>` itself.
+  const pressedBackdrop = useRef(false)
   useEffect(() => {
     const el = ref.current
     if (!el) return
@@ -29,8 +31,15 @@ export default function Dialog({ open, title, onClose, children, footer }: Props
         e.preventDefault()
         onClose()
       }}
+      onClose={(e) => {
+        // The browser closed it without asking (a second Esc does): tell the parent.
+        if (open && !e.currentTarget.open) onClose()
+      }}
+      onPointerDown={(e) => {
+        pressedBackdrop.current = e.target === e.currentTarget
+      }}
       onClick={(e) => {
-        if (e.target === e.currentTarget) onClose()
+        if (e.target === e.currentTarget && pressedBackdrop.current) onClose()
       }}
       className="m-auto w-full max-w-lg rounded-card border border-line bg-card text-text backdrop:bg-black/60"
     >

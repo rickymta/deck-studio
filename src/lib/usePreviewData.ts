@@ -25,37 +25,37 @@ export function usePreviewData(active: boolean): PreviewData {
   const [now, setNow] = useState(() => Date.now())
 
   useEffect(() => {
-    let mounted = true
-    getDeck()
-      .then((next) => {
-        if (mounted) setDeck(next)
-      })
-      .catch((e: unknown) => console.error('cannot load the deck for the preview', e))
-    return () => {
-      mounted = false
-    }
-  }, [])
-
-  useEffect(() => {
     if (!active) return
     let current = true
     let busy = false
-    const poll = () => {
-      if (busy) return
-      busy = true
+    // The deck changes only in the Buttons section, so once per activation is enough.
+    let deckLoaded = false
+    const loadDeck = () =>
+      getDeck()
+        .then((next) => {
+          deckLoaded = true
+          if (current) setDeck(next)
+        })
+        .catch((e: unknown) => console.error('cannot load the deck for the preview', e))
+    const loadPayload = () =>
       previewData()
         .then((next) => {
           if (current) setPayload(next)
         })
         // The last good data stays on screen; the next poll tries again.
         .catch((e: unknown) => console.error('cannot read the preview data', e))
-        .finally(() => {
-          busy = false
-        })
+    const poll = () => {
+      if (busy) return
+      busy = true
+      void Promise.all([loadPayload(), deckLoaded ? null : loadDeck()]).then(() => {
+        busy = false
+      })
     }
+    const tick = () => setNow(Date.now())
+    tick()
     poll()
     const polling = setInterval(poll, POLL_MS)
-    const ticking = setInterval(() => setNow(Date.now()), TICK_MS)
+    const ticking = setInterval(tick, TICK_MS)
     return () => {
       current = false
       clearInterval(polling)
