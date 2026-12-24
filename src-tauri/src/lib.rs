@@ -25,6 +25,7 @@ use deckstudio_core::runner::{BrightnessControl, ProcessRunner, SystemBrightness
 use deckstudio_core::server::{AgentState, bind, serve};
 use deckstudio_core::timers::{SystemClock, Timers};
 use deckstudio_input::EnigoBackend;
+use deckstudio_media::SystemMedia;
 use deckstudio_sound::{RodioOut, SoundPlayer, SoundStore};
 use serde::Serialize;
 use tauri::{Emitter, LogicalSize, Manager, State};
@@ -33,6 +34,7 @@ use tokio::sync::broadcast::error::RecvError;
 mod alerts_task;
 mod dashboard_cmd;
 mod deck_cmd;
+mod media_task;
 mod obs_cmd;
 mod pairing_cmd;
 mod sampler;
@@ -173,6 +175,7 @@ fn create_backend(_app_handle: &tauri::AppHandle) -> Result<EnigoBackend, InputE
 /// A running agent: its state, the button-editor commands and the mDNS advertisement.
 struct Started {
     state: AgentState,
+    icons: Arc<IconStore>,
     deck_api: Arc<DeckApi>,
     obs: ObsParts,
     advertiser: Option<Advertiser>,
@@ -310,10 +313,12 @@ fn start_server(port: u16, app_handle: &tauri::AppHandle) -> Result<Started, Str
         }
     };
     let deck_api = Arc::new(
-        DeckApi::new(deck, icons, sound_store, backend, launcher, sounds).with_actions(actions),
+        DeckApi::new(deck, icons.clone(), sound_store, backend, launcher, sounds)
+            .with_actions(actions),
     );
     Ok(Started {
         state,
+        icons,
         deck_api,
         obs: ObsParts {
             client: obs_client,
@@ -483,6 +488,7 @@ pub fn run() {
             let (state, deck_api, obs, advertiser, error) = match start_server(port, app.handle()) {
                 Ok(Started {
                     state,
+                    icons,
                     deck_api,
                     obs,
                     advertiser,
@@ -492,6 +498,7 @@ pub fn run() {
                     forward_dashboard_events(app.handle().clone(), &state);
                     obs_cmd::spawn_forwarders(app.handle().clone(), &obs);
                     sampler::spawn(state.clone());
+                    media_task::spawn(state.clone(), icons, Box::new(SystemMedia::new()));
                     match dirs::config_dir() {
                         Some(dir) => alerts_task::spawn(
                             app.handle().clone(),

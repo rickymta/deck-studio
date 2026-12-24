@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/deckstudio-audio", "crates/deckstudio-core", "crates/deckstudio-input", "crates/deckstudio-sensors", "crates/deckstudio-sound", "crates/deckstudio-weather", "src-tauri"]
+members = ["crates/deckstudio-audio", "crates/deckstudio-core", "crates/deckstudio-input", "crates/deckstudio-media", "crates/deckstudio-sensors", "crates/deckstudio-sound", "crates/deckstudio-weather", "src-tauri"]
 resolver = "3"
 
 [workspace.package]
@@ -13,6 +13,7 @@ authors = ["DeckStudio contributors"]
 deckstudio-audio = { path = "crates/deckstudio-audio" }
 deckstudio-core = { path = "crates/deckstudio-core" }
 deckstudio-input = { path = "crates/deckstudio-input" }
+deckstudio-media = { path = "crates/deckstudio-media" }
 deckstudio-sensors = { path = "crates/deckstudio-sensors" }
 deckstudio-sound = { path = "crates/deckstudio-sound" }
 deckstudio-weather = { path = "crates/deckstudio-weather" }
