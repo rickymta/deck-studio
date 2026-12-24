@@ -1,0 +1,82 @@
+package io.github.rickymta.deckstudio.panel
+
+import io.github.rickymta.deckstudio.slides.AgendaLogic
+import java.text.DateFormatSymbols
+import java.text.SimpleDateFormat
+import java.util.Calendar
+import java.util.Date
+import java.util.Locale
+import java.util.TimeZone
+
+/** Times and dates as the widgets write them: English like the desktop preview, whatever the phone's language. */
+object TimeText {
+    private const val MINUTE = 60_000L
+    private const val HOUR = 60 * MINUTE
+    private const val DAY = 24 * HOUR
+
+    private val TARGET = Regex("""(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})""")
+    private val zoneIds: Set<String> by lazy { TimeZone.getAvailableIDs().toHashSet() }
+
+    private fun two(n: Number) = n.toString().padStart(2, '0')
+
+    private fun at(ms: Long, zone: TimeZone) = Calendar.getInstance(zone, Locale.US).apply { timeInMillis = ms }
+
+    private fun format(pattern: String, ms: Long, zone: TimeZone): String =
+        SimpleDateFormat(pattern, Locale.US).apply { timeZone = zone }.format(Date(ms))
+
+    /** "12d 4h", "3h 05m", "4:59", "Done". */
+    fun countdown(targetMs: Long, nowMs: Long): String {
+        val left = targetMs - nowMs
+        return when {
+            left <= 0 -> "Done"
+            left >= DAY -> "${left / DAY}d ${left % DAY / HOUR}h"
+            left >= HOUR -> "${left / HOUR}h ${two(left % HOUR / MINUTE)}m"
+            else -> "${left / MINUTE}:${two(left % MINUTE / 1000)}"
+        }
+    }
+
+    /** "YYYY-MM-DDTHH:MM" in [zone]; null when it is not a real date and time. */
+    fun parseTarget(s: String, zone: TimeZone): Long? {
+        val parts = TARGET.matchEntire(s)?.groupValues?.drop(1)?.map(String::toInt) ?: return null
+        val (year, month, day, hour, minute) = parts
+        if (month !in 1..12 || hour > 23 || minute > 59) return null
+        val cal = Calendar.getInstance(zone, Locale.US).apply {
+            clear()
+            set(year, month - 1, 1)
+        }
+        if (day !in 1..cal.getActualMaximum(Calendar.DAY_OF_MONTH)) return null
+        cal.set(year, month - 1, day, hour, minute)
+        return cal.timeInMillis
+    }
+
+    /** The time in an IANA zone, "07:00" or "7:00 AM"; null for a zone this phone does not know. */
+    fun zoneTime(tz: String, nowMs: Long, hour12: Boolean): String? {
+        if (tz !in zoneIds) return null
+        val zone = TimeZone.getTimeZone(tz)
+        val time = clock(nowMs, zone, hour12).first
+        return if (hour12) "$time ${amPm(nowMs, zone)}" else time
+    }
+
+    /** "20:31" (or "8:31") to the seconds, "05". */
+    fun clock(nowMs: Long, zone: TimeZone, hour12: Boolean): Pair<String, String> {
+        val cal = at(nowMs, zone)
+        val hour = cal.get(Calendar.HOUR_OF_DAY)
+        val shown = if (hour12) (if (hour % 12 == 0) 12 else hour % 12).toString() else two(hour)
+        return "$shown:${two(cal.get(Calendar.MINUTE))}" to two(cal.get(Calendar.SECOND))
+    }
+
+    fun amPm(nowMs: Long, zone: TimeZone): String = if (at(nowMs, zone).get(Calendar.HOUR_OF_DAY) < 12) "AM" else "PM"
+
+    /** "Thursday, December 24" */
+    fun longDate(ms: Long, zone: TimeZone): String = format("EEEE, MMMM d", ms, zone)
+
+    /** "December 2026" */
+    fun month(ms: Long, zone: TimeZone): String = format("MMMM yyyy", ms, zone)
+
+    /** "Dec 31, 2026, 23:59" */
+    fun dateTime(ms: Long, zone: TimeZone): String = format("MMM d, yyyy, HH:mm", ms, zone)
+
+    /** "Thu" of a "YYYY-MM-DD"; empty when malformed. */
+    fun weekday(date: String): String =
+        AgendaLogic.dayOfWeek(date)?.let { DateFormatSymbols.getInstance(Locale.US).shortWeekdays[it] }.orEmpty()
+}

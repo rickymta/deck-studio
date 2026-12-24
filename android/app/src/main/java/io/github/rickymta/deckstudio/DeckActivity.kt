@@ -151,10 +151,11 @@ class DeckActivity : Activity() {
 
     /** What widgets ask of the agent. */
     private val actions = object : WidgetFactory.Actions {
-        override fun todoSet(id: String, done: Boolean) {
-            if (!welcomed) return // nobody would receive it, and its reminder must stay
-            conn?.todoSet(id, done)
+        override fun todoSet(id: String, done: Boolean): Boolean {
+            // When nobody receives it, its reminder must stay.
+            if (!welcomed || conn?.todoSet(id, done) != true) return false
             Reminders.onTodoTick(this@DeckActivity, id, done)
+            return true
         }
 
         override fun mediaCmd(cmd: String) {

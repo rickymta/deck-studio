@@ -34,12 +34,25 @@ class WidgetCard(private val density: Float) {
         c.drawRoundRect(rect, radius, radius, paint)
     }
 
+    private fun labelSize(width: Int, height: Int) = (min(width, height) * 0.072f).coerceIn(8f * density, 13f * density)
+
+    /** Lower edge of the label's line. */
+    fun labelBottom(width: Int, height: Int): Float = pad(width, height) + labelSize(width, height) * 1.25f
+
+    /** [text] as a label, cut with an ellipsis where it would leave the card; may allocate. */
+    fun fitLabel(text: String, width: Int, height: Int): String {
+        val s = text.uppercase()
+        labelPaint.textSize = labelSize(width, height)
+        val n = labelPaint.breakText(s, true, width - 2 * pad(width, height), null)
+        return if (n >= s.length) s else s.take((n - 1).coerceAtLeast(0)).trimEnd() + "…"
+    }
+
     /** Uppercase bold label at the top left; shrinks rather than leaving the card. */
     fun label(c: Canvas, text: String, color: Int, width: Int, height: Int) {
         val pad = pad(width, height)
         val s = text.uppercase()
         labelPaint.color = color
-        labelPaint.textSize = (min(width, height) * 0.072f).coerceIn(8f * density, 13f * density)
+        labelPaint.textSize = labelSize(width, height)
         val room = width - 2 * pad
         val w = labelPaint.measureText(s)
         if (w > room && room > 0f) labelPaint.textSize *= room / w
