@@ -96,3 +96,13 @@ export function trackPosition(track: MediaTrack, now: number): number {
   const position = track.positionMs + moved
   return track.durationMs > 0 ? Math.min(position, track.durationMs) : position
 }
+
+/** The highest reading in the last `spanMs` of the history, counted from its newest point. */
+export function recentMax(
+  history: StatsPoint[],
+  pick: (point: StatsPoint) => number | null,
+  spanMs: number,
+): number {
+  const from = (history.at(-1)?.t ?? 0) - spanMs
+  return Math.max(0, ...history.filter((p) => p.t >= from).map((p) => pick(p) ?? 0))
+}

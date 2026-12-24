@@ -1,6 +1,6 @@
 import type { PreviewData } from '../../lib/preview'
 import FaceThumb from '../buttons/FaceThumb'
-import WidgetCard, { WidgetEmpty } from './WidgetCard'
+import WidgetCard, { WidgetEmpty, WidgetLabel } from './WidgetCard'
 
 /** The home page of the button deck. */
 export default function DeckWidget({ data }: { data: PreviewData }) {
@@ -8,6 +8,7 @@ export default function DeckWidget({ data }: { data: PreviewData }) {
   if (!page) {
     return (
       <WidgetCard>
+        <WidgetLabel color="var(--color-accent)">Button grid</WidgetLabel>
         <WidgetEmpty>No buttons</WidgetEmpty>
       </WidgetCard>
     )

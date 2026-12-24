@@ -117,9 +117,12 @@ export default function MediaWidget({ widget, data }: { widget: Widget; data: Pr
               <div className="truncate text-[clamp(9px,min(7cqh,4cqw),18px)] text-muted">{by}</div>
             </>
           ) : (
-            <div className="truncate text-[clamp(11px,min(9cqh,5cqw),24px)] text-muted">
-              Nothing playing
-            </div>
+            <>
+              <WidgetLabel color="var(--color-media)">Now playing</WidgetLabel>
+              <div className="truncate text-[clamp(11px,min(9cqh,5cqw),24px)] text-muted">
+                Nothing playing
+              </div>
+            </>
           )}
         </div>
         {track && <Progress track={track} now={data.now} />}

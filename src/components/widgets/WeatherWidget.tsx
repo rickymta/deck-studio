@@ -14,10 +14,10 @@ const weekday = (date: string) =>
 
 export default function WeatherWidget({ widget, data }: { widget: Widget; data: PreviewData }) {
   const { weather } = data
-  const small = widget.h < 3
   if (!weather) {
     return (
-      <WidgetCard bare={small}>
+      <WidgetCard>
+        <WidgetLabel color="var(--color-accent)">Weather</WidgetLabel>
         <WidgetEmpty>No weather yet</WidgetEmpty>
       </WidgetCard>
     )
@@ -26,7 +26,7 @@ export default function WeatherWidget({ widget, data }: { widget: Widget; data: 
   const today = daily[0]
   const range = today && `${degrees(today.maxC)} / ${degrees(today.minC)}`
 
-  if (small) {
+  if (widget.h < 3) {
     return (
       <WidgetCard bare className="justify-center">
         <div className="flex items-center gap-[2.5cqw]">

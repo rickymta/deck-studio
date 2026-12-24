@@ -1,7 +1,7 @@
 import { zoneTime } from '../../lib/format'
 import type { Widget } from '../../lib/panel'
 import type { PreviewData } from '../../lib/preview'
-import WidgetCard, { WidgetEmpty } from './WidgetCard'
+import WidgetCard, { WidgetEmpty, WidgetLabel } from './WidgetCard'
 
 interface Zone {
   label: string
@@ -13,6 +13,7 @@ export default function WorldClockWidget({ widget, data }: { widget: Widget; dat
   if (zones.length === 0) {
     return (
       <WidgetCard>
+        <WidgetLabel color="var(--color-accent)">World clocks</WidgetLabel>
         <WidgetEmpty>No time zones</WidgetEmpty>
       </WidgetCard>
     )

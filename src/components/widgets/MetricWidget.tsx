@@ -1,6 +1,6 @@
 import { fmtGb, fmtRate, fmtTemp } from '../../lib/format'
 import type { Widget } from '../../lib/panel'
-import type { PreviewData, StatsPoint, StatsSnapshot } from '../../lib/preview'
+import { recentMax, type PreviewData, type StatsPoint, type StatsSnapshot } from '../../lib/preview'
 import BigValue from './BigValue'
 import { flag, text } from './options'
 import Sparkline from './Sparkline'
@@ -14,7 +14,7 @@ interface Source {
   /** The big number with its unit, and the muted line under it. */
   read: (stats: StatsSnapshot) => { value: string; sub: string }
   pick: (point: StatsPoint) => number | null
-  /** Top of the chart; null fits it to the data. */
+  /** Top of the chart; null fits it to the part of the history it shows. */
   max: number | null
 }
 
@@ -83,7 +83,7 @@ export default function MetricWidget({ widget, data }: { widget: Widget; data: P
   const { value, sub } = data.stats ? source.read(data.stats) : { value: '—', sub: '' }
   const chart = flag(widget.options, 'chart', true)
   const low = widget.h < 2
-  const max = source.max ?? Math.max(1, ...data.history.map((p) => source.pick(p) ?? 0))
+  const max = source.max ?? recentMax(data.history, source.pick, SPAN_MS)
 
   return (
     <WidgetCard>

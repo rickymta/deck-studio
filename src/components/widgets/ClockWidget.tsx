@@ -28,7 +28,7 @@ export default function ClockWidget({ widget, data }: { widget: Widget; data: Pr
             <span className="text-text">{data.agentName || '—'}</span>
             {/* The round trip is known only to a phone. */}
             {' · — ms'}
-            {battery && ` · ${battery.pct}%`}
+            {` · ${battery ? `${battery.pct}%` : '—'}`}
           </span>
         </div>
       )}
