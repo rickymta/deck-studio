@@ -2,6 +2,35 @@
 
 Các thay đổi đáng chú ý của DeckStudio. File này do `pnpm release` cập nhật.
 
+## v0.0.4 - 2026-12-24
+
+Thay đổi từ v0.0.3.
+
+- **Trang widget trên điện thoại**: ba slide cố định được thay bằng các trang tự xếp trên lưới 12 × 6. Có 14 loại
+  widget: đồng hồ, giờ thế giới, đếm ngược, lịch tháng, thời tiết, việc cần làm, ghi chú, pin điện thoại, ô thông số,
+  biểu đồ, bộ nhớ, tiến trình, bài đang phát và lưới nút bấm.
+- **Trình chỉnh trang trên máy tính** (mục Pages): kéo-thả và đổi cỡ widget trên khung điện thoại, xem trước bằng số
+  liệu thật của máy; thêm trang từ 5 mẫu (Home, System, Deck, Planner, Music); ẩn/hiện, đổi thứ tự, nhân bản trang.
+  Tối đa 16 trang, 24 widget mỗi trang.
+- **Giao diện máy tính mới**: thanh trên và thanh bên với 5 mục Pages, Buttons, Planner, Devices, General; bộ màu
+  tối mới.
+- **Dữ liệu mới**: tiến trình dùng nhiều CPU / RAM nhất; bài đang phát (tên bài, nghệ sĩ, ảnh bìa, tiến độ) kèm nút
+  phát/dừng, bài trước, bài sau. Thông tin bài hát chỉ có trên Windows.
+- Số liệu chỉ được lấy mẫu khi có điện thoại đang xem hoặc khi trình chỉnh trang đang mở và cửa sổ đang hiện.
+- Biến môi trường `DECKSTUDIO_CONFIG_DIR` để chạy agent với thư mục cấu hình riêng (không tách mật khẩu OBS, vì
+  mật khẩu nằm trong kho bí mật của hệ điều hành).
+- `pnpm dev` chạy được giao diện máy tính trên trình duyệt với dữ liệu mẫu (nhãn "Demo data").
+
+Nâng cấp từ v0.0.3: `panel.json` được tạo ở lần chạy đầu từ thứ tự slide đang lưu, thêm trang Home lên đầu.
+Protocol vẫn là v2 nên máy tính bản mới vẫn dùng được với app điện thoại bản cũ (app cũ hiện ba slide như trước).
+
+Lưu ý:
+
+- Lịch tháng không còn nút chuyển tháng và màu ngày cuối tuần như slide lịch cũ.
+- Ngày tháng trên điện thoại theo ngôn ngữ của máy; bản xem trước trên máy tính dùng tiếng Anh.
+- Tốc độ mạng tính theo bước 1000 (trước đây điện thoại dùng 1024).
+- Chưa kiểm trên máy thật: các widget trên điện thoại, widget bài đang phát với trình phát nhạc thật, macOS và Linux.
+
 ## v0.0.3 - 2026-12-22
 
 Thay đổi từ v0.0.2.

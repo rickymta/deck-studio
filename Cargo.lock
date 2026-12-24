@@ -1079,7 +1079,7 @@ dependencies = [
 
 [[package]]
 name = "deckstudio-audio"
-version = "0.0.3"
+version = "0.0.4"
 dependencies = [
  "thiserror 2.0.21",
  "tracing",
@@ -1088,7 +1088,7 @@ dependencies = [
 
 [[package]]
 name = "deckstudio-core"
-version = "0.0.3"
+version = "0.0.4"
 dependencies = [
  "aes-gcm",
  "axum",
@@ -1118,7 +1118,7 @@ dependencies = [
 
 [[package]]
 name = "deckstudio-desktop"
-version = "0.0.3"
+version = "0.0.4"
 dependencies = [
  "base64 0.23.1",
  "chrono",
@@ -1154,7 +1154,7 @@ dependencies = [
 
 [[package]]
 name = "deckstudio-input"
-version = "0.0.3"
+version = "0.0.4"
 dependencies = [
  "deckstudio-core",
  "enigo",
@@ -1163,7 +1163,7 @@ dependencies = [
 
 [[package]]
 name = "deckstudio-media"
-version = "0.0.3"
+version = "0.0.4"
 dependencies = [
  "thiserror 2.0.21",
  "tracing",
@@ -1172,7 +1172,7 @@ dependencies = [
 
 [[package]]
 name = "deckstudio-sensors"
-version = "0.0.3"
+version = "0.0.4"
 dependencies = [
  "deckstudio-core",
  "nvml-wrapper",
@@ -1183,7 +1183,7 @@ dependencies = [
 
 [[package]]
 name = "deckstudio-sound"
-version = "0.0.3"
+version = "0.0.4"
 dependencies = [
  "rodio",
  "sha2 0.11.3",
@@ -1194,7 +1194,7 @@ dependencies = [
 
 [[package]]
 name = "deckstudio-weather"
-version = "0.0.3"
+version = "0.0.4"
 dependencies = [
  "deckstudio-core",
  "reqwest",
