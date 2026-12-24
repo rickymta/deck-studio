@@ -4,11 +4,11 @@ import { listen } from '@tauri-apps/api/event'
 import { useCallback, useEffect, useState } from 'react'
 import Alert from './components/Alert'
 import ButtonsPanel from './components/buttons/ButtonsPanel'
+import PagesGallery from './components/pages/PagesGallery'
 import DevicesSection from './components/sections/DevicesSection'
 import GeneralSection from './components/sections/GeneralSection'
 import PlannerSection from './components/sections/PlannerSection'
 import AppShell from './components/shell/AppShell'
-import Card from './components/ui/Card'
 import type { SectionId } from './lib/dirty'
 import type { DevicesChanged, DeviceView } from './lib/pairing'
 import type { ServerInfo } from './lib/serverInfo'
@@ -115,7 +115,7 @@ export default function App() {
         </div>
       )}
       <div hidden={section !== 'pages'}>
-        <Card>Pages editor</Card>
+        <PagesGallery active={section === 'pages'} />
       </div>
       <div hidden={section !== 'buttons'}>
         <ButtonsPanel onDirtyChange={setButtonsDirty} />
