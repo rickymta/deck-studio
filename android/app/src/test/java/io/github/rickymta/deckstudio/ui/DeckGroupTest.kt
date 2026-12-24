@@ -13,23 +13,27 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class DeckGroupTest {
-    /** Records what reaches it; presses go through the real [TouchTracker]. */
+    /** Records what reaches it; touches go through the real [TouchTracker] and [SliderController]. */
     private class FakeDeck : DeckHandle {
         val log = ArrayList<String>()
         val modes = HashMap<String, String>()
         var shown: Layout? = null
         val tracker = TouchTracker({ log += "press $it" }, { log += "release $it" }, { log += "cancel $it" })
             .also { it.modeOf = modes::get }
+        val slider = SliderController(now = { 0L }, send = { _, _ -> }, onChange = {})
 
         override fun setLayout(m: Layout) { shown = m }
         override fun applyState(m: State) { shown = shown?.let { StateMerge.apply(it, m) { true } } }
         override fun cancelForSwipe() = tracker.cancelForSwipe()
-        override fun cancelAll() = tracker.cancelAll()
-        override fun holdingBlocksSwipe() = tracker.holdingBlocksSwipe(modes::get)
+        override fun cancelAll() {
+            tracker.cancelAll()
+            slider.cancelTouch()
+        }
+        override fun holdingBlocksSwipe() = tracker.holdingBlocksSwipe(modes::get) || slider.dragging()
 
-        fun press(id: String, mode: String) {
+        fun press(id: String, mode: String, pointer: Int = 0) {
             modes[id] = mode
-            tracker.down(log.size, id)
+            tracker.down(pointer, id)
             log.clear()
         }
     }
@@ -67,6 +71,18 @@ class DeckGroupTest {
         group.cancelAll()
         decider.down(300f, 0f)
         assertEquals(SwipeDecider.Move.NEXT, decider.move(100f, 0f))
+    }
+
+    @Test fun a_slider_drag_on_any_deck_blocks_the_swipe_until_the_finger_lifts() {
+        b.slider.open("vol", Box(0f, 0f, 100f, 50f), currentLevel = 10, pointer = 3)
+        assertTrue(group.holdingBlocksSwipe())
+        b.slider.up(3)
+        assertFalse(group.holdingBlocksSwipe()) // still open, but no finger drags it
+
+        b.slider.down(4, 50f, 10f)
+        assertTrue(group.holdingBlocksSwipe())
+        group.cancelAll()
+        assertFalse(group.holdingBlocksSwipe())
     }
 
     @Test fun cancel_all_reaches_every_deck() {
