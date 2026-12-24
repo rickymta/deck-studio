@@ -5,21 +5,17 @@ use std::io::Cursor;
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use deckstudio_core::icon_store::IconStore;
+use deckstudio_core::icon_store::{IconStore, decode_square};
 use deckstudio_core::protocol::{MediaMessage, MediaTrack};
 use deckstudio_core::server::AgentState;
 use deckstudio_media::{MediaSource, NowPlaying, changed};
-use image::imageops::FilterType;
-use image::{DynamicImage, ImageDecoder, ImageFormat, ImageReader, Limits};
+use image::ImageFormat;
 
 const POLL: Duration = Duration::from_millis(1000);
 /// Longest the thread sleeps without looking at the shutdown flag.
 const SHUTDOWN_POLL: Duration = Duration::from_millis(200);
 /// Side of the cover sent to phones.
 const ART_PX: u32 = 160;
-/// Pixel-dimension and memory caps applied while decoding covers.
-const MAX_DECODE_DIM: u32 = 8192;
-const MAX_DECODE_ALLOC: u64 = 512 * 1024 * 1024;
 
 /// What phones were last told.
 struct Sent {
@@ -81,21 +77,9 @@ impl Publisher {
 
 /// Square centre crop, 160×160, PNG. None when the bytes are not an image.
 pub fn art_png(bytes: &[u8]) -> Option<Vec<u8>> {
-    let mut reader = ImageReader::new(Cursor::new(bytes))
-        .with_guessed_format()
-        .ok()?;
-    let mut limits = Limits::default();
-    limits.max_image_width = Some(MAX_DECODE_DIM);
-    limits.max_image_height = Some(MAX_DECODE_DIM);
-    limits.max_alloc = Some(MAX_DECODE_ALLOC);
-    reader.limits(limits);
-    let mut decoder = reader.into_decoder().ok()?;
-    let orientation = decoder.orientation().ok()?;
-    let mut img = DynamicImage::from_decoder(decoder).ok()?;
-    img.apply_orientation(orientation);
-    let square = img.resize_to_fill(ART_PX, ART_PX, FilterType::Lanczos3);
+    let square = decode_square(bytes, ART_PX).ok()?;
     let mut png = Vec::new();
-    DynamicImage::ImageRgba8(square.to_rgba8())
+    square
         .write_to(&mut Cursor::new(&mut png), ImageFormat::Png)
         .ok()?;
     Some(png)
@@ -219,6 +203,32 @@ mod tests {
         assert_eq!(art_png(b"not an image"), None);
         assert_eq!(art_png(&[]), None);
         assert_eq!(art_png(&cover()[..40]), None);
+    }
+
+    /// Scaling such an image before cropping it would need hundreds of MB, and would blend
+    /// the red neighbours into the blue centre pixel.
+    #[test]
+    fn art_png_crops_an_extremely_long_cover_before_scaling() {
+        for (w, h) in [(8191, 1), (1, 8191)] {
+            let img = RgbaImage::from_fn(w, h, |x, y| {
+                if x + y == 4095 {
+                    Rgba([0, 0, 255, 255])
+                } else {
+                    Rgba([255, 0, 0, 255])
+                }
+            });
+            let mut bytes = Vec::new();
+            img.write_to(&mut Cursor::new(&mut bytes), ImageFormat::Png)
+                .unwrap();
+            let art = image::load_from_memory(&art_png(&bytes).unwrap())
+                .unwrap()
+                .to_rgba8();
+            assert_eq!(art.dimensions(), (160, 160));
+            assert!(
+                art.pixels().all(|p| p.0 == [0, 0, 255, 255]),
+                "{w}x{h}: neighbours leaked in"
+            );
+        }
     }
 
     #[test]

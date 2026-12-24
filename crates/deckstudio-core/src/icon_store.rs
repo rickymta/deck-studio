@@ -282,7 +282,7 @@ impl IconStore {
         if bytes.len() > MAX_ICON_INPUT {
             return Err(IconError::TooLarge);
         }
-        let png = process(bytes)?;
+        let png = encode_small(&decode_square(bytes, ICON_PX)?)?;
         let hash = hash_png(&png);
         if !self.by_hash.contains_key(&hash) {
             let path = self.file(&hash);
@@ -388,7 +388,10 @@ fn hash_png(png: &[u8]) -> String {
     digest.iter().take(8).map(|b| format!("{b:02x}")).collect()
 }
 
-fn process(bytes: &[u8]) -> Result<Vec<u8>, IconError> {
+/// Decodes an untrusted PNG, JPEG or WebP within size and memory limits, applies its
+/// orientation, crops the centre square and scales that to `px`×`px`. Cropping comes
+/// first, so an extremely long image never gets a huge scaled copy.
+pub fn decode_square(bytes: &[u8], px: u32) -> Result<RgbaImage, IconError> {
     let mut reader = ImageReader::new(Cursor::new(bytes))
         .with_guessed_format()
         .map_err(|e| IconError::Decode(e.to_string()))?;
@@ -412,14 +415,14 @@ fn process(bytes: &[u8]) -> Result<Vec<u8>, IconError> {
     let side = w.min(h);
     let cropped =
         image::imageops::crop_imm(&img, (w - side) / 2, (h - side) / 2, side, side).to_image();
-    let mut out = image::imageops::resize(&cropped, ICON_PX, ICON_PX, Resize::Lanczos3);
+    let mut out = image::imageops::resize(&cropped, px, px, Resize::Lanczos3);
     // Lanczos can overshoot; keep colours of fully transparent pixels tidy.
     for p in out.pixels_mut() {
         if p.0[3] == 0 {
             p.0 = [0, 0, 0, 0];
         }
     }
-    encode_small(&out)
+    Ok(out)
 }
 
 /// Encodes with maximum compression; if the result is still over the limit
