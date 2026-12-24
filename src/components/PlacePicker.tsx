@@ -10,6 +10,9 @@ import {
 } from '../lib/dashboard'
 import { useDashboardChanged } from '../lib/useDashboardChanged'
 import Alert from './Alert'
+import Button from './ui/Button'
+import Card from './ui/Card'
+import { inputClass } from './ui/Field'
 
 const KINDS: ['place', 'weather'] = ['place', 'weather']
 const DEBOUNCE_MS = 400
@@ -88,34 +91,27 @@ export default function PlacePicker() {
   const shown = query.trim() === '' ? [] : results
 
   return (
-    <section className="mt-8">
-      <h2 className="text-sm uppercase tracking-wide text-zinc-400">Weather city</h2>
+    <Card title="Weather city">
       <Alert message={failure} />
       <Alert message={loadError} />
       <Alert message={liveError} />
       {place ? (
-        <div className="mt-2 flex items-center gap-3">
+        <div className="flex items-center gap-3">
           <div className="flex-1">
             <p>{placeLabel(place)}</p>
             {weather ? (
-              <p className="text-sm text-zinc-400">
+              <p className="text-sm text-muted">
                 {Math.round(weather.current.tempC)}°C · {weatherLabel(weather.current.code)} ·{' '}
                 {Math.round(weather.current.windKmh)} km/h
               </p>
             ) : (
-              <p className="text-sm text-zinc-400">Weather not loaded yet.</p>
+              <p className="text-sm text-muted">Weather not loaded yet.</p>
             )}
           </div>
-          <button
-            type="button"
-            onClick={clear}
-            className="rounded border border-zinc-600 px-3 py-1 text-sm hover:bg-zinc-800"
-          >
-            Clear
-          </button>
+          <Button onClick={clear}>Clear</Button>
         </div>
       ) : (
-        <p className="mt-2 text-zinc-400">No city selected.</p>
+        <p className="text-sm text-muted">No city selected.</p>
       )}
       <input
         type="search"
@@ -126,16 +122,16 @@ export default function PlacePicker() {
           setQuery(e.target.value)
           setResults([])
         }}
-        className="mt-3 w-full rounded border border-zinc-700 bg-zinc-800 px-3 py-2 text-zinc-100 placeholder:text-zinc-500"
+        className={`mt-3 w-full ${inputClass}`}
       />
       {shown.length > 0 && (
-        <ul className="mt-2 divide-y divide-zinc-800 rounded border border-zinc-800">
+        <ul className="mt-2 divide-y divide-line overflow-hidden rounded-lg border border-line">
           {shown.map((p) => (
             <li key={`${p.lat},${p.lon}`}>
               <button
                 type="button"
                 onClick={() => choose(p)}
-                className="w-full px-3 py-2 text-left hover:bg-zinc-800"
+                className="w-full px-3 py-2 text-left hover:bg-white/5"
               >
                 {placeLabel(p)}
               </button>
@@ -143,6 +139,6 @@ export default function PlacePicker() {
           ))}
         </ul>
       )}
-    </section>
+    </Card>
   )
 }

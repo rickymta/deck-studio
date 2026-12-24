@@ -1,0 +1,58 @@
+import { isTauri } from '../../lib/demo'
+import type { SectionActions } from '../../lib/dirty'
+import Button from '../ui/Button'
+import Pill from '../ui/Pill'
+
+export interface ShellInfo {
+  version: string | null
+  /** Phones connected right now. */
+  connected: number
+}
+
+function Logo() {
+  return (
+    <svg viewBox="0 0 24 24" width={24} height={24} aria-hidden className="text-accent">
+      <g fill="currentColor">
+        <rect x="2" y="2" width="9" height="9" rx="2.5" />
+        <rect x="13" y="2" width="9" height="9" rx="2.5" opacity="0.55" />
+        <rect x="2" y="13" width="9" height="9" rx="2.5" opacity="0.55" />
+        <rect x="13" y="13" width="9" height="9" rx="2.5" opacity="0.3" />
+      </g>
+    </svg>
+  )
+}
+
+export default function TopBar({
+  info,
+  actions,
+}: {
+  info: ShellInfo
+  actions: SectionActions | null
+}) {
+  const idle = !actions?.dirty || actions.saving
+  return (
+    <header className="flex h-14 shrink-0 items-center gap-3 border-b border-line px-5">
+      <Logo />
+      <span className="font-semibold">DeckStudio</span>
+      {info.version && <span className="text-xs text-muted">v{info.version}</span>}
+      <span role="status">
+        <Pill dot={info.connected > 0}>
+          {info.connected} {info.connected === 1 ? 'phone' : 'phones'} connected
+        </Pill>
+      </span>
+      {!isTauri && <Pill>Demo data</Pill>}
+      <div className="ml-auto flex gap-2">
+        {actions?.revert && (
+          <Button onClick={actions.revert} disabled={idle}>
+            Revert
+          </Button>
+        )}
+        {actions?.save && (
+          <Button variant="primary" onClick={actions.save} disabled={idle}>
+            {actions.saving ? 'Saving…' : 'Save'}
+          </Button>
+        )}
+      </div>
+    </header>
+  )
+}

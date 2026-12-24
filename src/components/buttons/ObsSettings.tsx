@@ -11,9 +11,9 @@ import {
   type ObsTestResult,
 } from '../../lib/obsApi'
 import Alert from '../Alert'
-
-const input = 'rounded border border-zinc-700 bg-zinc-800 px-2 py-1 text-sm'
-const btn = 'rounded bg-zinc-700 px-3 py-1 text-sm hover:bg-zinc-600 disabled:opacity-40'
+import Button from '../ui/Button'
+import { inputClass } from '../ui/Field'
+import Toggle from '../ui/Toggle'
 
 export default function ObsSettings() {
   const [open, setOpen] = useState(false)
@@ -22,20 +22,14 @@ export default function ObsSettings() {
   return (
     <section aria-label="OBS">
       <div className="flex items-center gap-2">
-        <button
-          type="button"
-          aria-expanded={open}
-          aria-controls={panelId}
-          onClick={() => setOpen((o) => !o)}
-          className={btn}
-        >
+        <Button aria-expanded={open} aria-controls={panelId} onClick={() => setOpen((o) => !o)}>
           OBS…
-        </button>
-        <span role="status" aria-label="OBS connection" className="text-sm text-zinc-400">
+        </Button>
+        <span role="status" aria-label="OBS connection" className="text-sm text-muted">
           OBS: {statusLabel(status)}
         </span>
         {status?.detail && status.state !== 'connected' && (
-          <span className="text-xs text-zinc-500">{status.detail}</span>
+          <span className="text-xs text-muted">{status.detail}</span>
         )}
       </div>
       <div id={panelId} hidden={!open}>
@@ -152,14 +146,14 @@ function Form() {
   }
 
   if (loadError) return <Alert message={`Cannot read the OBS settings: ${loadError}`} />
-  if (!settings) return <p className="mt-2 text-sm text-zinc-400">Loading…</p>
+  if (!settings) return <p className="mt-2 text-sm text-muted">Loading…</p>
 
   return (
-    <div className="mt-2 space-y-3 rounded-lg border border-zinc-800 p-3">
+    <div className="mt-3 space-y-3 border-t border-line pt-3">
       {settings.settingsError && (
         <div
           role="alert"
-          className="rounded-lg border border-red-500 bg-red-950 p-3 text-sm text-red-200"
+          className="rounded-lg border border-danger/50 bg-danger/10 p-3 text-sm text-danger"
         >
           obs.json is corrupt — changes are not saved until you fix or delete it
           <p className="mt-1 break-words font-mono text-xs">{settings.settingsError}</p>
@@ -168,25 +162,22 @@ function Form() {
       {settings.passwordFallback && (
         <div
           role="alert"
-          className="rounded-lg border border-amber-500 bg-amber-950 p-3 text-sm text-amber-200"
+          className="rounded-lg border border-warn/40 bg-warn/10 p-3 text-sm text-warn"
         >
           No system keychain — the OBS password is stored in a private file
         </div>
       )}
-      <label className="flex items-center gap-2 text-sm">
-        <input
-          type="checkbox"
-          checked={enabled}
-          onChange={(e) => {
-            setEnabled(e.target.checked)
-            edited()
-          }}
-        />
-        Connect to OBS
-      </label>
+      <Toggle
+        label="Connect to OBS"
+        checked={enabled}
+        onChange={(next) => {
+          setEnabled(next)
+          edited()
+        }}
+      />
       <div className="flex flex-wrap gap-3">
         <label className="block text-sm">
-          <span className="text-xs uppercase tracking-wide text-zinc-400">Address</span>
+          <span className="text-xs uppercase tracking-wide text-muted">Address</span>
           <input
             value={host}
             onChange={(e) => {
@@ -194,11 +185,11 @@ function Form() {
               edited()
             }}
             spellCheck={false}
-            className={`mt-1 block w-48 ${input}`}
+            className={`mt-1 block w-48 ${inputClass}`}
           />
         </label>
         <label className="block text-sm">
-          <span className="text-xs uppercase tracking-wide text-zinc-400">Port</span>
+          <span className="text-xs uppercase tracking-wide text-muted">Port</span>
           <input
             value={port}
             inputMode="numeric"
@@ -206,24 +197,19 @@ function Form() {
               setPort(e.target.value)
               edited()
             }}
-            className={`mt-1 block w-24 ${input}`}
+            className={`mt-1 block w-24 ${inputClass}`}
           />
         </label>
       </div>
       <div className="flex flex-wrap items-center gap-2">
-        <button type="button" onClick={() => void save()} disabled={busy} className={btn}>
+        <Button onClick={() => void save()} disabled={busy}>
           Save settings
-        </button>
-        <button
-          type="button"
-          onClick={() => void runTest()}
-          disabled={busy || test === 'running'}
-          className={btn}
-        >
+        </Button>
+        <Button onClick={() => void runTest()} disabled={busy || test === 'running'}>
           {test === 'running' ? 'Testing…' : 'Test'}
-        </button>
+        </Button>
         {test && test !== 'running' && test.ok && (
-          <span role="status" className="text-sm text-emerald-400">
+          <span role="status" className="text-sm text-accent">
             Connected — OBS {test.version}
           </span>
         )}
@@ -231,36 +217,26 @@ function Form() {
       {test && test !== 'running' && !test.ok && <Alert message={test.error} />}
       <div className="flex flex-wrap items-end gap-2">
         <label className="block text-sm">
-          <span className="text-xs uppercase tracking-wide text-zinc-400">Password</span>
+          <span className="text-xs uppercase tracking-wide text-muted">Password</span>
           <input
             type="password"
             autoComplete="off"
             value={password}
             placeholder={settings.hasPassword ? 'Saved' : ''}
             onChange={(e) => setPassword(e.target.value)}
-            className={`mt-1 block w-56 ${input}`}
+            className={`mt-1 block w-56 ${inputClass}`}
           />
         </label>
-        <button
-          type="button"
-          onClick={() => void savePassword()}
-          disabled={busy || password === ''}
-          className={btn}
-        >
+        <Button onClick={() => void savePassword()} disabled={busy || password === ''}>
           Set password
-        </button>
-        <button
-          type="button"
-          onClick={() => void clearPassword()}
-          disabled={busy || !settings.hasPassword}
-          className={btn}
-        >
+        </Button>
+        <Button onClick={() => void clearPassword()} disabled={busy || !settings.hasPassword}>
           Clear password
-        </button>
+        </Button>
       </div>
-      {password !== '' && <p className="text-xs text-amber-300">Press Set to save the password</p>}
+      {password !== '' && <p className="text-xs text-warn">Press Set to save the password</p>}
       {saved && (
-        <p role="status" className="text-sm text-emerald-400">
+        <p role="status" className="text-sm text-accent">
           {saved}
         </p>
       )}

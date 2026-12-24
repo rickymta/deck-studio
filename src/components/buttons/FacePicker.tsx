@@ -10,6 +10,8 @@ import {
 } from '../../lib/deckApi'
 import Alert from '../Alert'
 import FaceThumb from './FaceThumb'
+import Button from '../ui/Button'
+import { inputClass } from '../ui/Field'
 
 const KINDS = ['none', 'image', 'glyph', 'builtin'] as const
 const LABELS = { none: 'None', image: 'Image', glyph: 'Glyph', builtin: 'Built-in' }
@@ -44,7 +46,7 @@ function BuiltinTile({
       aria-label={`${prefix}${icon.name}`}
       aria-pressed={selected}
       onClick={onPick}
-      className={`flex h-10 w-10 items-center justify-center rounded bg-zinc-800 ${selected ? 'ring-2 ring-sky-400' : 'hover:bg-zinc-700'}`}
+      className={`flex h-10 w-10 items-center justify-center rounded bg-bg ${selected ? 'ring-2 ring-accent' : 'hover:bg-white/10'}`}
     >
       {src ? <img src={src} alt="" width={28} height={28} draggable={false} /> : null}
     </button>
@@ -122,7 +124,7 @@ export default function FacePicker({
   const prefix = legend === 'Face' ? '' : `${legend}: `
   return (
     <fieldset>
-      <legend className="text-xs uppercase tracking-wide text-zinc-400">{legend}</legend>
+      <legend className="text-xs uppercase tracking-wide text-muted">{legend}</legend>
       <div role="radiogroup" aria-label={`${legend} type`} className="mt-1 flex gap-1">
         {KINDS.map((k) => (
           <button
@@ -132,28 +134,26 @@ export default function FacePicker({
             aria-checked={face.kind === k}
             aria-label={`${prefix}${LABELS[k]}`}
             onClick={() => switchKind(k)}
-            className={`rounded px-2 py-1 text-sm ${face.kind === k ? 'bg-zinc-600 text-white' : 'bg-zinc-800 text-zinc-300 hover:bg-zinc-700'}`}
+            className={`rounded-lg px-2 py-1 text-sm ${face.kind === k ? 'bg-white/10 text-text' : 'text-muted hover:bg-white/5 hover:text-text'}`}
           >
             {LABELS[k]}
           </button>
         ))}
       </div>
       {face.kind === 'image' && (
-        <div className="mt-2 flex items-center gap-3 rounded border border-dashed border-zinc-600 p-2">
-          <div className="flex h-12 w-12 items-center justify-center rounded bg-zinc-800">
+        <div className="mt-2 flex items-center gap-3 rounded-lg border border-dashed border-line p-2">
+          <div className="flex h-12 w-12 items-center justify-center rounded bg-bg">
             {face.hash && <FaceThumb face={face} size={40} />}
           </div>
           <div className="text-sm">
-            <button
-              type="button"
+            <Button
               aria-label={`${prefix}${busy ? 'Importing…' : 'Choose image…'}`}
               disabled={busy}
               onClick={() => void choose()}
-              className="rounded bg-zinc-700 px-3 py-1 hover:bg-zinc-600 disabled:opacity-50"
             >
               {busy ? 'Importing…' : 'Choose image…'}
-            </button>
-            <p className="mt-1 text-xs text-zinc-500">png, jpg, webp or gif</p>
+            </Button>
+            <p className="mt-1 text-xs text-muted">png, jpg, webp or gif</p>
           </div>
         </div>
       )}
@@ -164,7 +164,7 @@ export default function FacePicker({
           maxLength={16}
           placeholder="1–4 characters or an emoji"
           onChange={(e) => onChange({ kind: 'glyph', text: e.target.value })}
-          className="mt-2 w-full rounded border border-zinc-700 bg-zinc-800 px-2 py-1"
+          className={`mt-2 w-full ${inputClass}`}
         />
       )}
       {face.kind === 'builtin' && (

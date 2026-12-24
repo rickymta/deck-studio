@@ -576,8 +576,6 @@ pub fn run() {
             dashboard_cmd::set_todo_done,
             dashboard_cmd::remove_todo,
             dashboard_cmd::reorder_todos,
-            dashboard_cmd::get_slides,
-            dashboard_cmd::set_slides,
             alerts_task::get_alerts,
             alerts_task::set_alerts,
             panel_cmd::get_panel,

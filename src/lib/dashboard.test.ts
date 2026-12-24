@@ -2,23 +2,14 @@ import { describe, expect, it } from 'vitest'
 import {
   applyAlertsDraft,
   canMove,
-  canToggle,
   formatDue,
-  moveSlide,
   placeLabel,
-  slideName,
   sortTodos,
   validateAlerts,
   validateTodo,
   weatherLabel,
   type AlertSettings,
-  type SlideSetting,
 } from './dashboard'
-
-const slides = (...flags: boolean[]): SlideSetting[] => {
-  const ids = ['details', 'deck', 'agenda'] as const
-  return flags.map((enabled, i) => ({ id: ids[i], enabled }))
-}
 
 describe('sortTodos', () => {
   it('puts open items first, then by order', () => {
@@ -38,45 +29,6 @@ describe('sortTodos', () => {
     ]
     sortTodos(input)
     expect(input[0].done).toBe(true)
-  })
-})
-
-describe('moveSlide', () => {
-  it('moves down and up', () => {
-    const s = slides(true, true, true)
-    expect(moveSlide(s, 0, 1).map((x) => x.id)).toEqual(['deck', 'details', 'agenda'])
-    expect(moveSlide(s, 2, -1).map((x) => x.id)).toEqual(['details', 'agenda', 'deck'])
-  })
-
-  it('is a no-op at the edges', () => {
-    const s = slides(true, true, true)
-    expect(moveSlide(s, 0, -1)).toEqual(s)
-    expect(moveSlide(s, 2, 1)).toEqual(s)
-    expect(moveSlide(s, 9, 1)).toEqual(s)
-  })
-
-  it('does not mutate the input', () => {
-    const s = slides(true, true, true)
-    moveSlide(s, 0, 1)
-    expect(s[0].id).toBe('details')
-  })
-})
-
-describe('canToggle', () => {
-  it('refuses to turn off the last enabled slide', () => {
-    expect(canToggle(slides(false, false, true), 2)).toBe(false)
-  })
-
-  it('allows turning off when another is enabled', () => {
-    expect(canToggle(slides(true, false, true), 2)).toBe(true)
-  })
-
-  it('always allows turning a disabled slide on', () => {
-    expect(canToggle(slides(false, false, true), 0)).toBe(true)
-  })
-
-  it('rejects an out-of-range index', () => {
-    expect(canToggle(slides(true), 5)).toBe(false)
   })
 })
 
@@ -154,14 +106,6 @@ describe('weatherLabel', () => {
 
   it('falls back for unknown codes', () => {
     expect(weatherLabel(42)).toBe('Unknown')
-  })
-})
-
-describe('slideName', () => {
-  it('uses the exact display names', () => {
-    expect(slideName('details')).toBe('Computer stats')
-    expect(slideName('deck')).toBe('Buttons')
-    expect(slideName('agenda')).toBe('Calendar & to-dos')
   })
 })
 

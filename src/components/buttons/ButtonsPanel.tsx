@@ -43,6 +43,7 @@ import Inspector from './Inspector'
 import ObsSettings from './ObsSettings'
 import PageTree from './PageTree'
 import PresetLibrary from './PresetLibrary'
+import Button from '../ui/Button'
 
 export default function ButtonsPanel({
   onDirtyChange,
@@ -182,22 +183,21 @@ export default function ButtonsPanel({
 
   if (loadError) {
     return (
-      <div className="mt-6">
-        <div role="alert" className="rounded-lg border border-red-500 bg-red-950 p-4 text-red-200">
+      <div>
+        <div
+          role="alert"
+          className="rounded-lg border border-danger/50 bg-danger/10 p-4 text-danger"
+        >
           <p className="font-medium">The button deck cannot be loaded.</p>
           <p className="mt-1 break-words font-mono text-sm">{loadError}</p>
         </div>
-        <button
-          type="button"
-          onClick={load}
-          className="mt-3 rounded bg-zinc-700 px-3 py-1 text-sm hover:bg-zinc-600"
-        >
+        <Button onClick={load} className="mt-3">
           Retry
-        </button>
+        </Button>
       </div>
     )
   }
-  if (!deck) return <p className="mt-6 text-zinc-400">Loading…</p>
+  if (!deck) return <p className="text-sm text-muted">Loading…</p>
 
   const page = findPage(deck, pageId) ?? findPage(deck, deck.home)!
   const selected: ButtonDef | null =
@@ -376,58 +376,39 @@ export default function ButtonsPanel({
     }
   }
 
-  const btn =
-    'rounded bg-zinc-700 px-3 py-1 text-sm hover:bg-zinc-600 disabled:opacity-40 disabled:hover:bg-zinc-700'
   return (
-    <div className="mt-4">
-      <div className="mb-3 space-y-2">
+    <div>
+      <div className="mb-4 space-y-2 rounded-card border border-line bg-card p-4">
         <ObsSettings />
         <AudioStatus />
       </div>
       <div className="flex flex-wrap items-center gap-2">
-        <button type="button" onClick={undo} disabled={!history.canUndo} className={btn}>
+        <Button onClick={undo} disabled={!history.canUndo}>
           Undo
-        </button>
-        <button type="button" onClick={redo} disabled={!history.canRedo} className={btn}>
+        </Button>
+        <Button onClick={redo} disabled={!history.canRedo}>
           Redo
-        </button>
-        <button
-          type="button"
-          onClick={() => void save()}
-          disabled={saving || !dirty}
-          className="rounded bg-sky-700 px-4 py-1 text-sm font-medium hover:bg-sky-600 disabled:opacity-40 disabled:hover:bg-sky-700"
-        >
+        </Button>
+        <Button onClick={() => void save()} disabled={saving || !dirty} variant="primary">
           {saving ? 'Saving…' : 'Save'}
-        </button>
+        </Button>
         {dirty ? (
-          <span role="status" className="text-sm text-amber-300">
+          <span role="status" className="text-sm text-warn">
             Unsaved changes — the phone is not updated until you save.
           </span>
         ) : (
-          <span className="text-sm text-zinc-500">All changes saved.</span>
+          <span className="text-sm text-muted">All changes saved.</span>
         )}
       </div>
 
       {conflict && (
         <div
           role="alert"
-          className="mt-3 flex flex-wrap items-center gap-3 rounded-lg border border-amber-500 bg-amber-950 p-3 text-amber-200"
+          className="mt-3 flex flex-wrap items-center gap-3 rounded-lg border border-warn/40 bg-warn/10 p-3 text-warn"
         >
           <span>Deck changed elsewhere.</span>
-          <button
-            type="button"
-            onClick={() => adopt(conflict)}
-            className="rounded bg-amber-700 px-3 py-1 text-sm text-white hover:bg-amber-600"
-          >
-            Reload
-          </button>
-          <button
-            type="button"
-            onClick={() => setConflict(null)}
-            className="rounded bg-zinc-700 px-3 py-1 text-sm text-white hover:bg-zinc-600"
-          >
-            Keep mine
-          </button>
+          <Button onClick={() => adopt(conflict)}>Reload</Button>
+          <Button onClick={() => setConflict(null)}>Keep mine</Button>
         </div>
       )}
       <Alert message={saveError} />
@@ -435,7 +416,7 @@ export default function ButtonsPanel({
       {shownIssues && (
         <div
           role="alert"
-          className="mt-2 rounded-lg border border-red-500 bg-red-950 p-3 text-red-200"
+          className="mt-2 rounded-lg border border-danger/50 bg-danger/10 p-3 text-danger"
         >
           <p className="font-medium">Fix these before saving:</p>
           <ul className="mt-1 list-disc pl-5 text-sm">
@@ -453,7 +434,7 @@ export default function ButtonsPanel({
         </div>
       )}
 
-      <div className="mt-4 grid gap-4 lg:grid-cols-[14rem_minmax(0,1fr)_20rem]">
+      <div className="mt-4 grid gap-4 xl:grid-cols-[14rem_minmax(0,1fr)_20rem]">
         <PageTree
           deck={deck}
           selected={page.id}

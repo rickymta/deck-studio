@@ -1,5 +1,8 @@
 import { useState } from 'react'
 import type { DeckConfig, PageConfig } from '../../lib/deck'
+import Button from '../ui/Button'
+import { inputClass } from '../ui/Field'
+import Icon from '../ui/Icon'
 
 const MIME = 'application/x-deck-page'
 
@@ -45,8 +48,8 @@ export default function PageTree(p: Props) {
           onDragOver={allowDrop(page.id)}
           onDragLeave={() => setOver(null)}
           onDrop={dropOn(page.id)}
-          style={{ paddingLeft: depth * 14 }}
-          className={`group flex items-center gap-1 rounded px-1 py-0.5 ${p.selected === page.id ? 'bg-zinc-700' : 'hover:bg-zinc-800'} ${over === page.id ? 'ring-1 ring-sky-400' : ''}`}
+          style={{ paddingLeft: 8 + depth * 14 }}
+          className={`group flex items-center gap-1 rounded-lg px-2 py-1 ${p.selected === page.id ? 'bg-white/10' : 'hover:bg-white/5'} ${over === page.id ? 'ring-1 ring-accent' : ''}`}
         >
           {renaming === page.id ? (
             <input
@@ -61,18 +64,18 @@ export default function PageTree(p: Props) {
                 if (e.key === 'Enter') e.currentTarget.blur()
                 if (e.key === 'Escape') setRenaming(null)
               }}
-              className="min-w-0 flex-1 rounded border border-zinc-600 bg-zinc-900 px-1 text-sm"
+              className="min-w-0 flex-1 rounded border border-line bg-bg px-1 text-sm"
             />
           ) : (
             <button
               type="button"
               onClick={() => p.onSelect(page.id)}
               onDoubleClick={() => setRenaming(page.id)}
-              className="min-w-0 flex-1 truncate text-left text-sm"
+              className="flex min-w-0 flex-1 items-center gap-1.5 text-left text-sm"
             >
-              {page.parent !== null ? '📁 ' : ''}
-              {page.name}
-              {isHome && <span className="ml-1 text-xs text-sky-300">(home)</span>}
+              {page.parent !== null && <Icon name="folder" />}
+              <span className="truncate">{page.name}</span>
+              {isHome && <span className="text-xs text-accent">(home)</span>}
             </button>
           )}
           <span className="flex gap-0.5 text-xs opacity-0 focus-within:opacity-100 group-hover:opacity-100">
@@ -81,18 +84,18 @@ export default function PageTree(p: Props) {
               title="Rename"
               aria-label={`Rename ${page.name}`}
               onClick={() => setRenaming(page.id)}
-              className="rounded px-1 hover:bg-zinc-600"
+              className="rounded px-1 hover:bg-white/10"
             >
-              ✎
+              <Icon name="pencil" />
             </button>
             <button
               type="button"
               title="Add folder inside"
               aria-label={`Add folder in ${page.name}`}
               onClick={() => p.onAdd(page.id)}
-              className="rounded px-1 hover:bg-zinc-600"
+              className="rounded px-1 hover:bg-white/10"
             >
-              +
+              <Icon name="plus" />
             </button>
             {page.parent === null && !isHome && (
               <button
@@ -100,9 +103,9 @@ export default function PageTree(p: Props) {
                 title="Make home"
                 aria-label={`Make ${page.name} home`}
                 onClick={() => p.onSetHome(page.id)}
-                className="rounded px-1 hover:bg-zinc-600"
+                className="rounded px-1 hover:bg-white/10"
               >
-                ⌂
+                <Icon name="home" />
               </button>
             )}
             {!isHome &&
@@ -115,7 +118,7 @@ export default function PageTree(p: Props) {
                     p.onDelete(page.id)
                   }}
                   onBlur={() => setConfirming(null)}
-                  className="rounded bg-red-700 px-1"
+                  className="rounded bg-danger px-1 text-bg"
                 >
                   Delete?
                 </button>
@@ -125,9 +128,9 @@ export default function PageTree(p: Props) {
                   title="Delete"
                   aria-label={`Delete ${page.name}`}
                   onClick={() => setConfirming(page.id)}
-                  className="rounded px-1 hover:bg-zinc-600"
+                  className="rounded px-1 hover:bg-white/10"
                 >
-                  ✕
+                  <Icon name="close" />
                 </button>
               ))}
           </span>
@@ -139,29 +142,25 @@ export default function PageTree(p: Props) {
 
   const roots = p.deck.pages.filter((x) => x.parent === null)
   return (
-    <nav aria-label="Pages" className="rounded-lg border border-zinc-800 p-2">
+    <nav aria-label="Pages" className="self-start rounded-card border border-line bg-card p-3">
       <div className="mb-2 flex items-center justify-between">
-        <h2 className="text-xs uppercase tracking-wide text-zinc-400">Pages</h2>
-        <button
-          type="button"
-          onClick={() => p.onAdd(null)}
-          className="rounded bg-zinc-700 px-2 py-0.5 text-xs hover:bg-zinc-600"
-        >
+        <h2 className="text-xs uppercase tracking-wide text-muted">Pages</h2>
+        <Button onClick={() => p.onAdd(null)} size="xs">
           + Page
-        </button>
+        </Button>
       </div>
       <ul>{roots.map((r) => node(r, 0))}</ul>
       {(() => {
         const cur = p.deck.pages.find((x) => x.id === p.selected)
         if (!cur) return null
         return (
-          <label className="mt-2 block text-xs text-zinc-400">
+          <label className="mt-2 block text-xs text-muted">
             Parent of {cur.name}
             <select
               aria-label="Parent"
               value={cur.parent ?? ''}
               onChange={(e) => p.onReparent(cur.id, e.target.value === '' ? null : e.target.value)}
-              className="mt-1 w-full rounded border border-zinc-700 bg-zinc-800 px-1 py-0.5 text-sm text-zinc-100"
+              className={`mt-1 w-full ${inputClass}`}
             >
               <option value="">(top level)</option>
               {p.deck.pages
@@ -179,7 +178,7 @@ export default function PageTree(p: Props) {
         onDragOver={allowDrop('root')}
         onDragLeave={() => setOver(null)}
         onDrop={dropOn(null)}
-        className={`mt-2 rounded border border-dashed px-2 py-1 text-center text-xs text-zinc-500 ${over === 'root' ? 'border-sky-400' : 'border-zinc-700'}`}
+        className={`mt-2 rounded border border-dashed px-2 py-1 text-center text-xs text-muted ${over === 'root' ? 'border-accent' : 'border-line'}`}
       >
         Drop here to make a top-level page
       </div>

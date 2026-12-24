@@ -7,7 +7,7 @@ export default function AudioStatus() {
     <div
       role="status"
       aria-label="System audio"
-      className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-zinc-300"
+      className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-text"
     >
       {a.available ? (
         <>
@@ -15,12 +15,12 @@ export default function AudioStatus() {
           <span>Speakers: {a.muted ? 'muted' : 'on'}</span>
         </>
       ) : (
-        <span className="text-zinc-500">No speakers</span>
+        <span className="text-muted">No speakers</span>
       )}
       {a.micAvailable ? (
         <span>Microphone: {a.micMuted ? 'muted' : 'on'}</span>
       ) : (
-        <span className="text-zinc-500">No microphone</span>
+        <span className="text-muted">No microphone</span>
       )}
     </div>
   )

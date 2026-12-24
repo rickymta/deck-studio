@@ -1,6 +1,6 @@
-//! Tauri commands for the Dashboard section: weather place, slides and to-dos.
+//! Tauri commands for the Planner section: weather place and to-dos.
 
-use deckstudio_core::dashboard::{DashboardEvent, SavedPlace, SlideSetting};
+use deckstudio_core::dashboard::{DashboardEvent, SavedPlace};
 use deckstudio_core::protocol::{Todo, WeatherMessage};
 use deckstudio_weather::{PlaceCandidate, search_places as geocode};
 use serde::Serialize;
@@ -150,16 +150,6 @@ pub fn reorder_todos(agent: State<'_, Agent>, ids: Vec<String>) -> Result<(), St
         .dashboard()
         .reorder_todos(&ids)
         .map_err(err)
-}
-
-#[tauri::command]
-pub fn get_slides(agent: State<'_, Agent>) -> Result<Vec<SlideSetting>, String> {
-    Ok(running(&agent)?.dashboard().slides())
-}
-
-#[tauri::command]
-pub fn set_slides(agent: State<'_, Agent>, slides: Vec<SlideSetting>) -> Result<(), String> {
-    running(&agent)?.dashboard().set_slides(slides).map_err(err)
 }
 
 #[cfg(test)]

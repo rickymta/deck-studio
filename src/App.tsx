@@ -1,25 +1,28 @@
+import { getVersion } from '@tauri-apps/api/app'
 import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
-import { disable, enable, isEnabled } from '@tauri-apps/plugin-autostart'
 import { useCallback, useEffect, useState } from 'react'
+import Alert from './components/Alert'
 import ButtonsPanel from './components/buttons/ButtonsPanel'
-import DashboardPanel from './components/DashboardPanel'
-import DeviceList from './components/DeviceList'
-import PairingPanel from './components/PairingPanel'
+import DevicesSection from './components/sections/DevicesSection'
+import GeneralSection from './components/sections/GeneralSection'
+import PlannerSection from './components/sections/PlannerSection'
+import AppShell from './components/shell/AppShell'
+import Card from './components/ui/Card'
+import type { SectionId } from './lib/dirty'
 import type { DevicesChanged, DeviceView } from './lib/pairing'
-import { endpoints, type ServerInfo } from './lib/serverInfo'
+import type { ServerInfo } from './lib/serverInfo'
 
 const POLL_MS = 2000
 
 export default function App() {
   const [info, setInfo] = useState<ServerInfo | null>(null)
   const [failure, setFailure] = useState<string | null>(null)
+  const [version, setVersion] = useState<string | null>(null)
   const [devices, setDevices] = useState<DeviceView[]>([])
   const [deviceFailure, setDeviceFailure] = useState<string | null>(null)
-  const [autostart, setAutostart] = useState<boolean | null>(null)
-  const [autostartFailure, setAutostartFailure] = useState<string | null>(null)
   const [now, setNow] = useState(() => Date.now())
-  const [tab, setTab] = useState<'devices' | 'dashboard' | 'buttons'>('devices')
+  const [section, setSection] = useState<SectionId>('pages')
   const [buttonsDirty, setButtonsDirty] = useState(false)
 
   const refreshDevices = useCallback(() => {
@@ -49,25 +52,24 @@ export default function App() {
   }, [refreshDevices])
 
   useEffect(() => {
+    // The tray's "Add device" starts pairing in the Devices section: bring it to the front.
     let active = true
-    isEnabled()
-      .then((enabled) => {
-        if (active) setAutostart(enabled)
-      })
-      .catch((e: unknown) => {
-        if (active) setAutostartFailure(String(e))
-      })
+    let unlisten: (() => void) | undefined
+    void listen('tray-add-device', () => setSection('devices')).then((fn) => {
+      if (active) unlisten = fn
+      else fn()
+    })
     return () => {
       active = false
+      unlisten?.()
     }
   }, [])
 
-  const toggleAutostart = (next: boolean) => {
-    setAutostartFailure(null)
-    ;(next ? enable() : disable())
-      .then(() => setAutostart(next))
-      .catch((e: unknown) => setAutostartFailure(String(e)))
-  }
+  useEffect(() => {
+    getVersion()
+      .then(setVersion)
+      .catch((e: unknown) => console.error('cannot read the app version', e))
+  }, [])
 
   useEffect(() => {
     let active = true
@@ -91,95 +93,48 @@ export default function App() {
   }, [])
 
   const error = info?.error ?? failure
-  const list = info ? endpoints(info) : []
-  const connected = info?.connected ?? 0
 
+  // Every section stays mounted, so unsaved edits survive switching.
   return (
-    <main className="min-h-screen bg-zinc-900 p-8 text-zinc-100">
-      <h1 className="text-2xl font-semibold">DeckStudio</h1>
-      <div role="tablist" className="mt-4 flex gap-2 border-b border-zinc-800">
-        {(['devices', 'dashboard', 'buttons'] as const).map((t) => (
-          <button
-            key={t}
-            type="button"
-            role="tab"
-            aria-selected={tab === t}
-            onClick={() => setTab(t)}
-            className={`px-3 py-2 text-sm ${tab === t ? 'border-b-2 border-zinc-100 text-zinc-100' : 'text-zinc-400 hover:text-zinc-200'}`}
-          >
-            {t === 'devices' ? 'Devices' : t === 'dashboard' ? 'Dashboard' : 'Buttons'}
-            {t === 'buttons' && buttonsDirty && <span aria-label="unsaved changes"> •</span>}
-          </button>
-        ))}
-      </div>
-      {tab !== 'buttons' && buttonsDirty && (
-        <p role="status" className="mt-3 text-sm text-amber-300">
-          The Buttons tab has unsaved changes.{' '}
-          <button type="button" onClick={() => setTab('buttons')} className="underline">
-            Go back and save
-          </button>
-        </p>
+    <AppShell
+      section={section}
+      onSection={setSection}
+      info={{ version, connected: info?.connected ?? 0 }}
+      actions={null}
+      dirty={{
+        pages: false,
+        buttons: buttonsDirty,
+        planner: false,
+        devices: false,
+        general: false,
+      }}
+    >
+      {error && (
+        <div className="mb-4">
+          <Alert message={error} />
+        </div>
       )}
-      {tab === 'dashboard' && <DashboardPanel />}
-      <div hidden={tab !== 'buttons'}>
+      <div hidden={section !== 'pages'}>
+        <Card>Pages editor</Card>
+      </div>
+      <div hidden={section !== 'buttons'}>
         <ButtonsPanel onDirtyChange={setButtonsDirty} />
       </div>
-      <div hidden={tab !== 'devices'}>
-        <PairingPanel devices={devices} />
-        {error && (
-          <div
-            role="alert"
-            className="mt-6 rounded-lg border border-red-500 bg-red-950 p-4 text-red-200"
-          >
-            {error}
-          </div>
-        )}
-        {deviceFailure && (
-          <div
-            role="alert"
-            className="mt-6 rounded-lg border border-red-500 bg-red-950 p-4 text-red-200"
-          >
-            {deviceFailure}
-          </div>
-        )}
-        <DeviceList devices={devices} now={now} onChanged={refreshDevices} />
-        <section className="mt-8">
-          <h2 className="text-sm uppercase tracking-wide text-zinc-400">
-            Or enter one of these addresses on your phone
-          </h2>
-          {list.length > 0 ? (
-            <ul className="mt-2 space-y-1 font-mono text-xl">
-              {list.map((endpoint) => (
-                <li key={endpoint}>{endpoint}</li>
-              ))}
-            </ul>
-          ) : (
-            !error && <p className="mt-2 text-zinc-400">No network address found.</p>
-          )}
-        </section>
-        <section className="mt-8">
-          <label className="flex items-center gap-2">
-            <input
-              type="checkbox"
-              checked={autostart ?? false}
-              disabled={autostart === null}
-              onChange={(e) => toggleAutostart(e.target.checked)}
-            />
-            Start with system
-          </label>
-          {autostartFailure && (
-            <div
-              role="alert"
-              className="mt-3 rounded-lg border border-red-500 bg-red-950 p-3 text-red-200"
-            >
-              {autostartFailure}
-            </div>
-          )}
-        </section>
-        <p className="mt-8 text-lg">
-          {connected} {connected === 1 ? 'device' : 'devices'}
-        </p>
+      <div hidden={section !== 'planner'}>
+        <PlannerSection />
       </div>
-    </main>
+      <div hidden={section !== 'devices'}>
+        <DevicesSection
+          info={info}
+          devices={devices}
+          failure={deviceFailure}
+          now={now}
+          onChanged={refreshDevices}
+        />
+      </div>
+      <div hidden={section !== 'general'}>
+        <GeneralSection port={info?.port ?? null} version={version} />
+      </div>
+    </AppShell>
   )
 }

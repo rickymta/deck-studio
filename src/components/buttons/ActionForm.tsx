@@ -29,6 +29,8 @@ import {
 import { obsLists, type ObsLists } from '../../lib/obsApi'
 import Alert from '../Alert'
 import HotkeyRecorder from './HotkeyRecorder'
+import Button from '../ui/Button'
+import { inputClass } from '../ui/Field'
 
 const MEDIA: { key: MediaKey; label: string }[] = [
   { key: 'playPause', label: 'Play / pause' },
@@ -69,7 +71,7 @@ const BRIGHTNESS_OPS: { op: BrightnessOp; label: string }[] = [
 ]
 export const HOLD_MS = 1500
 
-const field = 'w-full rounded border border-zinc-700 bg-zinc-800 px-2 py-1 text-sm'
+const field = `w-full ${inputClass}`
 const COUNTDOWN_S = 2
 
 /** Run: hotkeys fire into the focused window (DeckStudio itself), so they wait 2 s, cancelable. */
@@ -126,35 +128,25 @@ function RunButton({
   }
 
   if (action.type === 'timer' && !saved)
-    return <p className="text-xs text-zinc-500">Save first to try the timer.</p>
+    return <p className="text-xs text-muted">Save first to try the timer.</p>
   return (
     <div>
       {count === null ? (
-        <button
-          type="button"
-          onClick={start}
-          className="rounded bg-emerald-700 px-3 py-1 text-sm hover:bg-emerald-600"
-        >
-          Run
-        </button>
+        <Button onClick={start}>Run</Button>
       ) : (
-        <button
-          type="button"
-          onClick={cancel}
-          className="rounded bg-red-700 px-3 py-1 text-sm hover:bg-red-600"
-        >
+        <Button onClick={cancel} variant="danger">
           Cancel ({count})
-        </button>
+        </Button>
       )}
       {action.type === 'hotkey' && (
-        <p role="status" className="mt-1 text-xs text-amber-300">
+        <p role="status" className="mt-1 text-xs text-warn">
           {count === null
             ? `Run presses the keys into the focused window, which is DeckStudio itself. It waits ${COUNTDOWN_S} s so you can switch windows first.`
             : `Switch to the target window now… firing in ${count} s.`}
         </p>
       )}
       {done && count === null && (
-        <p role="status" className="mt-1 text-xs text-emerald-400">
+        <p role="status" className="mt-1 text-xs text-accent">
           {level !== null ? `Volume: ${level}%` : 'Done.'}
         </p>
       )}
@@ -220,8 +212,7 @@ function HoldToRun({ op }: { op: PowerOp }) {
 
   return (
     <div>
-      <button
-        type="button"
+      <Button
         aria-describedby="hold-hint"
         onContextMenu={(e) => e.preventDefault()}
         onPointerDown={(e) => {
@@ -242,7 +233,8 @@ function HoldToRun({ op }: { op: PowerOp }) {
         onKeyUp={(e) => {
           if (e.key === ' ' || e.key === 'Enter') stop()
         }}
-        className="relative overflow-hidden rounded bg-red-800 px-3 py-1 text-sm hover:bg-red-700"
+        variant="danger"
+        className="relative overflow-hidden"
       >
         <span
           role={progress > 0 ? 'progressbar' : undefined}
@@ -250,16 +242,16 @@ function HoldToRun({ op }: { op: PowerOp }) {
           aria-valuemin={0}
           aria-valuemax={100}
           aria-valuenow={Math.round(progress * 100)}
-          className="absolute inset-y-0 left-0 bg-red-400/60"
+          className="absolute inset-y-0 left-0 bg-danger/40"
           style={{ width: `${progress * 100}%` }}
         />
         <span className="relative">Hold to run</span>
-      </button>
-      <p id="hold-hint" className="mt-1 text-xs text-amber-300">
+      </Button>
+      <p id="hold-hint" className="mt-1 text-xs text-warn">
         Hold for 1.5 s to run this on this computer — it acts immediately.
       </p>
       {done && (
-        <p role="status" className="mt-1 text-xs text-emerald-400">
+        <p role="status" className="mt-1 text-xs text-accent">
           Done.
         </p>
       )}
@@ -353,7 +345,6 @@ function CommandFields({
       setBusy(false)
     }
   }
-  const btn = 'rounded bg-zinc-700 px-3 py-1 text-sm hover:bg-zinc-600'
   return (
     <>
       <div className="flex gap-2">
@@ -365,14 +356,9 @@ function CommandFields({
           onChange={(e) => onChange({ ...action, program: e.target.value }, 'program')}
           className={`min-w-0 flex-1 ${field}`}
         />
-        <button
-          type="button"
-          aria-label="Choose program"
-          onClick={() => void pick('program')}
-          className={btn}
-        >
+        <Button aria-label="Choose program" onClick={() => void pick('program')}>
           Choose…
-        </button>
+        </Button>
       </div>
       <textarea
         aria-label="Command arguments (one per line)"
@@ -399,53 +385,41 @@ function CommandFields({
           }
           className={`min-w-0 flex-1 ${field}`}
         />
-        <button
-          type="button"
-          aria-label="Choose working folder"
-          onClick={() => void pick('cwd')}
-          className={btn}
-        >
+        <Button aria-label="Choose working folder" onClick={() => void pick('cwd')}>
           Choose…
-        </button>
+        </Button>
         {action.cwd != null && (
-          <button type="button" onClick={() => onChange({ ...action, cwd: null })} className={btn}>
-            Clear
-          </button>
+          <Button onClick={() => onChange({ ...action, cwd: null })}>Clear</Button>
         )}
       </div>
       {/(^|[\\/])git(\.exe)?$/i.test(action.program.trim()) && (
-        <p className="text-xs text-zinc-500">Pick your repository folder.</p>
+        <p className="text-xs text-muted">Pick your repository folder.</p>
       )}
       {unconfirmed && (
         <div
           role="alert"
-          className="rounded-lg border border-amber-500 bg-amber-950 p-3 text-sm text-amber-200"
+          className="rounded-lg border border-warn/40 bg-warn/10 p-3 text-sm text-warn"
         >
           <p>Anyone with a paired phone can run this command on this computer.</p>
-          <button
-            type="button"
-            disabled={busy}
-            onClick={() => void allow()}
-            className="mt-2 rounded bg-amber-700 px-3 py-1 text-sm text-white hover:bg-amber-600 disabled:opacity-40"
-          >
+          <Button disabled={busy} onClick={() => void allow()} className="mt-2">
             {busy ? 'Allowing…' : 'Allow this command'}
-          </button>
+          </Button>
         </div>
       )}
       <Alert message={error} />
-      <section aria-label="Last run" className="rounded border border-zinc-800 p-2">
+      <section aria-label="Last run" className="rounded-lg border border-line p-2">
         <div className="flex items-center justify-between">
-          <span className="text-xs uppercase tracking-wide text-zinc-400">Last run</span>
+          <span className="text-xs uppercase tracking-wide text-muted">Last run</span>
           <button type="button" onClick={refresh} className="text-xs underline">
             Refresh
           </button>
         </div>
         {output === 'none' ? null : output === null ? (
-          <p className="mt-1 text-xs text-zinc-500">Has not run yet.</p>
+          <p className="mt-1 text-xs text-muted">Has not run yet.</p>
         ) : (
           <>
             <p className="mt-1 text-xs">Exit code: {output.exitCode}</p>
-            <pre className="mt-1 max-h-40 overflow-auto whitespace-pre-wrap break-words font-mono text-xs text-zinc-300">
+            <pre className="mt-1 max-h-40 overflow-auto whitespace-pre-wrap break-words font-mono text-xs text-text">
               {output.lines.join('\n')}
             </pre>
           </>
@@ -491,7 +465,7 @@ function TimerField({
         className={`mt-1 ${field}`}
       />
       {touched && bad && (
-        <span role="alert" className="mt-1 block text-xs text-red-300">
+        <span role="alert" className="mt-1 block text-xs text-danger">
           timer minutes {text.trim() === '' ? 'are missing' : text} must be 1 to 180
         </span>
       )}
@@ -626,17 +600,9 @@ function ObsFields({
           sourceOptions,
           action.op === 'toggleSource' && data !== undefined && scene === '',
         )}
-      {(need.scene || need.source) && (
-        <button
-          type="button"
-          onClick={refresh}
-          className="rounded bg-zinc-700 px-3 py-1 text-sm hover:bg-zinc-600"
-        >
-          Refresh from OBS
-        </button>
-      )}
+      {(need.scene || need.source) && <Button onClick={refresh}>Refresh from OBS</Button>}
       {lists.status === 'offline' && (need.scene || need.source) && (
-        <p className="text-xs text-amber-300">
+        <p className="text-xs text-warn">
           OBS is not connected, so names are typed by hand. They must match OBS exactly.
         </p>
       )}
@@ -713,7 +679,7 @@ export default function ActionForm({
 
   return (
     <fieldset ref={root}>
-      <legend className="text-xs uppercase tracking-wide text-zinc-400">Action</legend>
+      <legend className="text-xs uppercase tracking-wide text-muted">Action</legend>
       <select
         aria-label="Action type"
         value={action.type}
@@ -752,13 +718,7 @@ export default function ActionForm({
                 onChange={(e) => onChange({ ...action, target: e.target.value }, 'target')}
                 className={`min-w-0 flex-1 ${field}`}
               />
-              <button
-                type="button"
-                onClick={() => void chooseLaunch()}
-                className="rounded bg-zinc-700 px-3 py-1 text-sm hover:bg-zinc-600"
-              >
-                Browse…
-              </button>
+              <Button onClick={() => void chooseLaunch()}>Browse…</Button>
             </div>
             <textarea
               aria-label="Arguments (one per line)"
@@ -799,20 +759,16 @@ export default function ActionForm({
                 </option>
               ))}
             </select>
-            {isMac() && <p className="text-xs text-amber-300">Not supported on macOS yet</p>}
+            {isMac() && <p className="text-xs text-warn">Not supported on macOS yet</p>}
           </>
         )}
         {action.type === 'sound' && (
           <>
             <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={() => void chooseSound()}
-                className="rounded bg-zinc-700 px-3 py-1 text-sm hover:bg-zinc-600"
-              >
+              <Button onClick={() => void chooseSound()}>
                 {action.hash ? 'Change sound…' : 'Choose sound…'}
-              </button>
-              <span className="text-xs text-zinc-400">
+              </Button>
+              <span className="text-xs text-muted">
                 {action.hash ? `Sound ${action.hash}` : 'No sound chosen'}
               </span>
             </div>
@@ -850,7 +806,7 @@ export default function ActionForm({
                 </option>
               ))}
             </select>
-            {isLinux() && <p className="text-xs text-amber-300">Not supported on this OS</p>}
+            {isLinux() && <p className="text-xs text-warn">Not supported on this OS</p>}
           </>
         )}
         {action.type === 'command' && (
@@ -909,7 +865,7 @@ export default function ActionForm({
               ))}
             </select>
             {(isMac() || isLinux()) && (
-              <p className="text-xs text-amber-300">Not supported on this OS</p>
+              <p className="text-xs text-warn">Not supported on this OS</p>
             )}
           </>
         )}
@@ -951,13 +907,12 @@ export default function ActionForm({
                   .filter((p) => action.op === 'goto' || p.parent !== null)
                   .map((p) => (
                     <option key={p.id} value={p.id}>
-                      {p.parent !== null ? '📁 ' : ''}
-                      {p.name}
+                      {p.parent !== null ? `${p.name} (folder)` : p.name}
                     </option>
                   ))}
               </select>
             )}
-            <p className="text-xs text-zinc-500">Page actions only work on the phone.</p>
+            <p className="text-xs text-muted">Page actions only work on the phone.</p>
           </>
         )}
       </div>
@@ -971,7 +926,8 @@ export default function ActionForm({
               action={action}
               buttonId={buttonId}
               saved={saved}
-              onRan={() => setRunTick((n) => n + 1)} />
+              onRan={() => setRunTick((n) => n + 1)}
+            />
           )}
         </div>
       )}

@@ -1,10 +1,3 @@
-export type SlideId = 'details' | 'deck' | 'agenda'
-
-export interface SlideSetting {
-  id: SlideId
-  enabled: boolean
-}
-
 export interface Todo {
   id: string
   title: string
@@ -79,22 +72,6 @@ export function canMove<T extends { done: boolean }>(
   const a = sorted[index]
   const b = sorted[index + dir]
   return a !== undefined && b !== undefined && a.done === b.done
-}
-
-export function moveSlide(s: SlideSetting[], index: number, dir: -1 | 1): SlideSetting[] {
-  const target = index + dir
-  if (index < 0 || index >= s.length || target < 0 || target >= s.length) return s
-  const out = [...s]
-  ;[out[index], out[target]] = [out[target], out[index]]
-  return out
-}
-
-/** False when toggling would leave no enabled slide (or the index is invalid). */
-export function canToggle(s: SlideSetting[], index: number): boolean {
-  const item = s[index]
-  if (!item) return false
-  if (!item.enabled) return true
-  return s.some((x, i) => i !== index && x.enabled)
 }
 
 function validDate(due: string): boolean {
@@ -179,16 +156,6 @@ export function weatherLabel(code: number): string {
   if ((code >= 71 && code <= 77) || code === 85 || code === 86) return 'Snow'
   if (code >= 95 && code <= 99) return 'Thunderstorm'
   return 'Unknown'
-}
-
-const SLIDE_NAMES: Record<SlideId, string> = {
-  details: 'Computer stats',
-  deck: 'Buttons',
-  agenda: 'Calendar & to-dos',
-}
-
-export function slideName(id: SlideId): string {
-  return SLIDE_NAMES[id]
 }
 
 export function toSavedPlace(p: PlaceView): SavedPlace {

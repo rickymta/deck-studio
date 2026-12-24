@@ -8,6 +8,7 @@ import {
 } from '../../lib/deck'
 import FaceThumb from './FaceThumb'
 import { PRESET_MIME } from './GridEditor'
+import { inputClass } from '../ui/Field'
 
 const GROUPS: { group: PresetGroup; label: string }[] = [
   { group: 'office', label: 'Office' },
@@ -30,8 +31,8 @@ export default function PresetLibrary({
   const [q, setQ] = useState('')
   const shown = filterPresets(presets, group, q, app)
   return (
-    <section aria-label="Preset library" className="rounded-lg border border-zinc-800 p-3">
-      <div className="flex items-center gap-3">
+    <section aria-label="Preset library" className="rounded-card border border-line bg-card p-4">
+      <div className="flex flex-wrap items-center gap-3">
         <div role="tablist" className="flex gap-1">
           {GROUPS.map(({ group: g, label }) => (
             <button
@@ -40,7 +41,7 @@ export default function PresetLibrary({
               role="tab"
               aria-selected={group === g}
               onClick={() => setGroup(g)}
-              className={`rounded px-3 py-1 text-sm ${group === g ? 'bg-zinc-600 text-white' : 'bg-zinc-800 text-zinc-300 hover:bg-zinc-700'}`}
+              className={`rounded-lg px-3 py-1 text-sm ${group === g ? 'bg-white/10 text-text' : 'text-muted hover:bg-white/5 hover:text-text'}`}
             >
               {label}
             </button>
@@ -51,7 +52,7 @@ export default function PresetLibrary({
             aria-label="Meeting app"
             value={app}
             onChange={(e) => setApp(e.target.value as MeetingFilter)}
-            className="rounded border border-zinc-700 bg-zinc-800 px-2 py-1 text-sm"
+            className={inputClass}
           >
             {MEETING_FILTERS.map((f) => (
               <option key={f.value} value={f.value}>
@@ -66,9 +67,9 @@ export default function PresetLibrary({
           placeholder="Search presets"
           value={q}
           onChange={(e) => setQ(e.target.value)}
-          className="w-56 rounded border border-zinc-700 bg-zinc-800 px-2 py-1 text-sm"
+          className={`w-56 ${inputClass}`}
         />
-        <span className="text-xs text-zinc-500">
+        <span className="text-xs text-muted">
           Drag onto a slot, or click to place in the selected / first empty slot.
         </span>
       </div>
@@ -91,7 +92,7 @@ export default function PresetLibrary({
             </button>
           </li>
         ))}
-        {shown.length === 0 && <li className="text-sm text-zinc-500">No presets match.</li>}
+        {shown.length === 0 && <li className="text-sm text-muted">No presets match.</li>}
       </ul>
     </section>
   )
