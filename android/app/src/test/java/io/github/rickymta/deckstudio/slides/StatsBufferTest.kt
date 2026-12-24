@@ -9,12 +9,15 @@ import org.junit.Test
 class StatsBufferTest {
     private fun pt(t: Long, cpu: Double? = 1.0) = StatsPoint(t, cpu, null, null, null, null, null, null)
 
+    /** Everything it holds, oldest first. */
+    private fun cpu(b: StatsBuffer) = b.within(Int.MAX_VALUE.toLong()).map { it.cpuLoadPct!! }
+
     @Test fun capsAtCapacity() {
         val b = StatsBuffer()
         for (i in 0 until 800) b.add(pt(i * 5000L, i.toDouble()))
         assertEquals(720, b.size)
-        assertEquals(80f, b.series { it.cpuLoadPct }.first(), 0f)
-        assertEquals(799f, b.series { it.cpuLoadPct }.last(), 0f)
+        assertEquals(80.0, cpu(b).first(), 0.0)
+        assertEquals(799.0, cpu(b).last(), 0.0)
     }
 
     @Test fun seedThenAdd() {
@@ -22,7 +25,7 @@ class StatsBufferTest {
         b.seed((0 until 10).map { pt(it * 5000L, it.toDouble()) })
         b.add(pt(50_000, 10.0))
         assertEquals(11, b.size)
-        assertEquals(10f, b.series { it.cpuLoadPct }.last(), 0f)
+        assertEquals(10.0, cpu(b).last(), 0.0)
         b.seed(listOf(pt(0, 5.0)))
         assertEquals(1, b.size)
     }
@@ -31,24 +34,7 @@ class StatsBufferTest {
         val b = StatsBuffer(10)
         b.seed((0 until 25).map { pt(it * 5000L, it.toDouble()) })
         assertEquals(10, b.size)
-        assertEquals(15f, b.series { it.cpuLoadPct }.first(), 0f)
-    }
-
-    @Test fun seriesHasNanForNull() {
-        val b = StatsBuffer()
-        b.add(pt(0, 3.0)); b.add(pt(5000, null))
-        val s = b.series { it.cpuLoadPct }
-        assertEquals(3f, s[0], 0f)
-        assertTrue(s[1].isNaN())
-        assertTrue(b.series { it.gpuLoadPct }[0].isNaN())
-    }
-
-    @Test fun lastFiveMinutesIsSixtyPoints() {
-        val b = StatsBuffer()
-        for (i in 0 until 200) b.add(pt(i * 5000L))
-        assertEquals(60, b.lastMinutes(5).size)
-        assertEquals(60, b.series(5) { it.cpuLoadPct }.size)
-        assertEquals(199 * 5000L, b.lastMinutes(5).last().t)
+        assertEquals(15.0, cpu(b).first(), 0.0)
     }
 
     @Test fun addSampledKeepsOnePointPerInterval() {
@@ -78,15 +64,11 @@ class StatsBufferTest {
         assertTrue(b.version > v)
     }
 
-    @Test fun lastMinutesHonoursIntervalAndHandlesShortBuffers() {
+    @Test fun withinGoesByTimeFromTheNewestPoint() {
         val b = StatsBuffer()
-        b.intervalMs = 1000L // 1 s points: 1 minute = 60 points
-        for (i in 0 until 200) b.add(pt(i * 1000L, i.toDouble()))
-        assertEquals(60, b.lastMinutes(1).size)
-        assertEquals(199f, b.series(1) { it.cpuLoadPct }.last(), 0f)
-        assertEquals(140f, b.series(1) { it.cpuLoadPct }.first(), 0f)
-        assertEquals(200, b.lastMinutes(10).size)
-        assertEquals(0, b.lastMinutes(0).size)
-        assertEquals(0, b.series(-1) { it.cpuLoadPct }.size)
+        assertTrue(b.within(60_000).isEmpty())
+        for (t in listOf(0L, 40_000L, 94_000L, 100_000L)) b.add(pt(t))
+        assertEquals(listOf(40_000L, 94_000L, 100_000L), b.within(60_000).map { it.t })
+        assertEquals(4, b.within(3_600_000).size)
     }
 }

@@ -1125,6 +1125,7 @@ dependencies = [
  "deckstudio-audio",
  "deckstudio-core",
  "deckstudio-input",
+ "deckstudio-media",
  "deckstudio-sensors",
  "deckstudio-sound",
  "deckstudio-weather",
@@ -1158,6 +1159,15 @@ dependencies = [
  "deckstudio-core",
  "enigo",
  "tracing",
+]
+
+[[package]]
+name = "deckstudio-media"
+version = "0.0.3"
+dependencies = [
+ "thiserror 2.0.21",
+ "tracing",
+ "windows 0.101.0",
 ]
 
 [[package]]

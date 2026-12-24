@@ -1,0 +1,103 @@
+/// <reference types="vite/client" />
+import { describe, expect, it, vi } from 'vitest'
+import type { Todo } from './dashboard'
+import { validateDeck, type DeckConfig } from './deck'
+import { createDemo } from './demo'
+import type { DeviceView } from './pairing'
+
+const sources = import.meta.glob<string>(['../**/*.{ts,tsx}', '!../**/*.test.ts', '!./demo.ts'], {
+  query: '?raw',
+  import: 'default',
+  eager: true,
+})
+
+/** Every command name passed to `invoke` in the UI, plus those behind the Tauri packages we call. */
+function usedCommands(): string[] {
+  const names = Object.values(sources).flatMap((text) =>
+    [...text.matchAll(/\binvoke(?:<[^(]*>)?\(\s*'([^']+)'/g)].map((m) => m[1]),
+  )
+  return [
+    ...new Set(names),
+    ...['get_panel', 'save_panel', 'widget_catalog', 'panel_templates', 'preview_data'],
+    ...['plugin:autostart|is_enabled', 'plugin:autostart|enable', 'plugin:autostart|disable'],
+    ...['plugin:app|version', 'plugin:dialog|open'],
+  ]
+}
+
+/** What the command answers or throws, as text when it throws. */
+function outcome(call: () => unknown): unknown {
+  try {
+    return call()
+  } catch (e) {
+    return String(e)
+  }
+}
+
+describe('demo', () => {
+  it('knows every command the UI calls', () => {
+    const commands = usedCommands()
+    expect(commands.length).toBeGreaterThan(35)
+    const args = { todo: {}, ids: [], query: 'ha', deck: {}, panel: {} }
+    for (const cmd of commands) {
+      expect(outcome(() => createDemo(vi.fn())(cmd, args))).not.toBe(`demo: unknown command ${cmd}`)
+    }
+  })
+
+  it('rejects an unknown command by name', () => {
+    expect(() => createDemo(vi.fn())('nope')).toThrow('demo: unknown command nope')
+  })
+
+  it('rejects what needs the real computer', () => {
+    const demo = createDemo(vi.fn())
+    expect(() => demo('start_pairing')).toThrow('Not available in demo')
+  })
+
+  it('has a deck that passes validation', () => {
+    expect(validateDeck(createDemo(vi.fn())('get_deck') as DeckConfig)).toEqual([])
+  })
+
+  it('keeps saved pages and decks, detached from the caller', () => {
+    const emit = vi.fn()
+    const demo = createDemo(emit)
+    const panel = { version: 1, pages: [{ id: 'x', name: 'X' }] }
+    demo('save_panel', { panel })
+    panel.pages[0].name = 'changed later'
+    expect(demo('get_panel')).toEqual({ version: 1, pages: [{ id: 'x', name: 'X' }] })
+    const deck = demo('get_deck') as DeckConfig
+    deck.pages[0].name = 'Renamed'
+    expect((demo('get_deck') as DeckConfig).pages[0].name).not.toBe('Renamed')
+    demo('save_deck', { deck })
+    expect((demo('get_deck') as DeckConfig).pages[0].name).toBe('Renamed')
+    expect(emit).toHaveBeenCalledWith('deck-changed', null)
+  })
+
+  it('adds, edits, ticks, reorders and removes to-dos', () => {
+    const demo = createDemo(vi.fn())
+    const list = () => demo('list_todos') as Todo[]
+    expect(list()).toHaveLength(3)
+    const added = demo('add_todo', { title: 'New', note: '', due: null, dueTime: null }) as Todo
+    demo('update_todo', { id: added.id, title: 'Newer', note: 'n', due: null, dueTime: null })
+    demo('set_todo_done', { id: added.id, done: true })
+    expect(list().find((t) => t.id === added.id)).toMatchObject({ title: 'Newer', done: true })
+    const ids = list().map((t) => t.id)
+    demo('reorder_todos', { ids: [...ids].reverse() })
+    expect(list().find((t) => t.id === ids[0])?.order).toBe(3)
+    demo('remove_todo', { id: added.id })
+    expect(list()).toHaveLength(3)
+    expect(() => demo('remove_todo', { id: added.id })).toThrow()
+  })
+
+  it('counts only connected phones and forgets a revoked one', () => {
+    const emit = vi.fn()
+    const demo = createDemo(emit)
+    const connected = () => (demo('server_info') as { connected: number }).connected
+    const phone = (demo('list_devices') as DeviceView[]).find((d) => d.connected)!
+    expect(connected()).toBe(1)
+    demo('revoke_device', { deviceId: phone.deviceId })
+    expect(connected()).toBe(0)
+    expect(emit).toHaveBeenCalledWith('devices-changed', {
+      kind: 'revoked',
+      deviceId: phone.deviceId,
+    })
+  })
+})

@@ -45,7 +45,11 @@ use crate::input::InputBackend;
 use crate::live::LiveHub;
 use crate::netfilter::is_lan_peer;
 use crate::pairing::PairingManager;
-use crate::protocol::{ClientMessage, ErrorCode, PROTOCOL_VERSION, ServerMessage, WeatherMessage};
+use crate::panel_store::PanelStore;
+use crate::protocol::{
+    ClientMessage, ErrorCode, MediaMessage, PROTOCOL_VERSION, ServerMessage, StatsSnapshot,
+    WeatherMessage,
+};
 use crate::push::Mailbox;
 
 mod publish;
@@ -97,8 +101,15 @@ pub struct AgentState {
     devices: Arc<DeviceStore>,
     pairing: Arc<PairingManager>,
     dashboard: Arc<DashboardStore>,
+    panel: Arc<PanelStore>,
     history: Arc<Mutex<History>>,
     weather: Arc<Mutex<Option<WeatherMessage>>>,
+    media: Arc<Mutex<Option<MediaMessage>>>,
+    latest_stats: Arc<Mutex<Option<StatsSnapshot>>>,
+    /// Newest battery report of any phone: (pct, charging).
+    battery: Arc<Mutex<Option<(u8, bool)>>>,
+    /// When (ms) the desktop page editor last called `touch_preview`.
+    preview_touched: Arc<Mutex<Option<u64>>>,
     agent_name: String,
     agent_version: String,
     hello_timeout: Duration,
@@ -124,6 +135,7 @@ impl AgentState {
         devices: Arc<DeviceStore>,
         pairing: Arc<PairingManager>,
         dashboard: Arc<DashboardStore>,
+        panel: Arc<PanelStore>,
         agent_name: String,
         agent_version: String,
     ) -> Self {
@@ -144,8 +156,13 @@ impl AgentState {
             devices,
             pairing,
             dashboard,
+            panel,
             history: Arc::new(Mutex::new(History::new())),
             weather: Arc::new(Mutex::new(None)),
+            media: Arc::new(Mutex::new(None)),
+            latest_stats: Arc::new(Mutex::new(None)),
+            battery: Arc::new(Mutex::new(None)),
+            preview_touched: Arc::new(Mutex::new(None)),
             agent_name,
             agent_version,
             hello_timeout: DEFAULT_HELLO_TIMEOUT,
@@ -190,6 +207,11 @@ impl AgentState {
         self.connected.load(Ordering::SeqCst)
     }
 
+    /// The name phones are told in `welcome`.
+    pub fn agent_name(&self) -> &str {
+        &self.agent_name
+    }
+
     pub fn devices(&self) -> &Arc<DeviceStore> {
         &self.devices
     }
@@ -200,6 +222,10 @@ impl AgentState {
 
     pub fn dashboard(&self) -> &Arc<DashboardStore> {
         &self.dashboard
+    }
+
+    pub fn panel(&self) -> &Arc<PanelStore> {
+        &self.panel
     }
 
     pub fn hub(&self) -> &Arc<LiveHub> {

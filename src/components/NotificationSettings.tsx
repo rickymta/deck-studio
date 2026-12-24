@@ -9,10 +9,11 @@ import {
 } from '../lib/dashboard'
 import { useDashboardChanged } from '../lib/useDashboardChanged'
 import Alert from './Alert'
+import Card from './ui/Card'
+import { inputClass } from './ui/Field'
+import Toggle from './ui/Toggle'
 
 const KINDS: ['alerts'] = ['alerts']
-const field =
-  'rounded border border-zinc-700 bg-zinc-800 px-3 py-1 text-zinc-100 [color-scheme:dark] disabled:opacity-40'
 
 /** Number field that keeps its own text so an empty or half-typed value is never sent. */
 function NumberField({
@@ -47,7 +48,7 @@ function NumberField({
           const n = Number(e.target.value)
           onEdit(e.target.value.trim() === '' || !Number.isFinite(n) ? NaN : n)
         }}
-        className={`w-24 ${field}`}
+        className={`w-24 ${inputClass}`}
       />
     </label>
   )
@@ -100,16 +101,12 @@ export default function NotificationSettings() {
   const shown = invalid ?? failure
 
   const body = alerts && (
-    <div className="mt-2 space-y-3 rounded-lg border border-zinc-800 p-4">
-      <label className="flex items-center gap-2">
-        <input
-          type="checkbox"
-          role="switch"
-          checked={alerts.todoReminders}
-          onChange={(e) => edit({ todoReminders: e.target.checked })}
-        />
-        Due-date reminders
-      </label>
+    <div className="space-y-3 text-sm">
+      <Toggle
+        label="Due-date reminders"
+        checked={alerts.todoReminders}
+        onChange={(todoReminders) => edit({ todoReminders })}
+      />
       <label className="flex items-center justify-between gap-3">
         Remind before timed to-dos
         <select
@@ -117,7 +114,7 @@ export default function NotificationSettings() {
           value={alerts.leadMinutes}
           disabled={!alerts.todoReminders}
           onChange={(e) => edit({ leadMinutes: Number(e.target.value) as LeadMinutes })}
-          className={field}
+          className={inputClass}
         >
           {LEAD_OPTIONS.map((o) => (
             <option key={o.value} value={o.value}>
@@ -134,18 +131,14 @@ export default function NotificationSettings() {
           value={alerts.dayTime}
           disabled={!alerts.todoReminders}
           onChange={(e) => edit({ dayTime: e.target.value })}
-          className={field}
+          className={inputClass}
         />
       </label>
-      <label className="flex items-center gap-2">
-        <input
-          type="checkbox"
-          role="switch"
-          checked={alerts.batteryAlerts}
-          onChange={(e) => edit({ batteryAlerts: e.target.checked })}
-        />
-        Low phone battery
-      </label>
+      <Toggle
+        label="Low phone battery"
+        checked={alerts.batteryAlerts}
+        onChange={(batteryAlerts) => edit({ batteryAlerts })}
+      />
       <NumberField
         label="Warn at (%)"
         value={alerts.batteryFirst}
@@ -162,12 +155,11 @@ export default function NotificationSettings() {
   )
 
   return (
-    <section className="mt-8">
-      <h2 className="text-sm uppercase tracking-wide text-zinc-400">Notifications</h2>
+    <Card title="Notifications">
       <Alert message={shown} />
       <Alert message={loadError} />
       <Alert message={liveError} />
       {body}
-    </section>
+    </Card>
   )
 }

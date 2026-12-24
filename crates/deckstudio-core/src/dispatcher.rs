@@ -8,7 +8,7 @@ use deckstudio_sound::{SoundPlayer, SoundStore};
 use thiserror::Error;
 
 use crate::deck::{
-    ActionDef, BrightnessOp, ButtonDef, DeckConfig, ObsOp, PageOp, SystemOp, command_hash,
+    ActionDef, BrightnessOp, ButtonDef, DeckConfig, MediaKey, ObsOp, PageOp, SystemOp, command_hash,
 };
 use crate::deck_store::DeckStore;
 use crate::input::{InputBackend, InputError};
@@ -17,6 +17,7 @@ pub use crate::launcher::{Launcher, SystemLauncher};
 use crate::live::{LiveHub, live_view};
 use crate::obs::{ObsClient, ObsCommand};
 pub use crate::protocol::ButtonMode;
+use crate::protocol::MediaCmd;
 use crate::runner::{
     BrightnessControl, CommandRunner, NoBrightness, NoPower, NoRunner, PowerControl,
 };
@@ -352,7 +353,7 @@ impl Dispatcher {
                 self.launcher.open_url(url).map_err(DispatchError::Launch)?;
             }
             (_, ActionDef::Media { key }) => {
-                self.backend.media(*key).map_err(DispatchError::Media)?;
+                self.press_media(*key)?;
             }
             (_, ActionDef::Sound { hash, volume }) => {
                 let path = self
@@ -427,6 +428,19 @@ impl Dispatcher {
             }
         }
         Ok(Nav::Stay)
+    }
+
+    /// Presses the media key a `mediaCmd` stands for.
+    pub fn media_cmd(&self, cmd: MediaCmd) -> Result<(), DispatchError> {
+        self.press_media(match cmd {
+            MediaCmd::PlayPause => MediaKey::PlayPause,
+            MediaCmd::Next => MediaKey::Next,
+            MediaCmd::Prev => MediaKey::Prev,
+        })
+    }
+
+    fn press_media(&self, key: MediaKey) -> Result<(), DispatchError> {
+        self.backend.media(key).map_err(DispatchError::Media)
     }
 
     /// A slider moved to `value` (0-100; more is clamped). A stale page is ignored.

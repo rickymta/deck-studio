@@ -7,6 +7,8 @@ import {
 } from '../../lib/deck'
 import FacePicker from './FacePicker'
 import FaceThumb from './FaceThumb'
+import Button from '../ui/Button'
+import { inputClass } from '../ui/Field'
 
 const SOURCES: { kind: StateSourceKind; label: string }[] = [
   { kind: 'auto', label: 'Automatic (from the action)' },
@@ -15,7 +17,7 @@ const SOURCES: { kind: StateSourceKind; label: string }[] = [
   { kind: 'sourceMuted', label: 'OBS source is muted…' },
   { kind: 'scene', label: 'OBS scene is current…' },
 ]
-const input = 'w-full rounded border border-zinc-700 bg-zinc-800 px-2 py-1 text-sm'
+const input = `w-full ${inputClass}`
 
 function Tile({
   label,
@@ -39,7 +41,7 @@ function Tile({
         <FaceThumb face={face} size={24} />
         <span className="max-w-full truncate px-1">{label}</span>
       </div>
-      <figcaption className="mt-1 text-xs text-zinc-500">{caption}</figcaption>
+      <figcaption className="mt-1 text-xs text-muted">{caption}</figcaption>
     </figure>
   )
 }
@@ -67,9 +69,9 @@ export default function StateEditor({
 
   return (
     <fieldset>
-      <legend className="text-xs uppercase tracking-wide text-zinc-400">State</legend>
+      <legend className="text-xs uppercase tracking-wide text-muted">State</legend>
       {slider || system || live ? (
-        <div className="mt-1 text-xs text-zinc-500">
+        <div className="mt-1 text-xs text-muted">
           <p>
             {slider
               ? 'A volume slider follows the system volume; it has no on/off source.'
@@ -78,13 +80,9 @@ export default function StateEditor({
                 : 'System buttons follow the system audio state; they have no on/off source.'}
           </p>
           {st.source != null && (
-            <button
-              type="button"
-              onClick={() => set({ source: null })}
-              className="mt-1 rounded bg-zinc-700 px-3 py-1 text-sm text-zinc-100 hover:bg-zinc-600"
-            >
+            <Button onClick={() => set({ source: null })} className="mt-1">
               Remove state source
-            </button>
+            </Button>
           )}
         </div>
       ) : (
@@ -117,12 +115,12 @@ export default function StateEditor({
             />
           )}
           {(src.kind === 'sourceMuted' || src.kind === 'scene') && src.name === '' && (
-            <p role="status" className="text-xs text-amber-300">
+            <p role="status" className="text-xs text-warn">
               Enter a name
             </p>
           )}
           {needsSource && (
-            <p className="text-xs text-zinc-500">
+            <p className="text-xs text-muted">
               This action has no automatic state. Pick a source to make the button light up.
             </p>
           )}
@@ -157,13 +155,13 @@ export default function StateEditor({
               aria-label="On color"
               value={st.onBg ?? button.bg}
               onChange={(e) => set({ onBg: e.target.value }, 'onBg')}
-              className="h-8 w-14 cursor-pointer rounded border border-zinc-700 bg-transparent"
+              className="h-8 w-14 cursor-pointer rounded border border-line bg-transparent"
             />
           )}
         </div>
 
         <label className="block text-sm">
-          <span className="text-xs uppercase tracking-wide text-zinc-400">Label when on</span>
+          <span className="text-xs uppercase tracking-wide text-muted">Label when on</span>
           <input
             value={st.onLabel ?? ''}
             placeholder={button.label}

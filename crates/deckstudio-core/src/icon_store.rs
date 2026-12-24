@@ -1,9 +1,10 @@
 //! Button image store: imports user images as 128×128 PNGs addressed by hash
 //! (`icons/<hash>.png`) and serves DeckStudio's built-in icon set.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::io::Cursor;
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use image::codecs::png::{CompressionType, FilterType, PngEncoder};
 use image::imageops::FilterType as Resize;
@@ -18,6 +19,9 @@ use crate::devices::StoreError;
 pub const ICON_PX: u32 = 128;
 pub const MAX_ICON_INPUT: usize = 10 * 1024 * 1024;
 pub const MAX_ICON_PNG: usize = 64 * 1024;
+
+/// Most transient images (album covers) kept in memory.
+const MAX_TRANSIENT: usize = 4;
 
 /// Temp files older than this are leftovers of a crashed write.
 const STALE_TMP_AGE: std::time::Duration = std::time::Duration::from_secs(3600);
@@ -246,6 +250,8 @@ pub struct IconStore {
     names: HashMap<&'static str, String>,
     /// hash → builtin PNG bytes
     by_hash: HashMap<String, &'static [u8]>,
+    /// (hash, PNG bytes) kept in memory only, oldest first
+    transient: Mutex<VecDeque<(String, Vec<u8>)>>,
 }
 
 impl IconStore {
@@ -266,6 +272,7 @@ impl IconStore {
             dir,
             names,
             by_hash,
+            transient: Mutex::default(),
         })
     }
 
@@ -275,7 +282,7 @@ impl IconStore {
         if bytes.len() > MAX_ICON_INPUT {
             return Err(IconError::TooLarge);
         }
-        let png = process(bytes)?;
+        let png = encode_small(&decode_square(bytes, ICON_PX)?)?;
         let hash = hash_png(&png);
         if !self.by_hash.contains_key(&hash) {
             let path = self.file(&hash);
@@ -286,12 +293,29 @@ impl IconStore {
         Ok(hash)
     }
 
+    /// Keeps `png` in memory only (the newest 4 transient entries) and returns its hash, in
+    /// the same format as [`import`](Self::import). [`get`](Self::get) serves these too.
+    pub fn put_transient(&self, png: Vec<u8>) -> String {
+        let hash = hash_png(&png);
+        let mut kept = self.transient();
+        // Putting an image again makes it the newest.
+        kept.retain(|(h, _)| *h != hash);
+        if kept.len() == MAX_TRANSIENT {
+            kept.pop_front();
+        }
+        kept.push_back((hash.clone(), png));
+        hash
+    }
+
     pub fn get(&self, hash: &str) -> Option<Vec<u8>> {
         if !is_hash(hash) {
             return None;
         }
         if let Some(b) = self.by_hash.get(hash) {
             return Some(b.to_vec());
+        }
+        if let Some((_, png)) = self.transient().iter().find(|(h, _)| h == hash) {
+            return Some(png.clone());
         }
         std::fs::read(self.file(hash)).ok()
     }
@@ -339,6 +363,12 @@ impl IconStore {
         Ok(removed)
     }
 
+    fn transient(&self) -> MutexGuard<'_, VecDeque<(String, Vec<u8>)>> {
+        self.transient
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
     fn file(&self, hash: &str) -> PathBuf {
         self.dir.join(format!("{hash}.png"))
     }
@@ -358,7 +388,10 @@ fn hash_png(png: &[u8]) -> String {
     digest.iter().take(8).map(|b| format!("{b:02x}")).collect()
 }
 
-fn process(bytes: &[u8]) -> Result<Vec<u8>, IconError> {
+/// Decodes an untrusted PNG, JPEG or WebP within size and memory limits, applies its
+/// orientation, crops the centre square and scales that to `px`×`px`. Cropping comes
+/// first, so an extremely long image never gets a huge scaled copy.
+pub fn decode_square(bytes: &[u8], px: u32) -> Result<RgbaImage, IconError> {
     let mut reader = ImageReader::new(Cursor::new(bytes))
         .with_guessed_format()
         .map_err(|e| IconError::Decode(e.to_string()))?;
@@ -382,14 +415,14 @@ fn process(bytes: &[u8]) -> Result<Vec<u8>, IconError> {
     let side = w.min(h);
     let cropped =
         image::imageops::crop_imm(&img, (w - side) / 2, (h - side) / 2, side, side).to_image();
-    let mut out = image::imageops::resize(&cropped, ICON_PX, ICON_PX, Resize::Lanczos3);
+    let mut out = image::imageops::resize(&cropped, px, px, Resize::Lanczos3);
     // Lanczos can overshoot; keep colours of fully transparent pixels tidy.
     for p in out.pixels_mut() {
         if p.0[3] == 0 {
             p.0 = [0, 0, 0, 0];
         }
     }
-    encode_small(&out)
+    Ok(out)
 }
 
 /// Encodes with maximum compression; if the result is still over the limit

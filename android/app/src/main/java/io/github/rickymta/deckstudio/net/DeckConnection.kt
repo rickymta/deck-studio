@@ -16,10 +16,14 @@ import io.github.rickymta.deckstudio.protocol.Hello
 import io.github.rickymta.deckstudio.protocol.Icon
 import io.github.rickymta.deckstudio.protocol.IconGet
 import io.github.rickymta.deckstudio.protocol.Layout
+import io.github.rickymta.deckstudio.protocol.Media
+import io.github.rickymta.deckstudio.protocol.MediaCmd
+import io.github.rickymta.deckstudio.protocol.Panel
 import io.github.rickymta.deckstudio.protocol.Paired
 import io.github.rickymta.deckstudio.protocol.Ping
 import io.github.rickymta.deckstudio.protocol.Pong
 import io.github.rickymta.deckstudio.protocol.Press
+import io.github.rickymta.deckstudio.protocol.Procs
 import io.github.rickymta.deckstudio.protocol.Protocol
 import io.github.rickymta.deckstudio.protocol.Release
 import io.github.rickymta.deckstudio.protocol.Screen
@@ -90,6 +94,9 @@ class DeckConnection(
         fun onAlerts(m: Alerts) {}
         fun onIcon(m: Icon) {}
         fun onState(m: State) {}
+        fun onPanel(m: Panel) {}
+        fun onProcs(m: Procs) {}
+        fun onMedia(m: Media) {}
     }
 
     private enum class Stage { AWAIT_PAIRED, AWAIT_CHALLENGE, AWAIT_WELCOME, READY, CLOSED }
@@ -130,7 +137,10 @@ class DeckConnection(
     fun setLevel(buttonId: String, pageId: String? = null, value: Int): Boolean =
         sendEncrypted(SetLevel(buttonId, pageId, value))
 
-    fun subscribe(stats: Boolean): Boolean = sendEncrypted(Subscribe(stats))
+    /** Every call sets both pushes: `stats` and `procs`. */
+    fun subscribe(stats: Boolean, procs: Boolean = false): Boolean = sendEncrypted(Subscribe(stats, procs))
+
+    fun mediaCmd(cmd: String): Boolean = sendEncrypted(MediaCmd(cmd))
 
     fun todoSet(id: String, done: Boolean): Boolean = sendEncrypted(TodoSet(id, done))
 
@@ -264,6 +274,9 @@ class DeckConnection(
                 is Alerts -> listener.onAlerts(msg)
                 is Icon -> listener.onIcon(msg)
                 is State -> listener.onState(msg)
+                is Panel -> listener.onPanel(msg)
+                is Procs -> listener.onProcs(msg)
+                is Media -> listener.onMedia(msg)
                 else -> Unit
             }
         }

@@ -42,6 +42,7 @@ object WeatherIcons {
     private const val BOLT = 0xFFF5B942.toInt()
 
     private val path = Path()
+    private val cut = Path()
     private val oval = RectF()
 
     /** Draws [icon] inside [bounds]; [paint] is reused (colour, style and stroke are set here). Allocation-free. */
@@ -117,12 +118,15 @@ object WeatherIcons {
             }
             paint.strokeWidth = old
         } else {
-            // crescent: a disc with a darker disc cut out of it
+            // crescent: a disc with another cut out of it, whatever is behind
             paint.style = Paint.Style.FILL
             paint.color = MOON
-            c.drawCircle(cx, cy, size * 0.3f, paint)
-            paint.color = DashTheme.CARD
-            c.drawCircle(cx + size * 0.14f, cy - size * 0.1f, size * 0.26f, paint)
+            path.rewind()
+            path.addCircle(cx, cy, size * 0.3f, Path.Direction.CW)
+            cut.rewind()
+            cut.addCircle(cx + size * 0.14f, cy - size * 0.1f, size * 0.26f, Path.Direction.CW)
+            path.op(cut, Path.Op.DIFFERENCE)
+            c.drawPath(path, paint)
         }
     }
 

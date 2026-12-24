@@ -62,8 +62,15 @@ pub enum ClientMessage {
     IconGet {
         hash: String,
     },
+    /// Which periodic pushes this session wants; every `subscribe` sets both.
     Subscribe {
         stats: bool,
+        #[serde(default)]
+        procs: bool,
+    },
+    /// Transport button of the media widget (encrypted phase only).
+    MediaCmd {
+        cmd: MediaCmd,
     },
     TodoSet {
         id: String,
@@ -81,6 +88,14 @@ pub enum ClientMessage {
         pct: u8,
         charging: bool,
     },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum MediaCmd {
+    PlayPause,
+    Next,
+    Prev,
 }
 
 /// Messages sent by the agent.
@@ -106,11 +121,17 @@ pub enum ServerMessage {
     Slides {
         order: Vec<SlideId>,
     },
+    /// The widget pages to show; replaces `slides` for apps that know it.
+    Panel(PanelMessage),
     Stats(StatsSnapshot),
     StatsHistory {
         interval_ms: u64,
         points: Vec<StatsPoint>,
     },
+    /// The busiest processes; only to sessions with `subscribe procs=true`.
+    Procs(ProcsMessage),
+    /// What is playing on the computer.
+    Media(MediaMessage),
     Weather(WeatherMessage),
     /// The cached weather no longer applies (place cleared or changed).
     WeatherClear {},
@@ -134,6 +155,21 @@ pub enum ServerMessage {
         code: ErrorCode,
         message: String,
     },
+}
+
+/// The enabled widget pages, in display order.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PanelMessage {
+    pub pages: Vec<PanelPageView>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PanelPageView {
+    pub id: String,
+    pub name: String,
+    pub widgets: Vec<crate::panel::Widget>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -309,6 +345,93 @@ impl StatsPoint {
     }
 }
 
+/// The top processes (at most 10 per list), busiest first.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProcsMessage {
+    pub by_cpu: Vec<ProcEntry>,
+    pub by_mem: Vec<ProcEntry>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProcEntry {
+    pub name: String,
+    pub cpu_pct: f32,
+    #[serde(rename = "memMB")]
+    pub mem_mb: u64,
+}
+
+/// Serialises as `{"none":true}` for `Nothing`, else as the flat track object.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(from = "MediaWire", into = "MediaWire")]
+pub enum MediaMessage {
+    Nothing,
+    Track(MediaTrack),
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MediaTrack {
+    /// Name of the app that is playing.
+    pub app: String,
+    pub title: String,
+    pub artist: String,
+    pub album: String,
+    pub playing: bool,
+    pub position_ms: u64,
+    pub duration_ms: u64,
+    /// Agent clock (ms) when `position_ms` was read.
+    pub at: u64,
+    /// Icon-store hash of the cover, fetched with `iconGet`.
+    pub art: Option<String>,
+}
+
+impl MediaMessage {
+    /// The message as it should be sent at `now_ms` (agent clock): phones count a playing
+    /// track's position on from when the message arrives, so it must not be an old reading.
+    #[must_use]
+    pub fn as_of(self, now_ms: u64) -> Self {
+        match self {
+            Self::Track(mut t) if t.playing => {
+                t.position_ms = t.position_ms.saturating_add(now_ms.saturating_sub(t.at));
+                if t.duration_ms > 0 {
+                    t.position_ms = t.position_ms.min(t.duration_ms);
+                }
+                t.at = now_ms;
+                Self::Track(t)
+            }
+            other => other,
+        }
+    }
+}
+
+/// JSON shape of [`MediaMessage`].
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(untagged)]
+enum MediaWire {
+    Track(MediaTrack),
+    Nothing { none: bool },
+}
+
+impl From<MediaWire> for MediaMessage {
+    fn from(w: MediaWire) -> Self {
+        match w {
+            MediaWire::Track(t) => Self::Track(t),
+            MediaWire::Nothing { .. } => Self::Nothing,
+        }
+    }
+}
+
+impl From<MediaMessage> for MediaWire {
+    fn from(m: MediaMessage) -> Self {
+        match m {
+            MediaMessage::Track(t) => Self::Track(t),
+            MediaMessage::Nothing => Self::Nothing { none: true },
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct WeatherPlace {
     pub name: String,
@@ -394,4 +517,52 @@ pub enum ErrorCode {
     PairingFailed,
     UnknownDevice,
     AuthFailed,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn track(playing: bool, position_ms: u64, duration_ms: u64, at: u64) -> MediaMessage {
+        MediaMessage::Track(MediaTrack {
+            app: "Player".into(),
+            title: "Song".into(),
+            artist: "Artist".into(),
+            album: "Album".into(),
+            playing,
+            position_ms,
+            duration_ms,
+            at,
+            art: None,
+        })
+    }
+
+    #[test]
+    fn a_playing_track_moves_on_up_to_its_end() {
+        let read = track(true, 10_000, 60_000, 1_000);
+        assert_eq!(
+            read.clone().as_of(6_000),
+            track(true, 15_000, 60_000, 6_000)
+        );
+        assert_eq!(read.as_of(900_000), track(true, 60_000, 60_000, 900_000));
+    }
+
+    #[test]
+    fn a_playing_track_of_unknown_length_has_no_end() {
+        let read = track(true, 10_000, 0, 1_000);
+        assert_eq!(read.as_of(901_000), track(true, 910_000, 0, 901_000));
+    }
+
+    #[test]
+    fn a_playing_track_never_moves_back() {
+        let read = track(true, 10_000, 60_000, 5_000);
+        assert_eq!(read.as_of(4_000), track(true, 10_000, 60_000, 4_000));
+    }
+
+    #[test]
+    fn what_is_not_playing_stays_as_it_was_read() {
+        let paused = track(false, 10_000, 60_000, 1_000);
+        assert_eq!(paused.clone().as_of(6_000), paused);
+        assert_eq!(MediaMessage::Nothing.as_of(6_000), MediaMessage::Nothing);
+    }
 }

@@ -3,11 +3,12 @@ import { useCallback, useState } from 'react'
 import { canMove, formatDue, sortTodos, validateTodo, type Todo } from '../lib/dashboard'
 import { useDashboardChanged } from '../lib/useDashboardChanged'
 import Alert from './Alert'
+import Button from './ui/Button'
+import Card from './ui/Card'
+import { inputClass } from './ui/Field'
 
 const KINDS: ['agenda'] = ['agenda']
-const input =
-  'w-full rounded border border-zinc-700 bg-zinc-800 px-3 py-2 text-zinc-100 placeholder:text-zinc-500'
-const btn = 'rounded border border-zinc-600 px-3 py-1 text-sm hover:bg-zinc-800 disabled:opacity-40'
+const input = `w-full ${inputClass}`
 
 interface Draft {
   title: string
@@ -106,13 +107,12 @@ export default function TodoEditor() {
   }
 
   return (
-    <section className="mt-8">
-      <h2 className="text-sm uppercase tracking-wide text-zinc-400">To-dos</h2>
+    <Card title="To-dos">
       <Alert message={failure} />
       <Alert message={loadError} />
       <Alert message={liveError} />
       <form
-        className="mt-2 space-y-2"
+        className="space-y-2"
         onSubmit={(e) => {
           e.preventDefault()
           add()
@@ -145,7 +145,7 @@ export default function TodoEditor() {
                 dueTime: e.target.value ? draft.dueTime : '',
               })
             }
-            className="rounded border border-zinc-700 bg-zinc-800 px-3 py-2 text-zinc-100 [color-scheme:dark]"
+            className={inputClass}
           />
           <input
             type="time"
@@ -153,17 +153,17 @@ export default function TodoEditor() {
             value={draft.dueTime}
             disabled={draft.due === ''}
             onChange={(e) => setDraft({ ...draft, dueTime: e.target.value })}
-            className="rounded border border-zinc-700 bg-zinc-800 px-3 py-2 text-zinc-100 [color-scheme:dark] disabled:opacity-40"
+            className={inputClass}
           />
-          <button type="submit" disabled={busy} className={btn}>
+          <Button type="submit" disabled={busy}>
             Add
-          </button>
+          </Button>
         </div>
       </form>
       {sorted.length === 0 ? (
-        <p className="mt-4 text-zinc-400">No to-dos yet.</p>
+        <p className="mt-4 text-sm text-muted">No to-dos yet.</p>
       ) : (
-        <ul className="mt-4 divide-y divide-zinc-800">
+        <ul className="mt-4 divide-y divide-line">
           {sorted.map((todo, i) => (
             <li key={todo.id} className="py-2">
               {editing?.id === todo.id ? (
@@ -203,7 +203,7 @@ export default function TodoEditor() {
                           },
                         })
                       }
-                      className="rounded border border-zinc-700 bg-zinc-800 px-3 py-2 text-zinc-100 [color-scheme:dark]"
+                      className={inputClass}
                     />
                     <input
                       type="time"
@@ -216,14 +216,12 @@ export default function TodoEditor() {
                           draft: { ...editing.draft, dueTime: e.target.value },
                         })
                       }
-                      className="rounded border border-zinc-700 bg-zinc-800 px-3 py-2 text-zinc-100 [color-scheme:dark] disabled:opacity-40"
+                      className={inputClass}
                     />
-                    <button type="button" disabled={busy} onClick={saveEdit} className={btn}>
+                    <Button disabled={busy} onClick={saveEdit}>
                       Save
-                    </button>
-                    <button type="button" onClick={() => setEditing(null)} className={btn}>
-                      Cancel
-                    </button>
+                    </Button>
+                    <Button onClick={() => setEditing(null)}>Cancel</Button>
                   </div>
                 </div>
               ) : (
@@ -237,35 +235,30 @@ export default function TodoEditor() {
                     }
                   />
                   <div className="flex-1">
-                    <p className={todo.done ? 'text-zinc-500 line-through' : ''}>{todo.title}</p>
+                    <p className={todo.done ? 'text-muted line-through' : ''}>{todo.title}</p>
                     {(todo.note || todo.due) && (
-                      <p className="text-sm text-zinc-400">
+                      <p className="text-sm text-muted">
                         {formatDue(todo.due, todo.dueTime)}
                         {todo.due && todo.note ? ' · ' : ''}
                         {todo.note}
                       </p>
                     )}
                   </div>
-                  <button
-                    type="button"
+                  <Button
                     aria-label={`Move ${todo.title} up`}
                     disabled={!canMove(sorted, i, -1)}
                     onClick={() => move(i, -1)}
-                    className={btn}
                   >
                     ↑
-                  </button>
-                  <button
-                    type="button"
+                  </Button>
+                  <Button
                     aria-label={`Move ${todo.title} down`}
                     disabled={!canMove(sorted, i, 1)}
                     onClick={() => move(i, 1)}
-                    className={btn}
                   >
                     ↓
-                  </button>
-                  <button
-                    type="button"
+                  </Button>
+                  <Button
                     onClick={() => {
                       setPendingDelete(null)
                       setEditing({
@@ -278,31 +271,24 @@ export default function TodoEditor() {
                         },
                       })
                     }}
-                    className={btn}
                   >
                     Edit
-                  </button>
+                  </Button>
                   {pendingDelete === todo.id ? (
                     <span
                       role="group"
                       aria-label={`Confirm delete ${todo.title}`}
                       className="flex gap-2"
                     >
-                      <button
-                        type="button"
-                        onClick={() => remove(todo.id)}
-                        className="rounded border border-red-500 px-3 py-1 text-sm text-red-200 hover:bg-red-950"
-                      >
+                      <Button onClick={() => remove(todo.id)} variant="danger">
                         Confirm
-                      </button>
-                      <button type="button" onClick={() => setPendingDelete(null)} className={btn}>
-                        Cancel
-                      </button>
+                      </Button>
+                      <Button onClick={() => setPendingDelete(null)}>Cancel</Button>
                     </span>
                   ) : (
-                    <button type="button" onClick={() => remove(todo.id)} className={btn}>
+                    <Button variant="danger" onClick={() => remove(todo.id)}>
                       Delete
-                    </button>
+                    </Button>
                   )}
                 </div>
               )}
@@ -310,6 +296,6 @@ export default function TodoEditor() {
           ))}
         </ul>
       )}
-    </section>
+    </Card>
   )
 }

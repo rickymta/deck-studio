@@ -13,9 +13,12 @@ use deckstudio_core::icon_store::IconStore;
 use deckstudio_core::input::{InputBackend, InputError, InputEvent, RecordingBackend};
 use deckstudio_core::keys::Key;
 use deckstudio_core::pairing::PairingManager;
+use deckstudio_core::panel::{PanelConfig, page_from_template, panel_from_slides};
+use deckstudio_core::panel_store::PanelStore;
 use deckstudio_core::protocol::{
-    AlertSettings, ClientMessage, CpuStats, ErrorCode, NetStats, RamStats, ServerMessage, SlideId,
-    StatsPoint, StatsSnapshot, WeatherDay, WeatherMessage, WeatherNow, WeatherPlace,
+    AlertSettings, ClientMessage, CpuStats, ErrorCode, MediaCmd, MediaMessage, MediaTrack,
+    NetStats, PanelMessage, ProcEntry, ProcsMessage, RamStats, ServerMessage, SlideId, StatsPoint,
+    StatsSnapshot, WeatherDay, WeatherMessage, WeatherNow, WeatherPlace,
 };
 use deckstudio_core::server::{AgentEvent, AgentState, BindError, bind, router, serve};
 use deckstudio_sound::SoundPlayer;
@@ -77,6 +80,8 @@ async fn start_rig(
 ) -> Harness {
     let icons_dir = tempfile::tempdir().unwrap();
     let icons = Arc::new(IconStore::open(icons_dir.path().join("icons")).unwrap());
+    let dashboard = DashboardStore::in_memory();
+    let panel = PanelStore::in_memory(panel_from_slides(&dashboard.slides()));
     let state = AgentState::new(
         rig.deck.clone(),
         icons,
@@ -89,7 +94,8 @@ async fn start_rig(
         rig.audio.clone(),
         devices,
         Arc::new(PairingManager::new()),
-        Arc::new(DashboardStore::in_memory()),
+        Arc::new(dashboard),
+        Arc::new(panel),
         "TEST-PC".into(),
         "0.0.0-test".into(),
     )
@@ -1102,12 +1108,36 @@ fn weather(temp: f32) -> WeatherMessage {
     }
 }
 
+async fn recv_panel(s: &mut Session) -> PanelMessage {
+    match s.recv().await {
+        ServerMessage::Panel(panel) => panel,
+        other => panic!("expected panel, got {other:?}"),
+    }
+}
+
+fn page_ids(panel: &PanelMessage) -> Vec<&str> {
+    panel.pages.iter().map(|p| p.id.as_str()).collect()
+}
+
+/// The stored panel plus a page made from the `music` template.
+fn with_music_page(h: &Harness) -> PanelConfig {
+    let mut panel = h.state.panel().get();
+    panel
+        .pages
+        .push(page_from_template("music", &Default::default()).unwrap());
+    panel
+}
+
 async fn subscribe(s: &mut Session, on: bool) {
-    s.send(&ClientMessage::Subscribe { stats: on }).await;
+    s.send(&ClientMessage::Subscribe {
+        stats: on,
+        procs: false,
+    })
+    .await;
 }
 
 #[tokio::test]
-async fn after_layout_session_gets_slides_weather_agenda_alerts() {
+async fn panel_follows_slides_on_login() {
     let h = start().await;
     let todo = h
         .state
@@ -1126,6 +1156,9 @@ async fn after_layout_session_gets_slides_weather_agenda_alerts() {
             order: vec![SlideId::Details, SlideId::Deck, SlideId::Agenda]
         }
     );
+    let panel = recv_panel(&mut s).await;
+    assert_eq!(page_ids(&panel), ["home", "system", "deck", "planner"]);
+    assert_eq!(panel, h.state.panel().get().to_message());
     assert_eq!(s.recv().await, ServerMessage::Weather(weather(21.0)));
     assert_eq!(s.recv().await, ServerMessage::Agenda { todos: vec![todo] });
     assert_eq!(
@@ -1332,6 +1365,38 @@ async fn slides_change_is_pushed() {
 }
 
 #[tokio::test]
+async fn saving_the_panel_pushes_it_to_live_sessions() {
+    let h = start().await;
+    let (_a, mut a) = h.login("dev1").await;
+    let (_b, mut b) = h.login("dev2").await;
+    let mut panel = with_music_page(&h);
+    panel.pages[1].enabled = false; // system
+    let music = panel.pages[4].clone();
+    h.state.panel().save(panel).unwrap();
+    for s in [&mut a, &mut b] {
+        let got = recv_panel(s).await;
+        assert_eq!(page_ids(&got), ["home", "deck", "planner", "music"]);
+        assert_eq!(got.pages[3].name, music.name);
+        assert_eq!(got.pages[3].widgets, music.widgets);
+        s.expect_silence(QUIET).await;
+    }
+}
+
+#[tokio::test]
+async fn a_session_that_missed_panel_events_gets_the_latest_panel_once() {
+    let h = start().await;
+    let (_p, mut s) = h.login("dev1").await;
+    // No await between the saves: the session cannot run and its event queue overflows.
+    let mut panel = h.state.panel().get();
+    for n in 0..100 {
+        panel.pages[0].name = format!("Home {n}");
+        h.state.panel().save(panel.clone()).unwrap();
+    }
+    assert_eq!(recv_panel(&mut s).await.pages[0].name, "Home 99");
+    s.expect_silence(QUIET).await;
+}
+
+#[tokio::test]
 async fn slow_reader_does_not_block_stats() {
     let h = start_with(|s| s.with_idle_timeout(Duration::from_secs(30))).await;
     let (_slow_p, slow) = h.login("slow").await; // never reads again
@@ -1376,6 +1441,270 @@ async fn revoked_session_gets_no_pushes() {
     h.state.publish_stats(snap(1));
     h.state.publish_weather(weather(1.0));
     s.expect_closed().await;
+}
+
+// ---- procs, media, mediaCmd ------------------------------------------------------------
+
+fn procs(name: &str) -> ProcsMessage {
+    let entry = ProcEntry {
+        name: name.into(),
+        cpu_pct: 12.5,
+        mem_mb: 300,
+    };
+    ProcsMessage {
+        by_cpu: vec![entry.clone()],
+        by_mem: vec![entry],
+    }
+}
+
+/// Paused, so it is sent exactly as it was published.
+fn track(title: &str) -> MediaMessage {
+    MediaMessage::Track(MediaTrack {
+        app: "Player".into(),
+        title: title.into(),
+        artist: "Artist".into(),
+        album: "Album".into(),
+        playing: false,
+        position_ms: 1_000,
+        duration_ms: 200_000,
+        at: 5,
+        art: None,
+    })
+}
+
+async fn subscribe_procs(s: &mut Session, on: bool) {
+    s.send(&ClientMessage::Subscribe {
+        stats: false,
+        procs: on,
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn procs_go_only_to_procs_subscribers() {
+    let h = start().await;
+    let (_a, mut a) = h.login("dev1").await;
+    let (_b, mut b) = h.login("dev2").await;
+    subscribe_procs(&mut a, true).await;
+    eventually(|| h.state.procs_subscribers() == 1).await;
+    assert_eq!(h.state.stats_subscribers(), 0);
+    // No await between the two: only the newest one is kept.
+    h.state.publish_procs(procs("old.exe"));
+    h.state.publish_procs(procs("new.exe"));
+    h.state.publish_stats(snap(1));
+    assert_eq!(a.recv().await, ServerMessage::Procs(procs("new.exe")));
+    a.expect_silence(QUIET).await;
+    b.expect_silence(QUIET).await;
+    subscribe_procs(&mut a, false).await;
+    eventually(|| h.state.procs_subscribers() == 0).await;
+    h.state.publish_procs(procs("late.exe"));
+    a.expect_silence(QUIET).await;
+}
+
+#[tokio::test]
+async fn subscribe_without_procs_field_means_false() {
+    let h = start().await;
+    let (_p, mut s) = h.login("dev1").await;
+    let frame = s.c2s.seal(br#"{"type":"subscribe","stats":true}"#).unwrap();
+    s.send_raw_binary(frame).await;
+    assert!(matches!(s.recv().await, ServerMessage::StatsHistory { .. }));
+    assert_eq!(h.state.stats_subscribers(), 1);
+    assert_eq!(h.state.procs_subscribers(), 0);
+}
+
+#[tokio::test]
+async fn media_reaches_every_session_and_new_logins() {
+    let h = start().await;
+    assert_eq!(h.state.latest_media(), None);
+    let (_a, mut a) = h.login("dev1").await;
+    let (_b, mut b) = h.login("dev2").await;
+    h.state.publish_media(track("Song"));
+    assert_eq!(h.state.latest_media(), Some(track("Song")));
+    for s in [&mut a, &mut b] {
+        assert_eq!(s.recv().await, ServerMessage::Media(track("Song")));
+        s.expect_silence(QUIET).await;
+    }
+    // A later login gets it once, between `panel` and `weather`.
+    h.state.publish_weather(weather(9.0));
+    let phone = h.pair_phone("dev3").await;
+    let mut c = phone.authenticate(connect(&h.url).await).await;
+    c.read_welcome_and_layout().await;
+    assert!(matches!(c.recv().await, ServerMessage::Slides { .. }));
+    recv_panel(&mut c).await;
+    assert_eq!(c.recv().await, ServerMessage::Media(track("Song")));
+    assert_eq!(c.recv().await, ServerMessage::Weather(weather(9.0)));
+    assert!(matches!(c.recv().await, ServerMessage::Agenda { .. }));
+    assert!(matches!(c.recv().await, ServerMessage::Alerts(_)));
+    c.expect_silence(QUIET).await;
+}
+
+#[tokio::test]
+async fn cleared_media_is_not_sent_to_new_logins_nor_announced() {
+    let h = start().await;
+    let (_a, mut a) = h.login("dev1").await;
+    h.state.publish_media(track("Old"));
+    assert_eq!(a.recv().await, ServerMessage::Media(track("Old")));
+    h.state.clear_media();
+    assert_eq!(h.state.latest_media(), None);
+    a.expect_silence(QUIET).await;
+
+    let phone = h.pair_phone("dev2").await;
+    let mut b = phone.authenticate(connect(&h.url).await).await;
+    b.read_welcome_and_layout().await;
+    assert!(matches!(b.recv().await, ServerMessage::Slides { .. }));
+    recv_panel(&mut b).await;
+    assert!(matches!(b.recv().await, ServerMessage::Agenda { .. }));
+}
+
+#[tokio::test]
+async fn a_playing_track_is_sent_with_its_position_now() {
+    let read_at = wall_ms() - 60_000;
+    let playing = MediaTrack {
+        app: "Player".into(),
+        title: "Song".into(),
+        artist: String::new(),
+        album: String::new(),
+        playing: true,
+        position_ms: 1_000,
+        duration_ms: 200_000,
+        at: read_at,
+        art: None,
+    };
+    let h = start().await;
+    let (_a, mut a) = h.login("dev1").await;
+    h.state.publish_media(MediaMessage::Track(playing.clone()));
+    let live = a.recv().await;
+    // Logs in a minute into what the agent last read.
+    let phone = h.pair_phone("dev2").await;
+    let mut b = phone.authenticate(connect(&h.url).await).await;
+    b.read_welcome_and_layout().await;
+    assert!(matches!(b.recv().await, ServerMessage::Slides { .. }));
+    recv_panel(&mut b).await;
+    let at_login = b.recv().await;
+    for got in [live, at_login] {
+        let ServerMessage::Media(MediaMessage::Track(got)) = got else {
+            panic!("expected a track, got {got:?}");
+        };
+        assert!((read_at + 60_000..=wall_ms()).contains(&got.at));
+        assert_eq!(got.position_ms, 1_000 + (got.at - read_at));
+        assert_eq!(got.title, "Song");
+    }
+    // What is cached stays as it was read.
+    assert_eq!(h.state.latest_media(), Some(MediaMessage::Track(playing)));
+}
+
+fn wall_ms() -> u64 {
+    let since = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
+    u64::try_from(since.unwrap().as_millis()).unwrap()
+}
+
+#[tokio::test]
+async fn media_none_after_session_ends() {
+    let h = start().await;
+    let (_p, mut s) = h.login("dev1").await;
+    h.state.publish_media(track("Song"));
+    assert_eq!(s.recv().await, ServerMessage::Media(track("Song")));
+    h.state.publish_media(MediaMessage::Nothing);
+    let got = s.recv().await;
+    assert_eq!(
+        serde_json::to_value(&got).unwrap(),
+        serde_json::json!({"type":"media","none":true})
+    );
+    s.expect_silence(QUIET).await;
+}
+
+#[tokio::test]
+async fn media_cmd_presses_the_media_key() {
+    use deckstudio_core::deck::MediaKey;
+    let h = start().await;
+    let (_p, mut s) = h.login("dev1").await;
+    let mut pressed = Vec::new();
+    for (cmd, key) in [
+        (MediaCmd::PlayPause, MediaKey::PlayPause),
+        (MediaCmd::Next, MediaKey::Next),
+        (MediaCmd::Prev, MediaKey::Prev),
+    ] {
+        s.send(&ClientMessage::MediaCmd { cmd }).await;
+        pressed.push(InputEvent::Media(key));
+        eventually_long(|| h.backend.events() == pressed).await;
+    }
+    s.expect_silence(QUIET).await;
+}
+
+#[tokio::test]
+async fn media_cmd_failure_is_reported_and_keeps_the_session() {
+    let rig = Rig::new();
+    let input: Arc<dyn InputBackend> = Arc::new(NoMedia(rig.backend.clone()));
+    let h = start_rig(Arc::new(DeviceStore::in_memory()), rig, input, |s| s).await;
+    let (_p, mut s) = h.login("dev1").await;
+    s.send(&ClientMessage::MediaCmd {
+        cmd: MediaCmd::Next,
+    })
+    .await;
+    assert_eq!(
+        expect_bad_message(&mut s).await,
+        "Media keys are not supported on this computer"
+    );
+    sync(&mut s, 1).await;
+}
+
+#[tokio::test]
+async fn media_wanted_needs_a_session_and_a_media_widget_or_an_open_preview() {
+    let h = start().await;
+    let with_media = with_music_page(&h);
+    let mut without_media = with_media.clone();
+    for page in &mut without_media.pages {
+        page.widgets.retain(|w| w.kind.type_name() != "media");
+    }
+    h.state.panel().save(with_media.clone()).unwrap();
+    assert!(!h.state.media_wanted(0), "a media page but no session");
+    h.state.panel().save(without_media.clone()).unwrap();
+    let (_p, s) = h.login("dev1").await;
+    assert!(!h.state.media_wanted(0), "a session but no media page");
+    h.state.panel().save(with_media).unwrap();
+    assert!(h.state.media_wanted(0));
+    drop(s);
+    eventually(|| h.state.connected() == 0).await;
+    assert!(!h.state.media_wanted(0));
+
+    // The open page editor counts on its own, for 10 s after its last touch.
+    h.state.panel().save(without_media).unwrap();
+    let t = 1_000_000;
+    assert!(!h.state.preview_active(t));
+    h.state.touch_preview(t);
+    assert!(h.state.preview_active(t + 9_999) && h.state.media_wanted(t + 9_999));
+    assert!(!h.state.preview_active(t + 10_000) && !h.state.media_wanted(t + 10_000));
+}
+
+#[tokio::test]
+async fn last_battery_remembers_the_newest_report() {
+    let h = start().await;
+    assert_eq!(h.state.last_battery(), None);
+    let (_a, mut a) = h.login("dev1").await;
+    let (_b, mut b) = h.login("dev2").await;
+    let report = |pct, charging| ClientMessage::Battery { pct, charging };
+    a.send(&report(80, false)).await;
+    sync(&mut a, 1).await;
+    assert_eq!(h.state.last_battery(), Some((80, false)));
+    b.send(&report(35, true)).await;
+    sync(&mut b, 2).await;
+    assert_eq!(h.state.last_battery(), Some((35, true)));
+    // A rejected report changes nothing.
+    a.send(&report(101, false)).await;
+    expect_bad_message(&mut a).await;
+    assert_eq!(h.state.last_battery(), Some((35, true)));
+}
+
+#[tokio::test]
+async fn preview_reads_back_stats_and_history() {
+    let h = start().await;
+    assert_eq!(h.state.latest_stats(), None);
+    h.state.set_latest_stats(snap(1));
+    h.state.set_latest_stats(snap(2));
+    assert_eq!(h.state.latest_stats(), Some(snap(2)));
+    h.state.push_history(point(1));
+    h.state.push_history(point(2));
+    assert_eq!(h.state.history_points(), vec![point(1), point(2)]);
 }
 
 // ------------------------------------------------------- deck-driven sessions

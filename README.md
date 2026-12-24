@@ -4,9 +4,10 @@ Turn an old Android phone into a Stream Deck–style macro pad for your Windows 
 computer. The phone is only a touch surface; a Rust/Tauri agent on the computer holds the layout and
 runs the actions.
 
-Status: phase 0–2, the swipeable dashboard slides and the button editor (wave A) implemented (Android app → agent pipeline with tap/hold, QR pairing, encrypted
-session, auto-reconnect, tray agent); on-device hardware checks are still pending. See [docs/roadmap.md](docs/roadmap.md) and the
-[design](docs/superpowers/specs/2026-12-20-deckstudio-design.md).
+Status: phase 0–2, the button editor (wave A) and widget pages (wave 1) are implemented (Android app → agent pipeline with
+tap/hold, QR pairing, encrypted session, auto-reconnect, tray agent, user-arranged pages of widgets on the phone).
+On-device hardware checks are still pending: the widget pages have not been run on a phone or an emulator. See
+[docs/roadmap.md](docs/roadmap.md) and the [design](docs/superpowers/specs/2026-12-20-deckstudio-design.md).
 
 ## Development
 
@@ -22,6 +23,10 @@ pnpm tauri dev
 ./gradlew installDebug
 ```
 
+`pnpm dev` alone serves the desktop UI at <http://localhost:1460> in an ordinary browser, without Tauri or an agent
+(demo mode): every section runs on made-up data kept in memory, the top bar shows a **Demo data** pill, and actions that
+need the real system (pairing, importing files, testing OBS, searching for a city, …) return a sample result or an error.
+
 Checks (also run by the CI workflow): `pnpm lint`, `pnpm test`, `pnpm build`, `cargo fmt --check`,
 `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace`; on Android
 `./gradlew test lint assembleDebug`.
@@ -32,6 +37,10 @@ mismatch); `package.json` pins it with `~`.
 Notes on the agent:
 
 - The agent listens on port `8787` by default; set `DECKSTUDIO_PORT` to change it.
+- Set `DECKSTUDIO_CONFIG_DIR` to a folder to keep every file of the agent (devices, dashboard, deck, pages, OBS
+  settings, icons, sounds) there instead of in `DeckStudio` under the user config folder, e.g. to try a development
+  build next to the installed one (give it its own `DECKSTUDIO_PORT` too). The General section shows the folder in use.
+  An OBS password in the OS secret store (macOS, Windows) is not a file: both agents share it.
 - Idle timeout is 6 s: clients must send an app-level ping regularly or the connection is dropped.
 - macOS needs the Accessibility permission to simulate input. Without it the status window shows the
   error and the server does not start.
@@ -56,9 +65,20 @@ Notes on the agent:
   (a real v1 hello, which has no `nonceC`, gets `unsupportedProtocol`; covered by
   `literal_phase1_hello_gets_unsupported_protocol_and_close`).
 
+## Desktop window
+
+A top bar (version, number of connected phones) and a sidebar with five sections; a dot marks a section with unsaved
+changes, which are kept while you look at another one.
+
+- **Pages** — the widget pages the phone shows (see [Pages and widgets](#pages-and-widgets)).
+- **Buttons** — the button deck and OBS.
+- **Planner** — the weather city, the to-do list and the notification settings.
+- **Devices** — pairing QR, paired devices, addresses to type on the phone.
+- **General** — start with the system, port, version, configuration folder.
+
 ## Button editor (wave A)
 
-The **Buttons** tab of the desktop window edits the deck the phone shows: several pages, folders (a folder page gets an
+The **Buttons** section of the desktop window edits the deck shown by the **Button grid** widget: several button pages, folders (a folder page gets an
 automatic Back button in slot 0), a 1–8 × 1–8 grid per page, drag-and-drop placement, and a face for every button — your own
 image, up to four characters of text, or one of ~40 built-in DeckStudio icons. Actions: `hotkey` (tap or hold), `text`,
 `launch`, `url` (http/https only), `media` (play/pause, next, prev, mute, volume; not supported on macOS), `sound` (press to
@@ -68,9 +88,9 @@ has Office and Stream templates; OBS templates are not in wave A. Saving pushes 
 - Files live in the user config folder next to `devices.json`: `deck.json` (the deck; written atomically, and if it is
   corrupt the UI reports the error and the file is never overwritten), `icons/<hash>.png` (images are cropped to a square and
   scaled to 128×128 PNG) and `sounds/<hash>.<ext>`. Files no button uses are deleted on save.
-- Every phone session has its own current page (it starts at the home page and is not saved). A `press` for a page the phone
+- Every phone session has its own current button page (it starts at the home page and is not saved). A `press` for a page the phone
   is no longer on is ignored, and held keys are released before a new layout is sent.
-- A corrupt `deck.json` keeps the agent from starting (phones cannot connect and the dashboard stops) until the file is fixed
+- A corrupt `deck.json` keeps the agent from starting (phones cannot connect and no widget data is sent) until the file is fixed
   or removed.
 - Button ids are readable, deterministic and unique within the deck (`copy`, `copy-2`, …) rather than random as spec §5.1 says.
 - Dragging image files from Explorer/Finder onto a cell is not supported (the window keeps `dragDropEnabled: false`, which
@@ -86,7 +106,7 @@ Buttons can control OBS and the computer's sound, and they light up (or dim) wit
 something on the computer.
 
 - **OBS** (obs-websocket v5, built into OBS 28+): in OBS open **Tools → WebSocket Server Settings**, enable the WebSocket
-  server and set a password. In the DeckStudio window, **Buttons** tab → **OBS…** panel: turn OBS on, enter host/port
+  server and set a password. In the DeckStudio window, **Buttons** section → **OBS…** panel: turn OBS on, enter host/port
   (default `127.0.0.1:4455`) and the password, and press Test. Actions: switch scene, toggle record, toggle stream, mute an
   input, show/hide a source in a scene. While OBS is not connected (it reconnects by itself after 2 s, 4 s, … up to 30 s)
   OBS buttons are dimmed and do nothing; other buttons that only show OBS state are dimmed but still run their own
@@ -105,7 +125,7 @@ something on the computer.
 
 ## More actions: command, power, monitor, timer, brightness
 
-The **Buttons** tab also offers these actions, a bigger icon set (80 built-in icons) and four preset groups
+The **Buttons** section also offers these actions, a bigger icon set (80 built-in icons) and four preset groups
 (**System**, **Meeting**, **Window**, **Dev**) that add ready-made buttons in one click.
 
 - **`monitor`** shows a live number on the button: `CPU 37%`, `RAM 62%`, `GPU 12%` (`GPU —` without a GPU or NVML) or
@@ -125,29 +145,87 @@ The **Buttons** tab also offers these actions, a bigger icon set (80 built-in ic
   command; the stored `confirmed` hash must match or the button does nothing (the phone sees a generic error and the
   computer logs the reason). Only the desktop app can confirm. A run is limited to 10 min; the last 20 output lines and the
   exit code are kept, and the button shows that it is running.
-- The first slide (**Details**) of the phone app also shows the **phone's own battery** (percentage and charging bolt, green from
-  20 %, amber from 10 %, red below 10 %).
+- The phone app shows the **phone's own battery** in the **Phone battery** widget (percentage and charging bolt, red at 20 % or
+  less while not charging) and in the status line of the **Clock** widget.
 - Verification: [docs/verification/2026-12-22-actions-pack.md](docs/verification/2026-12-22-actions-pack.md).
 
-## Dashboard (slides)
+## Pages and widgets
 
-The phone shows up to three slides you swipe between (page dots at the bottom): **Details**
-(CPU, GPU, RAM, disks, temperatures, and a last-hour network chart), the button **deck**, and **Agenda** (clock,
-weather, month calendar, to-do list). A swipe has to travel at least 48 dp sideways; a button under the finger is
-cancelled, and while a `hold` button is held the slide never changes.
+The phone shows pages of widgets on a grid of 12 columns × 6 rows, held in landscape. Swipe sideways between pages
+(at least 48 dp; page dots at the bottom). A button under the finger is cancelled by a swipe, and while a `hold` button is
+held the page never changes. The phone reopens on the page it showed last, or on the first page if that one is gone.
 
-- In the desktop window open the **Dashboard** tab to pick the city, manage the to-do list, and turn slides on/off or
-  reorder them (at least one slide always stays on). Changes reach every connected phone at once, and ticking an item on a
+In the **Pages** section of the desktop window you add, reorder, rename, show or hide, duplicate, clear and delete pages,
+and edit a page in a 2:1 preview of the phone drawn with the computer's live data. Drag a widget to move it, drag its
+bottom-right corner to resize it, or select it and use the arrow keys (Shift + arrows resizes, Delete removes). A move or
+size that would overlap, leave the grid or go below the minimum is refused. **Save** writes `panel.json` and updates every
+connected phone; **Revert** drops the unsaved changes. Every phone shows the same pages.
+
+| Widget         | Shows                                                                 | Default | Minimum | Options                                                     |
+| -------------- | --------------------------------------------------------------------- | ------- | ------- | ----------------------------------------------------------- |
+| Clock          | Large time, date, status line (computer name, latency, phone battery) | 6×3     | 3×2     | seconds, date, status line, 12-hour                         |
+| World clocks   | The time in up to 4 time zones                                        | 4×2     | 2×1     | zones (label and IANA name)                                 |
+| Countdown      | Time left until a date; "Done" afterwards                             | 3×2     | 2×1     | title, target (phone's local time)                          |
+| Calendar       | Month view marking today and days with to-dos                         | 4×4     | 3×3     | week starts Monday or Sunday                                |
+| Weather        | Current conditions; 5-day forecast from 3 rows high                   | 4×2     | 3×1     | forecast                                                    |
+| To-do          | Your list; tap an item to tick it off                                 | 4×4     | 3×2     | show done                                                   |
+| Note           | A short note typed on the computer                                    | 3×2     | 2×1     | title, text                                                 |
+| Phone battery  | Level and charging state                                              | 2×1     | 2×1     | —                                                           |
+| Metric tile    | One reading as a large number                                         | 3×2     | 2×1     | CPU, GPU, RAM, network, CPU or GPU temperature; small chart |
+| Chart          | One-hour chart                                                        | 6×3     | 3×2     | CPU, GPU or network                                         |
+| Memory & disks | RAM, video memory and up to 4 disks                                   | 6×3     | 3×2     | —                                                           |
+| Top processes  | Up to 10 processes                                                    | 4×3     | 3×2     | sort by CPU or memory                                       |
+| Now playing    | Cover, title, artist, progress, previous / play-pause / next          | 6×3     | 4×2     | —                                                           |
+| Button grid    | The current page of your buttons                                      | 12×6    | 2×1     | — (one per page)                                            |
+
+A new page starts blank or from a template:
+
+| Template | Contents                                                                                 |
+| -------- | ---------------------------------------------------------------------------------------- |
+| Home     | Clock with status line, weather, Now playing, four metric tiles (CPU, GPU, RAM, network) |
+| System   | CPU, GPU and network charts, Memory & disks                                              |
+| Deck     | Full-page button grid                                                                    |
+| Planner  | Clock, weather with forecast, calendar, to-do list                                       |
+| Music    | Large Now playing, clock, CPU and network tiles                                          |
+
+### `panel.json`
+
+The pages are stored in `panel.json` in the config folder, written atomically. The rules, checked on load and on save:
+
+- `version` is 1; 1–16 pages, at least one shown; at most 24 widgets per page.
+- Page and widget ids are 1–32 characters of `a-z`, `0-9` and `-`, and unique in the file.
+- A page name is 1–40 characters (not only spaces); its icon is one of `home`, `gauge`, `grid`, `calendar`, `music`,
+  `bolt`, `code`, `chat`, `star`, `heart`, `sun`, `moon`.
+- Widgets stay on the grid, are not smaller than their minimum and do not overlap; at most one `deck` widget per page.
+- Options: a missing one takes its default, an unknown one is an error. Titles are at most 40 characters and note text
+  500; at most 4 time zones, each with a label of 1–20 characters; a countdown target is empty or `YYYY-MM-DDTHH:MM`.
+
+If the file breaks a rule or is not valid JSON, the desktop window reports it, the file is never overwritten and the agent
+does not start until it is fixed or deleted.
+
+When there is no `panel.json` yet, it is created from the slide order stored in `dashboard.json` (Details → System,
+Deck → Deck, Agenda → Planner, keeping which were on), with a new Home page first. The agent still sends the old `slides`
+message, so a phone app that was not updated keeps its three slides; an updated app talking to an older agent shows built-in
+System, Deck and Planner pages. The messages are described in [protocol/PROTOCOL.md](protocol/PROTOCOL.md).
+
+### Data behind the widgets
+
+- The to-do list and the city are set in the **Planner** section. They live in `dashboard.json` next to `devices.json`,
+  written atomically; if it is corrupt the UI reports the error and the file is never overwritten. Ticking an item on a
   phone updates the desktop and the other phones.
-- Settings, the to-do list and the slide order live in `dashboard.json` next to `devices.json` (same config folder). It is
-  written atomically; if it is corrupt the UI reports the error and the file is never overwritten.
-- Live numbers are sent once a second, only to phones that are on the Details slide; the agent keeps a
-  60 min history (720 points × 5 s) that is sent when a phone opens that slide. Sensors that cannot be read
-  (no NVIDIA GPU, no CPU temperature, no disk) show "—".
+- Computer readings are sent once a second, only to phones on a page with a metric, chart or memory widget; the agent keeps
+  a 60 min history (720 points × 5 s) for the charts. Sensors that cannot be read (no NVIDIA GPU, no CPU temperature,
+  no disk) show "—". Network rates use steps of 1000 (B/s, KB/s, MB/s).
+- Top processes are sampled every 2 s and only while needed. On Windows the first list shows 0 % CPU for every process.
+- **Now playing** has track information on Windows only (the system media session); elsewhere it shows "Nothing playing".
+  The three buttons press the computer's media keys, which are not supported on macOS. There is no volume slider in this
+  widget; use a volume button in the Button grid.
 - Weather comes from [Open-Meteo](https://open-meteo.com) (no API key). The agent sends HTTPS requests to Open-Meteo containing the saved city's coordinates and timezone for the forecast, and the
   name you type (plus the UI language) when you search for a city. It refreshes every 15 min and when the city changes, keeps the last data when a refresh fails, and retries after 1 min
-  (doubling up to 15 min). Units are °C and km/h; the forecast is the 5 days starting tomorrow.
-- Verification: [docs/verification/2026-12-21-slides.md](docs/verification/2026-12-21-slides.md).
+  (doubling up to 15 min). Units are °C and km/h; the forecast is the 5 days starting tomorrow. The widget says so when the
+  data is more than 3 h old.
+- Verification: [docs/verification/2026-12-24-widget-pages.md](docs/verification/2026-12-24-widget-pages.md) (the earlier
+  slides: [docs/verification/2026-12-21-slides.md](docs/verification/2026-12-21-slides.md)).
 
 ## Notifications (due dates and low battery)
 
@@ -160,7 +238,7 @@ DeckStudio shows system notifications on the computer and on the phone for two t
 - **Low phone battery.** When the phone is not charging and drops to the first level (default 20 %) and then the second
   (default 10 %), the phone and the computer each notify once per discharge; plugging in re-arms both.
 
-Settings are in the desktop window, tab **Dashboard → Notifications** (reminders on/off, lead time, day time, battery
+Settings are in the desktop window, **Planner** section → Notifications (reminders on/off, lead time, day time, battery
 on/off and levels). They are stored in `dashboard.json` and sent to every phone. The agent must be running to notify on
 the computer; the first run on macOS asks for notification permission.
 

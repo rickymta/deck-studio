@@ -10,6 +10,7 @@ describe('endpoints', () => {
         connected: 0,
         error: null,
         agentId: null,
+        configDir: null,
       }),
     ).toEqual(['192.168.1.10:8787', '10.0.0.5:8787'])
   })
@@ -22,6 +23,7 @@ describe('endpoints', () => {
         connected: 0,
         error: 'Port 8787 is already in use by another application',
         agentId: null,
+        configDir: null,
       }),
     ).toEqual([])
   })

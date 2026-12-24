@@ -8,7 +8,7 @@ use std::collections::VecDeque;
 use std::sync::Arc;
 use std::time::Duration;
 
-use super::{AgentEvent, AgentState, Channel, Incoming, Outgoing, error, send_encrypted};
+use super::{AgentEvent, AgentState, Channel, Incoming, Outgoing, error, now_ms, send_encrypted};
 use crate::crypto::b64e;
 use crate::dashboard::{DashboardError, DashboardEvent};
 use crate::deck::Face;
@@ -22,7 +22,7 @@ use crate::push::Mailbox;
 pub(super) async fn session_loop<I, O>(
     state: &AgentState,
     cancel: &CancellationToken,
-    mailbox: &Mailbox,
+    mailbox: &Arc<Mailbox>,
     device_id: &str,
     session: &mut DeviceSession,
     channel: &mut Channel,
@@ -39,6 +39,7 @@ pub(super) async fn session_loop<I, O>(
     // (at worst twice) and never missed.
     let mut dash = state.dashboard.subscribe();
     let mut deck_events = state.deck.subscribe();
+    let mut panel_events = state.panel.subscribe();
     state.dispatcher.sync_page(session);
     let welcome = ServerMessage::Welcome {
         agent_name: state.agent_name.clone(),
@@ -60,10 +61,18 @@ pub(super) async fn session_loop<I, O>(
     {
         return;
     }
-    // Order after the layout: slides, weather (if known), agenda, alerts. Nothing is pushed before
-    // `welcome`: this loop is the only sender and it starts here.
+    // Order after the layout: slides, panel, media and weather (if known), agenda, alerts.
+    // Nothing is pushed before `welcome`: this loop is the only sender and it starts here.
+    mailbox.take_media();
     mailbox.take_weather();
-    if !send_encrypted(state, &mut channel.tx, outgoing, &slides_message(state)).await {
+    if !send_encrypted(state, &mut channel.tx, outgoing, &slides_message(state)).await
+        || !send_encrypted(state, &mut channel.tx, outgoing, &panel_message(state)).await
+    {
+        return;
+    }
+    if let Some(m) = media_message(state)
+        && !send_encrypted(state, &mut channel.tx, outgoing, &m).await
+    {
         return;
     }
     if let Some(w) = state.latest_weather()
@@ -82,6 +91,7 @@ pub(super) async fn session_loop<I, O>(
     tokio::pin!(idle);
     let mut dash_open = true;
     let mut deck_open = true;
+    let mut panel_open = true;
     let mut flight: Option<Flight> = None;
     let mut queue: VecDeque<Queued> = VecDeque::new();
     // A deck change that arrived while the session state was away with an action.
@@ -161,6 +171,12 @@ pub(super) async fn session_loop<I, O>(
                 }
             }
             () = mailbox.notified() => {
+                if mailbox.take_media_failed() {
+                    out.push(error(ErrorCode::BadMessage, MEDIA_FAILED_TEXT));
+                }
+                if mailbox.take_media() {
+                    out.extend(media_message(state));
+                }
                 if mailbox.take_weather() {
                     out.push(match state.latest_weather() {
                         Some(w) => ServerMessage::Weather(w),
@@ -170,6 +186,7 @@ pub(super) async fn session_loop<I, O>(
                 if let Some(s) = mailbox.take_stats() {
                     out.push(ServerMessage::Stats(s));
                 }
+                out.extend(mailbox.take_procs().map(ServerMessage::Procs));
             }
             done = async { flight.as_mut().expect("guarded").await }, if flight.is_some() => {
                 flight = None;
@@ -196,6 +213,16 @@ pub(super) async fn session_loop<I, O>(
                     out.push(layout_message(state, session, &mut shown));
                 }
                 Err(broadcast::error::RecvError::Closed) => deck_open = false,
+            },
+            ev = panel_events.recv(), if panel_open => match ev {
+                Ok(()) => out.push(panel_message(state)),
+                Err(broadcast::error::RecvError::Lagged(_)) => {
+                    // The current panel covers the missed events and the ones still queued:
+                    // skip those (before reading the panel) and send it once.
+                    panel_events = panel_events.resubscribe();
+                    out.push(panel_message(state));
+                }
+                Err(broadcast::error::RecvError::Closed) => panel_open = false,
             },
             changed = live_rx.changed(), if live_open && !live_pending => match changed {
                 Ok(()) => {
@@ -257,6 +284,7 @@ pub(super) async fn session_loop<I, O>(
 }
 
 const COMMAND_FAILED_TEXT: &str = "The action failed on the computer";
+const MEDIA_FAILED_TEXT: &str = "Media keys are not supported on this computer";
 
 /// At most one `state` per session in this time (a burst of changes becomes one message).
 const STATE_MIN_GAP: Duration = Duration::from_millis(50);
@@ -429,7 +457,7 @@ fn finish_input(
             // The detail (paths, user names) stays on the computer.
             tracing::warn!("button action failed: {e}");
             let text = match e {
-                DispatchError::Media(_) => "Media keys are not supported on this computer",
+                DispatchError::Media(_) => MEDIA_FAILED_TEXT,
                 DispatchError::Sound(_) => "Sound could not play",
                 _ => COMMAND_FAILED_TEXT,
             };
@@ -472,6 +500,16 @@ fn slides_message(state: &AgentState) -> ServerMessage {
     }
 }
 
+/// What is playing, if known, with the position it has reached by now.
+fn media_message(state: &AgentState) -> Option<ServerMessage> {
+    let media = state.latest_media()?;
+    Some(ServerMessage::Media(media.as_of(now_ms())))
+}
+
+fn panel_message(state: &AgentState) -> ServerMessage {
+    ServerMessage::Panel(state.panel.get().to_message())
+}
+
 fn agenda_message(state: &AgentState) -> ServerMessage {
     ServerMessage::Agenda {
         todos: state.dashboard.todos(),
@@ -484,7 +522,7 @@ fn alerts_message(state: &AgentState) -> ServerMessage {
 
 fn handle_message(
     state: &AgentState,
-    mailbox: &Mailbox,
+    mailbox: &Arc<Mailbox>,
     device_id: &str,
     msg: ClientMessage,
 ) -> Option<ServerMessage> {
@@ -505,18 +543,28 @@ fn handle_message(
             },
             None => error(ErrorCode::BadMessage, "unknown icon"),
         }),
-        ClientMessage::Subscribe { stats } => {
+        ClientMessage::Subscribe { stats, procs } => {
+            mailbox.set_procs(procs);
             // The history goes out once, on the off -> on edge, before any `stats`
             // (this loop is the only sender and sends the reply first).
             let was = mailbox.set_subscribed(stats);
             (stats && !was).then(|| ServerMessage::StatsHistory {
                 interval_ms: HISTORY_INTERVAL_MS,
-                points: state
-                    .history
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner)
-                    .points(),
+                points: state.history_points(),
             })
+        }
+        ClientMessage::MediaCmd { cmd } => {
+            // Fire and forget: pressing a key may block, and nothing waits for it. A failure
+            // comes back through the mailbox.
+            let dispatcher = state.dispatcher.clone();
+            let mailbox = mailbox.clone();
+            tokio::task::spawn_blocking(move || {
+                if let Err(e) = dispatcher.media_cmd(cmd) {
+                    tracing::warn!("media command failed: {e}");
+                    mailbox.post_media_failed();
+                }
+            });
+            None
         }
         // Success is announced by the `Agenda` event, to every session including this one.
         ClientMessage::TodoSet { id, done } => match state.dashboard.set_done(&id, done) {
@@ -534,6 +582,7 @@ fn handle_message(
             if pct > 100 {
                 return Some(error(ErrorCode::BadMessage, "battery percent out of range"));
             }
+            state.set_last_battery(pct, charging);
             state.emit(AgentEvent::Battery {
                 device_id: device_id.to_owned(),
                 pct,

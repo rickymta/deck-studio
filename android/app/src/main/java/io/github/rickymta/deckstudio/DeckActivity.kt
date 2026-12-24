@@ -5,14 +5,17 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.res.ColorStateList
 import android.os.BatteryManager
 import android.graphics.Bitmap
-import android.graphics.Color
 import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.RippleDrawable
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.text.TextUtils
 import android.util.DisplayMetrics
 import android.view.Gravity
@@ -34,6 +37,11 @@ import io.github.rickymta.deckstudio.net.DeckConnection
 import io.github.rickymta.deckstudio.net.ReconnectLoop
 import io.github.rickymta.deckstudio.net.ReconnectPolicy
 import io.github.rickymta.deckstudio.net.Scheduler
+import io.github.rickymta.deckstudio.panel.PanelData
+import io.github.rickymta.deckstudio.panel.PanelModel
+import io.github.rickymta.deckstudio.panel.PanelPageView
+import io.github.rickymta.deckstudio.panel.Subscriptions
+import io.github.rickymta.deckstudio.panel.WidgetFactory
 import io.github.rickymta.deckstudio.pairing.AgentStore
 import io.github.rickymta.deckstudio.pairing.AgentSession
 import io.github.rickymta.deckstudio.pairing.PairingUri
@@ -42,18 +50,19 @@ import io.github.rickymta.deckstudio.protocol.Agenda
 import io.github.rickymta.deckstudio.protocol.Alerts
 import io.github.rickymta.deckstudio.protocol.Icon
 import io.github.rickymta.deckstudio.protocol.Layout
+import io.github.rickymta.deckstudio.protocol.Media
+import io.github.rickymta.deckstudio.protocol.Panel
+import io.github.rickymta.deckstudio.protocol.PanelPage
+import io.github.rickymta.deckstudio.protocol.Procs
 import io.github.rickymta.deckstudio.protocol.Screen
-import io.github.rickymta.deckstudio.protocol.Slides
 import io.github.rickymta.deckstudio.protocol.State
 import io.github.rickymta.deckstudio.protocol.Stats
 import io.github.rickymta.deckstudio.protocol.StatsHistory
 import io.github.rickymta.deckstudio.protocol.Weather
 import io.github.rickymta.deckstudio.protocol.Welcome
-import io.github.rickymta.deckstudio.slides.AgendaSlide
-import io.github.rickymta.deckstudio.slides.DetailsSlide
+import io.github.rickymta.deckstudio.slides.DashTheme
 import io.github.rickymta.deckstudio.slides.SlidePager
 import io.github.rickymta.deckstudio.slides.StatsBuffer
-import io.github.rickymta.deckstudio.ui.DeckGridView
 import io.github.rickymta.deckstudio.ui.IconCache
 import java.util.concurrent.TimeUnit
 import okhttp3.OkHttpClient
@@ -68,21 +77,32 @@ class DeckActivity : Activity() {
     private lateinit var finder: AgentFinder
     private lateinit var loop: ReconnectLoop
     private lateinit var store: AgentStore
-    private lateinit var grid: DeckGridView
 
     /** Face icons; outlives reconnects (only [IconCache.deactivate]d when a connection ends). */
     private val icons: IconCache<Bitmap> by lazy {
         IconCache.forApp(applicationContext, ICON_CAP_PX) { hash -> conn?.iconGet(hash) }
-            .also { it.onLoaded = { _ -> grid.postInvalidate() } }
+            .also {
+                // Any thread; the list of grids and the data belong to the main one.
+                it.onLoaded = { _ ->
+                    runOnUiThread {
+                        factory.deckViews.forEach(View::invalidate)
+                        data.changed(PanelData.Kind.MEDIA) // it may be the cover
+                    }
+                }
+            }
     }
     private lateinit var pager: SlidePager
-    private lateinit var details: DetailsSlide
-    private lateinit var agenda: AgendaSlide
-    private val statsBuffer = StatsBuffer()
-    private var lastStats: Stats? = null
 
-    /** Whether the agent currently streams `stats` to us (our last subscribe). Main thread. */
-    private var subscribed = false
+    /** What the widgets show. Main thread. */
+    private val data = PanelData()
+    private val factory: WidgetFactory by lazy { WidgetFactory(data, actions, icons) }
+
+    /** The pages in the pager and their views, by page id. */
+    private var pages: List<PanelPage> = emptyList()
+    private var pageViews: Map<String, PanelPageView> = emptyMap()
+
+    /** What the agent currently streams to us (our last subscribe). Main thread. */
+    private var subscribed = Subscriptions.NONE
     private lateinit var latency: TextView
     private lateinit var overlay: View
     private lateinit var overlayText: TextView
@@ -104,7 +124,6 @@ class DeckActivity : Activity() {
     private var welcomed = false
 
     private lateinit var batteryMonitor: BatteryMonitor
-    private var lastBattery: Pair<Int, Boolean>? = null
     private val batteryReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) = onBatteryIntent(intent)
     }
@@ -126,6 +145,45 @@ class DeckActivity : Activity() {
             handler.postDelayed(this, PING_MS)
         }
     }
+
+    /** Fires on every full second while resumed: clocks, countdowns, the playing position. */
+    private val clockTick = object : Runnable {
+        override fun run() {
+            data.changed(PanelData.Kind.CLOCK)
+            handler.postDelayed(this, CLOCK_MS - System.currentTimeMillis() % CLOCK_MS)
+        }
+    }
+
+    /** What widgets ask of the agent. */
+    private val actions = object : WidgetFactory.Actions {
+        override fun todoSet(id: String, done: Boolean): Boolean {
+            // When nobody receives it, its reminder must stay.
+            if (!welcomed || conn?.todoSet(id, done) != true) return false
+            Reminders.onTodoTick(this@DeckActivity, id, done)
+            return true
+        }
+
+        override fun mediaCmd(cmd: String) {
+            conn?.mediaCmd(cmd)
+        }
+
+        override fun press(id: String, page: String?) {
+            conn?.press(id, page)
+        }
+
+        override fun release(id: String, page: String?) {
+            conn?.release(id, page)
+        }
+
+        override fun cancel(id: String, page: String?) {
+            conn?.cancel(id, page)
+        }
+
+        override fun setLevel(id: String, page: String?, v: Int) {
+            conn?.setLevel(id, page, v)
+        }
+    }
+
     private val scheduler = object : Scheduler {
         private var pendingAction: Runnable? = null
         override fun post(delayMs: Long, action: Runnable) {
@@ -171,50 +229,72 @@ class DeckActivity : Activity() {
                 runOnUiThread { if (current()) showTerminal(getString(R.string.agent_changed), Action.PairAgain) }
                 return
             }
-            runOnUiThread { if (current()) onWelcomeUi() }
+            runOnUiThread { if (current()) onWelcomeUi(m.agentName) }
         }
 
         override fun onIcon(m: Icon) {
             if (current()) icons.putBase64(m.hash, m.png)
         }
 
-        override fun onLayout(m: Layout) = runOnUiThread { if (current()) grid.setLayout(m) }
+        override fun onLayout(m: Layout) = runOnUiThread { if (current()) factory.decks.setLayout(m) }
 
-        override fun onState(m: State) = runOnUiThread { if (current()) grid.applyState(m) }
+        override fun onState(m: State) = runOnUiThread { if (current()) factory.decks.applyState(m) }
 
         override fun onLatency(ms: Long) = runOnUiThread {
-            if (current()) latency.text = getString(R.string.latency_ms, ms)
+            if (current()) {
+                latency.text = getString(R.string.latency_ms, ms)
+                data.latencyMs = ms
+                data.changed(PanelData.Kind.STATUS)
+            }
         }
 
         override fun onServerError(code: String, message: String) = runOnUiThread {
             if (current()) latency.text = getString(R.string.server_error, code, message)
         }
 
-        override fun onSlides(m: Slides) = runOnUiThread { if (current()) applySlides(m.order) }
+        override fun onPanel(m: Panel) = runOnUiThread {
+            if (current()) showPages(PanelModel.sanitize(m.pages))
+        }
 
         override fun onStatsHistory(m: StatsHistory) = runOnUiThread {
             if (current()) {
-                if (m.intervalMs > 0) statsBuffer.intervalMs = m.intervalMs
-                statsBuffer.seed(m.points)
-                refreshSlide()
+                if (m.intervalMs > 0) data.buffer.intervalMs = m.intervalMs
+                data.buffer.seed(m.points)
+                data.changed(PanelData.Kind.STATS)
             }
         }
 
         override fun onStats(m: Stats) = runOnUiThread {
             if (current()) {
-                lastStats = m
-                statsBuffer.addSampled(StatsBuffer.pointOf(m))
-                refreshSlide()
+                data.stats = m
+                data.buffer.addSampled(StatsBuffer.pointOf(m))
+                data.changed(PanelData.Kind.STATS)
             }
         }
 
-        override fun onWeather(m: Weather) = runOnUiThread { if (current()) agenda.setWeather(m) }
+        override fun onProcs(m: Procs) = runOnUiThread {
+            if (current()) {
+                data.procs = m
+                data.changed(PanelData.Kind.PROCS)
+            }
+        }
 
-        override fun onWeatherClear() = runOnUiThread { if (current()) agenda.setWeather(null) }
+        override fun onMedia(m: Media) = runOnUiThread {
+            if (current()) {
+                data.media = m
+                data.mediaReceivedAt = SystemClock.elapsedRealtime()
+                data.changed(PanelData.Kind.MEDIA)
+            }
+        }
+
+        override fun onWeather(m: Weather) = runOnUiThread { if (current()) showWeather(m) }
+
+        override fun onWeatherClear() = runOnUiThread { if (current()) showWeather(null) }
 
         override fun onAgenda(m: Agenda) = runOnUiThread {
             if (!current()) return@runOnUiThread
-            agenda.setAgenda(m)
+            data.todos = m.todos
+            data.changed(PanelData.Kind.TODOS)
             store.load()?.let { Reminders.onAgenda(this@DeckActivity, it.agentId, m.todos) }
             // Fallback for agents that never send `alerts`: wait briefly for them, then use defaults.
             if (!alertsThisConnection && !ReminderStore.of(this@DeckActivity).hasAlerts()) {
@@ -281,7 +361,8 @@ class DeckActivity : Activity() {
     override fun onResume() {
         super.onResume()
         paused = false
-        agenda.setActive(true)
+        handler.removeCallbacks(clockTick)
+        handler.post(clockTick)
         if (terminal) return
         if (live) {
             if (welcomed) {
@@ -296,51 +377,36 @@ class DeckActivity : Activity() {
 
     override fun onPause() {
         paused = true
-        agenda.setActive(false)
-        syncSubscription() // stats off while backgrounded
+        handler.removeCallbacks(clockTick)
+        syncSubscription() // streams off while backgrounded
         loop.cancel()
         handler.removeCallbacks(pinger)
         // Cheap stuck-key guard: a finger can be lifted while we are backgrounded.
-        grid.cancelAll()
+        factory.decks.cancelAll()
         super.onPause()
     }
 
     private fun buildUi(restoreSlide: String?) {
         val root = FrameLayout(this)
-        root.setBackgroundColor(Color.BLACK)
+        root.setBackgroundColor(DashTheme.BG)
 
-        grid = DeckGridView(this)
-        grid.onButtonPress = { id, page -> conn?.press(id, page) }
-        grid.onButtonRelease = { id, page -> conn?.release(id, page) }
-        grid.onButtonCancel = { id, page -> conn?.cancel(id, page) }
-        grid.onSetLevel = { id, page, v -> conn?.setLevel(id, page, v) }
-        grid.icons = icons
-        details = DetailsSlide(this).also { d -> lastBattery?.let { d.setBattery(it.first, it.second) } }
-        agenda = AgendaSlide(this).apply {
-            canToggle = { welcomed && conn != null }
-            onToggle = { id, done ->
-                conn?.todoSet(id, done)
-                Reminders.onTodoTick(this@DeckActivity, id, done)
-            }
-        }
         pager = SlidePager(this).apply {
-            onSwipeStart = { grid.cancelForSwipe() }
-            isHolding = { grid.holdingBlocksSwipe() }
+            onSwipeStart = { factory.decks.cancelForSwipe() }
+            isHolding = { factory.decks.holdingBlocksSwipe() }
             prefer(restoreSlide)
             onSlideChanged = { id ->
                 getSharedPreferences(UI_PREFS, MODE_PRIVATE).edit().putString(KEY_SLIDE, id).apply()
                 syncSubscription()
-                refreshSlide()
             }
-            setSlides(listOf(SLIDE_DECK), placeholder = true, viewFor = ::viewFor)
         }
+        showPages(PanelModel.defaults, placeholder = true) // until (or unless) the agent sends `panel`
         root.addView(pager, match())
 
-        // Bottom-left, level with the page dots: inside the strip every slide reserves for them,
-        // so it never covers a card or the "updated N h ago" warning. Capped at the left half
-        // (minus the dots' half-width) so a long server error cannot run under the dots.
+        // Bottom-left, level with the page dots: inside the strip every page reserves for them,
+        // so it never covers a widget. Capped at the left half (minus the dots' half-width) so a
+        // long server error cannot run under the dots.
         latency = TextView(this).apply {
-            setTextColor(0xFF8A93A6.toInt())
+            setTextColor(DashTheme.MUTED)
             textSize = 11f
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
@@ -362,63 +428,55 @@ class DeckActivity : Activity() {
         val box = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
-            setBackgroundColor(0xE6000000.toInt())
+            setBackgroundColor(OVERLAY_BG)
             isClickable = true
             visibility = View.GONE
         }
         overlayText = TextView(this).apply {
-            setTextColor(Color.WHITE)
+            setTextColor(DashTheme.TEXT)
             textSize = 22f
             typeface = Typeface.DEFAULT_BOLD
             gravity = Gravity.CENTER
         }
         box.addView(overlayText, wrap())
         val buttons = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        actionBtn = Button(this)
-        buttons.addView(actionBtn, wrap())
-        changeBtn = Button(this).apply {
+        actionBtn = overlayButton()
+        buttons.addView(actionBtn, buttonParams())
+        changeBtn = overlayButton().apply {
             setText(R.string.change_address)
             setOnClickListener { finish() }
         }
-        buttons.addView(changeBtn, wrap())
+        buttons.addView(changeBtn, buttonParams())
         box.addView(buttons, wrap())
         overlay = box
         root.addView(box, match())
         setContentView(root)
     }
 
-    private fun viewFor(id: String): View = when (id) {
-        SLIDE_DETAILS -> details
-        SLIDE_AGENDA -> agenda
-        else -> grid
-    }
-
-    /** `slides` from the agent; unknown ids (e.g. a retired "overview" from an older agent) are dropped; none known (or none sent) → the deck. */
-    private fun applySlides(order: List<String>) {
-        val known = order.filter { it == SLIDE_DETAILS || it == SLIDE_DECK || it == SLIDE_AGENDA }.distinct()
-        pager.setSlides(known.ifEmpty { listOf(SLIDE_DECK) }, viewFor = ::viewFor)
+    /** Puts [next] in the pager; the views are rebuilt only when the pages really changed. */
+    private fun showPages(next: List<PanelPage>, placeholder: Boolean = false) {
+        if (next != pages) {
+            factory.decks.retire() // before their views go away: a held key must not stay down
+            pages = next
+            pageViews = next.associate { it.id to PanelPageView(this, it, factory) }
+        }
+        pager.setSlides(next.map { it.id }, placeholder, pageViews::getValue)
         syncSubscription()
-        refreshSlide()
     }
 
-    private fun wantsStats() = !paused && pager.current() == SLIDE_DETAILS
+    private fun showWeather(m: Weather?) {
+        data.weather = m
+        data.changed(PanelData.Kind.WEATHER)
+    }
 
-    /** subscribe(true) only on the `details` slide while resumed; false on leaving it or on pause. */
+    /** Subscribes to what the visible page needs, only when that differs from the last subscribe. */
     private fun syncSubscription() {
         val c = conn ?: return
         if (!welcomed) return
-        val want = wantsStats()
+        val want = Subscriptions.want(pages.firstOrNull { it.id == pager.current() }, paused)
         if (want != subscribed) {
             subscribed = want
-            c.subscribe(want)
-        }
-    }
-
-    /** Pushes the newest data into the slide on screen (the hidden one is updated when shown). */
-    private fun refreshSlide() {
-        val s = lastStats
-        if (pager.current() == SLIDE_DETAILS) {
-            if (s != null) details.update(s, statsBuffer) else details.setBuffer(statsBuffer)
+            c.subscribe(want.stats, want.procs)
         }
     }
 
@@ -431,14 +489,9 @@ class DeckActivity : Activity() {
         conn = null
         live = false
         welcomed = false
-        subscribed = false
+        subscribed = Subscriptions.NONE
         pairSaved = false
-        lastStats = null // the previous session's numbers must not flash
-        statsBuffer.clear()
-        details.clear()
-        agenda.setWeather(null)
-        agenda.setAgenda(Agenda(emptyList()))
-        refreshSlide()
+        data.clear() // the previous session's numbers must not flash
         latency.text = ""
         if (policy.failures() == 0) overlay.visibility = View.GONE
         val (host, port) = session.address() ?: run {
@@ -479,17 +532,19 @@ class DeckActivity : Activity() {
             status == BatteryManager.BATTERY_STATUS_CHARGING ||
             status == BatteryManager.BATTERY_STATUS_FULL
         val pct = (level * 100 / scale).coerceIn(0, 100)
-        lastBattery = pct to charging
-        if (::details.isInitialized) details.setBattery(pct, charging)
+        data.battery = pct to charging
+        data.changed(PanelData.Kind.STATUS)
         batteryMonitor.onReading(pct, charging)
     }
 
-    private fun onWelcomeUi() {
+    private fun onWelcomeUi(agentName: String) {
         welcomed = true
+        data.agentName = agentName
+        data.changed(PanelData.Kind.STATUS)
         batteryMonitor.onWelcomed()
         alertsThisConnection = false
         icons.activate() // the encrypted session is up: icon requests may go out
-        subscribed = false // a fresh session starts unsubscribed
+        subscribed = Subscriptions.NONE // a fresh session starts unsubscribed
         syncSubscription()
         policy.onConnected()
         overlay.visibility = View.GONE
@@ -502,11 +557,11 @@ class DeckActivity : Activity() {
         live = false
         val wasWelcomed = welcomed
         welcomed = false
-        subscribed = false
+        subscribed = Subscriptions.NONE
         conn = null
         icons.deactivate()
         handler.removeCallbacks(pinger)
-        grid.cancelAll()
+        factory.decks.cancelAll()
         if (terminal) return // rejected / wrong agent: that message stays, nothing is retried
         if (pairingAttempt && !pairSaved) {
             // No token was stored, so a retry would dial the previously saved agent (or none).
@@ -541,7 +596,7 @@ class DeckActivity : Activity() {
 
     private fun showOverlay(text: String, action: Action?, showChange: Boolean) {
         handler.removeCallbacks(pinger)
-        grid.cancelAll()
+        factory.decks.cancelAll()
         overlayText.text = text
         when (action) {
             Action.PairAgain -> {
@@ -585,7 +640,7 @@ class DeckActivity : Activity() {
         generation++
         handler.removeCallbacksAndMessages(null)
         loop.cancel()
-        grid.cancelAll()
+        factory.decks.cancelAll()
         unregisterReceiver(batteryReceiver)
         conn?.close()
         super.onDestroy()
@@ -601,16 +656,30 @@ class DeckActivity : Activity() {
         ViewGroup.LayoutParams.WRAP_CONTENT,
     )
 
+    private fun buttonParams() = wrap().apply { setMargins(dp(6), dp(16), dp(6), 0) }
+
+    /** Overlay button on a card: the shared fill and border, a ripple while pressed. */
+    private fun overlayButton() = Button(this).apply {
+        val card = GradientDrawable().apply {
+            setColor(DashTheme.CARD)
+            setStroke(dp(1).coerceAtLeast(1), DashTheme.LINE)
+            cornerRadius = dp(12).toFloat()
+        }
+        background = RippleDrawable(ColorStateList.valueOf(DashTheme.LINE), card, null)
+        stateListAnimator = null // flat: no elevation shadow
+        setTextColor(DashTheme.TEXT)
+        setPadding(dp(20), dp(10), dp(20), dp(10))
+    }
+
     companion object {
         const val EXTRA_PAIRING = "pairing"
+        private const val CLOCK_MS = 1000L
+        private const val OVERLAY_BG = 0xE607080C.toInt() // DashTheme.BG at 90 %
         private const val PING_MS = 2000L
         private const val ALERTS_WAIT_MS = 2000L
         private const val ICON_CAP_PX = 256
         private const val UI_PREFS = "deckstudio_ui"
         private const val KEY_SLIDE = "slide"
         private const val STATE_SLIDE = "slide"
-        private const val SLIDE_DETAILS = "details"
-        private const val SLIDE_DECK = "deck"
-        private const val SLIDE_AGENDA = "agenda"
     }
 }

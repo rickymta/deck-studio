@@ -1,0 +1,788 @@
+// Sample data for running the UI in a plain browser: answers every backend command
+// from memory, below `invoke`, so no screen knows it is not talking to the agent.
+
+import { emit } from '@tauri-apps/api/event'
+import { mockIPC, mockWindows } from '@tauri-apps/api/mocks'
+import { version } from '../../package.json'
+import type { AlertSettings, PlaceView, SavedPlace, Todo, WeatherMessage } from './dashboard'
+import type { ButtonDef, DeckConfig, Preset } from './deck'
+import type { AudioStatus, ObsLists, ObsSettings, ObsStatus } from './obsApi'
+import type { DeviceView } from './pairing'
+import type { ServerInfo } from './serverInfo'
+
+export const isTauri = typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window
+
+const MINUTE = 60_000
+const HOUR = 60 * MINUTE
+const DAY = 24 * HOUR
+const PORT = 8787
+
+// ---------------------------------------------------------------- pages
+// Copies of `CATALOG` and `templates()` in crates/deckstudio-core/src/panel.rs.
+
+type Size = [w: number, h: number]
+
+const spec = (
+  type: string,
+  name: string,
+  group: string,
+  [w, h]: Size,
+  [minW, minH]: Size,
+  description: string,
+) => ({ type, name, group, description, w, h, minW, minH })
+
+// prettier-ignore
+const CATALOG = [
+  spec('clock', 'Clock', 'Time', [6, 3], [3, 2],
+    'Large time with the date and an optional status line.'),
+  spec('worldClock', 'World clocks', 'Time', [4, 2], [2, 1],
+    'The time in up to four time zones.'),
+  spec('countdown', 'Countdown', 'Time', [3, 2], [2, 1],
+    'Time left until a date you choose.'),
+  spec('calendar', 'Calendar', 'Time', [4, 4], [3, 3],
+    'Month view marking today and the days with to-dos.'),
+  spec('weather', 'Weather', 'Weather', [4, 2], [3, 1],
+    'Current conditions, with a five-day forecast when there is room.'),
+  spec('todo', 'To-do', 'Personal', [4, 4], [3, 2],
+    'Your to-do list; tap an item to tick it off.'),
+  spec('note', 'Note', 'Personal', [3, 2], [2, 1],
+    'A short note written on the computer.'),
+  spec('battery', 'Phone battery', 'Personal', [2, 1], [2, 1],
+    "The phone's battery level and charging state."),
+  spec('metric', 'Metric tile', 'Computer', [3, 2], [2, 1],
+    'One computer reading as a big number with a small chart.'),
+  spec('chart', 'Chart', 'Computer', [6, 3], [3, 2],
+    'A one-hour chart of CPU, GPU or network activity.'),
+  spec('memory', 'Memory & disks', 'Computer', [6, 3], [3, 2],
+    'Usage bars for RAM, video memory and disks.'),
+  spec('processes', 'Top processes', 'Computer', [4, 3], [3, 2],
+    'The processes using the most CPU or memory.'),
+  spec('media', 'Now playing', 'Media', [6, 3], [4, 2],
+    'The current track with playback controls.'),
+  spec('deck', 'Button grid', 'Controls', [12, 6], [2, 1],
+    'The current page of your buttons.'),
+]
+
+type Cell = [
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  type: string,
+  options?: Record<string, unknown>,
+]
+
+function template(id: string, name: string, icon: string, cells: Cell[]) {
+  const taken = new Set<string>()
+  const widgets = cells.map(([x, y, w, h, type, options = {}]) => {
+    const base = `${id}-${type.toLowerCase()}`
+    let widgetId = base
+    for (let n = 2; taken.has(widgetId); n++) widgetId = `${base}-${n}`
+    taken.add(widgetId)
+    return { id: widgetId, type, x, y, w, h, options }
+  })
+  return { id, name, icon, widgets }
+}
+
+const clock = (status: boolean) => ({ seconds: true, date: true, status, hour12: false })
+const metric = (source: string) => ({ source, chart: true })
+
+const TEMPLATES = [
+  template('home', 'Home', 'home', [
+    [0, 0, 6, 3, 'clock', clock(true)],
+    [0, 3, 6, 1, 'weather', { forecast: true }],
+    [6, 0, 6, 4, 'media'],
+    [0, 4, 3, 2, 'metric', metric('cpu')],
+    [3, 4, 3, 2, 'metric', metric('gpu')],
+    [6, 4, 3, 2, 'metric', metric('ram')],
+    [9, 4, 3, 2, 'metric', metric('net')],
+  ]),
+  template('system', 'System', 'gauge', [
+    [0, 0, 6, 3, 'chart', { source: 'cpu' }],
+    [6, 0, 6, 3, 'chart', { source: 'gpu' }],
+    [0, 3, 6, 3, 'memory'],
+    [6, 3, 6, 3, 'chart', { source: 'net' }],
+  ]),
+  template('deck', 'Deck', 'grid', [[0, 0, 12, 6, 'deck']]),
+  template('planner', 'Planner', 'calendar', [
+    [0, 0, 4, 2, 'clock', clock(false)],
+    [0, 2, 4, 4, 'weather', { forecast: true }],
+    [4, 0, 4, 6, 'calendar', { weekStart: 'mon' }],
+    [8, 0, 4, 6, 'todo', { showDone: true }],
+  ]),
+  template('music', 'Music', 'music', [
+    [0, 0, 8, 6, 'media'],
+    [8, 0, 4, 2, 'clock', clock(false)],
+    [8, 2, 4, 2, 'metric', metric('cpu')],
+    [8, 4, 4, 2, 'metric', metric('net')],
+  ]),
+]
+
+// ---------------------------------------------------------------- buttons
+
+/** Line icons (24 × 24) standing in for the agent's built-in PNG icons of the same names. */
+const ICONS: Record<string, string> = {
+  browser: 'M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18M3 12h18M12 3c-5 5-5 13 0 18c5-5 5-13 0-18',
+  copy: 'M9 9h11v11H9zM15 9V4H4v11h5',
+  cpu: 'M7 7h10v10H7zM10 3v4M14 3v4M10 17v4M14 17v4M3 10h4M3 14h4M17 10h4M17 14h4',
+  desktop: 'M3 4h18v12H3zM12 16v4M8 20h8',
+  folder: 'M3 6h6l2 2h10v11H3z',
+  maximize: 'M4 4h16v16H4zM4 8h16',
+  mic: 'M12 3a3 3 0 0 0-3 3v5a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3M5 11a7 7 0 0 0 14 0M12 18v3',
+  'mic-off':
+    'M12 3a3 3 0 0 0-3 3v5a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3M5 11a7 7 0 0 0 14 0M12 18v3M4 4l16 16',
+  next: 'M5 5l10 7l-10 7zM19 5v14',
+  paste: 'M6 5h12v16H6zM9 3h6v4H9zM9 12h6M9 16h6',
+  'play-pause': 'M3 5l9 7l-9 7zM16 5v14M20 5v14',
+  prev: 'M19 5l-10 7l10 7zM5 5v14',
+  record: 'M12 4a8 8 0 1 0 0 16a8 8 0 1 0 0-16M12 9a3 3 0 1 0 0 6a3 3 0 1 0 0-6',
+  'run-build': 'M6 4l13 8l-13 8z',
+  scene: 'M3 5h18v14H3zM3 15l5-5l5 5l3-3l5 5',
+  sleep: 'M20 14A8 8 0 1 1 10 4a7 7 0 0 0 10 10',
+  stream:
+    'M12 11v2M8 8a6 6 0 0 0 0 8M16 8a6 6 0 0 1 0 8M5 5a10 10 0 0 0 0 14M19 5a10 10 0 0 1 0 14',
+  terminal: 'M3 4h18v16H3zM7 9l3 3l-3 3M12 15h5',
+  timer: 'M12 6a7 7 0 1 0 0 14a7 7 0 1 0 0-14M12 13V9M9 3h6',
+  undo: 'M8 5L4 9l4 4M4 9h10a6 6 0 0 1 0 12h-4',
+  volume: 'M4 9h4l5-4v14l-5-4H4zM16 9a4 4 0 0 1 0 6M18 6a8 8 0 0 1 0 12',
+}
+const ICON_PREFIX = 'demo-icon-'
+const COVER_HASH = 'demo-cover'
+
+function canvas(size: number): [HTMLCanvasElement, CanvasRenderingContext2D] {
+  const el = document.createElement('canvas')
+  el.width = el.height = size
+  return [el, el.getContext('2d')!]
+}
+
+/** Base64 PNG of a hash handed out by this demo, like the agent's icon store. */
+function iconPng(hash: string): string {
+  const [el, ctx] = canvas(hash === COVER_HASH ? 256 : 96)
+  if (hash === COVER_HASH) {
+    const sky = ctx.createLinearGradient(0, 0, 256, 256)
+    sky.addColorStop(0, '#312e81')
+    sky.addColorStop(0.6, '#e879f9')
+    sky.addColorStop(1, '#f59e0b')
+    ctx.fillStyle = sky
+    ctx.fillRect(0, 0, 256, 256)
+    ctx.fillStyle = '#ffffffcc'
+    ctx.beginPath()
+    ctx.arc(176, 88, 34, 0, 2 * Math.PI)
+    ctx.fill()
+  } else {
+    const path = ICONS[hash.slice(ICON_PREFIX.length)]
+    if (!path) throw `unknown icon ${hash}`
+    ctx.scale(4, 4)
+    ctx.strokeStyle = '#ffffff'
+    ctx.lineWidth = 1.8
+    ctx.lineCap = ctx.lineJoin = 'round'
+    ctx.stroke(new Path2D(path))
+  }
+  return el.toDataURL('image/png').split(',')[1]
+}
+
+const FG = '#E8ECF4'
+
+const button = (
+  id: string,
+  slot: number,
+  label: string,
+  icon: string,
+  bg: string,
+  action: ButtonDef['action'],
+  more: Partial<ButtonDef> = {},
+): ButtonDef => ({
+  id,
+  slot,
+  label,
+  face: { kind: 'builtin', name: icon },
+  bg,
+  fg: FG,
+  mode: 'tap',
+  action,
+  state: null,
+  ...more,
+})
+
+const DECK: DeckConfig = {
+  version: 1,
+  home: 'main',
+  pages: [
+    {
+      id: 'main',
+      name: 'Main',
+      parent: null,
+      rows: 3,
+      cols: 5,
+      buttons: [
+        button('copy', 0, 'Copy', 'copy', '#1F2937', { type: 'hotkey', chord: 'ctrl+c' }),
+        button('paste', 1, 'Paste', 'paste', '#1F2937', { type: 'hotkey', chord: 'ctrl+v' }),
+        button('undo', 2, 'Undo', 'undo', '#1F2937', { type: 'hotkey', chord: 'ctrl+z' }),
+        button('desktop', 3, 'Desktop', 'desktop', '#1E3A8A', { type: 'hotkey', chord: 'meta+d' }),
+        button(
+          'talk',
+          4,
+          'Talk',
+          'mic',
+          '#B91C1C',
+          { type: 'hotkey', chord: 'f13' },
+          { mode: 'hold' },
+        ),
+        button('prev', 5, 'Previous', 'prev', '#3B1F4F', { type: 'media', key: 'prev' }),
+        button('play', 6, 'Play', 'play-pause', '#3B1F4F', { type: 'media', key: 'playPause' }),
+        button('next', 7, 'Next', 'next', '#3B1F4F', { type: 'media', key: 'next' }),
+        button(
+          'volume',
+          8,
+          'Volume',
+          'volume',
+          '#3B1F4F',
+          { type: 'system', op: 'volume' },
+          { mode: 'slider' },
+        ),
+        button('cpu', 10, 'CPU', 'cpu', '#1E3A5F', { type: 'monitor', metric: 'cpu' }),
+        button('focus', 11, 'Focus', 'timer', '#1E3A5F', { type: 'timer', minutes: 25 }),
+        button('open-stream', 14, 'Stream', 'folder', '#134E4A', {
+          type: 'page',
+          op: 'open',
+          target: 'stream',
+        }),
+      ],
+    },
+    {
+      id: 'stream',
+      name: 'Stream',
+      parent: 'main',
+      rows: 2,
+      cols: 4,
+      buttons: [
+        button(
+          'record',
+          1,
+          'Record',
+          'record',
+          '#3B1F4F',
+          { type: 'obs', op: 'toggleRecord' },
+          { state: { onBg: '#B91C1C', onLabel: 'REC' } },
+        ),
+        button('camera-scene', 2, 'Camera', 'scene', '#3B1F4F', {
+          type: 'obs',
+          op: 'setScene',
+          scene: 'Camera',
+        }),
+      ],
+    },
+  ],
+}
+
+const preset = (
+  group: Preset['group'],
+  bg: string,
+  id: string,
+  name: string,
+  icon: string,
+  action: Preset['action'],
+  more: Partial<Preset> = {},
+): Preset => ({
+  id,
+  name,
+  group,
+  face: { kind: 'builtin', name: icon },
+  action,
+  bg,
+  mode: 'tap',
+  ...more,
+})
+
+const PRESETS: Preset[] = [
+  preset('office', '#1F2937', 'copy', 'Copy', 'copy', { type: 'hotkey', chord: 'ctrl+c' }),
+  preset('office', '#1F2937', 'paste', 'Paste', 'paste', { type: 'hotkey', chord: 'ctrl+v' }),
+  preset('office', '#1F2937', 'undo', 'Undo', 'undo', { type: 'hotkey', chord: 'ctrl+z' }),
+  preset('office', '#1F2937', 'open-browser', 'Open browser', 'browser', {
+    type: 'url',
+    url: 'https://www.google.com',
+  }),
+  preset('stream', '#3B1F4F', 'play-pause', 'Play/Pause', 'play-pause', {
+    type: 'media',
+    key: 'playPause',
+  }),
+  preset(
+    'stream',
+    '#3B1F4F',
+    'obs-stream',
+    'OBS stream',
+    'stream',
+    { type: 'obs', op: 'toggleStream' },
+    { state: { onBg: '#B91C1C', onLabel: 'LIVE' } },
+  ),
+  preset('stream', '#3B1F4F', 'obs-scene', 'OBS scene', 'scene', {
+    type: 'obs',
+    op: 'setScene',
+    scene: '',
+  }),
+  preset(
+    'stream',
+    '#3B1F4F',
+    'system-volume',
+    'Volume',
+    'volume',
+    { type: 'system', op: 'volume' },
+    { mode: 'slider' },
+  ),
+  preset('system', '#1E3A5F', 'monitor-cpu', 'CPU', 'cpu', { type: 'monitor', metric: 'cpu' }),
+  preset('system', '#1E3A5F', 'timer-pomodoro', 'Pomodoro 25', 'timer', {
+    type: 'timer',
+    minutes: 25,
+  }),
+  preset(
+    'system',
+    '#1E3A5F',
+    'power-sleep',
+    'Sleep',
+    'sleep',
+    { type: 'power', op: 'sleep' },
+    { mode: 'confirm' },
+  ),
+  preset(
+    'meeting',
+    '#134E4A',
+    'teams-mute',
+    'Teams mute',
+    'mic-off',
+    { type: 'hotkey', chord: 'ctrl+shift+m' },
+    { app: 'teams' },
+  ),
+  preset(
+    'meeting',
+    '#134E4A',
+    'zoom-mute',
+    'Zoom mute',
+    'mic-off',
+    { type: 'hotkey', chord: 'alt+a' },
+    { app: 'zoom' },
+  ),
+  preset('window', '#3F2D1F', 'win-maximize', 'Maximize', 'maximize', {
+    type: 'hotkey',
+    chord: 'meta+up',
+  }),
+  preset('dev', '#2A1E4A', 'dev-terminal', 'Terminal', 'terminal', {
+    type: 'launch',
+    target: 'wt.exe',
+    args: [],
+  }),
+  preset('dev', '#2A1E4A', 'dev-run-build', 'Run / Build', 'run-build', {
+    type: 'hotkey',
+    chord: 'ctrl+shift+b',
+  }),
+]
+
+const OBS_LISTS: ObsLists = {
+  scenes: ['Camera', 'Screen'],
+  inputs: ['Microphone', 'Desktop audio'],
+  items: [
+    { scene: 'Camera', source: 'Webcam' },
+    { scene: 'Camera', source: 'Microphone' },
+    { scene: 'Screen', source: 'Display' },
+  ],
+}
+
+// ---------------------------------------------------------------- computer readings
+
+/** A smooth value between `lo` and `hi` that depends only on the time. */
+function wave(t: number, periodMs: number, lo: number, hi: number): number {
+  const a = Math.sin((2 * Math.PI * t) / periodMs)
+  const b = Math.sin((2 * Math.PI * t) / (periodMs * 0.37) + 1)
+  return lo + ((hi - lo) * (2 + 1.3 * a + 0.7 * b)) / 4
+}
+
+const RAM_TOTAL_MB = 32_768
+
+const readings = (t: number) => ({
+  cpu: wave(t, 5 * MINUTE, 6, 68),
+  gpu: wave(t, 9 * MINUTE, 2, 82),
+  cpuTemp: wave(t, 11 * MINUTE, 44, 71),
+  gpuTemp: wave(t, 13 * MINUTE, 41, 66),
+  ramPct: wave(t, 23 * MINUTE, 48, 67),
+  down: Math.round(wave(t, 3 * MINUTE, 40_000, 9_500_000)),
+  up: Math.round(wave(t, 4 * MINUTE, 15_000, 1_400_000)),
+})
+
+function stats(t: number) {
+  const r = readings(t)
+  return {
+    t,
+    cpu: {
+      name: 'AMD Ryzen 7 5700X3D',
+      loadPct: r.cpu,
+      clockMHz: Math.round(wave(t, 2 * MINUTE, 3400, 4100)),
+      tempC: r.cpuTemp,
+      powerW: null,
+      voltageV: null,
+      coreLoadPct: Array.from({ length: 16 }, (_, i) => wave(t + i * 17_000, 2 * MINUTE, 2, 90)),
+    },
+    gpu: {
+      name: 'NVIDIA GeForce RTX 3080 Ti',
+      loadPct: r.gpu,
+      tempC: r.gpuTemp,
+      hotspotC: null,
+      powerW: 60 + r.gpu * 2.4,
+      vramUsedMB: Math.round(wave(t, 17 * MINUTE, 1500, 7800)),
+      vramTotalMB: 12_288,
+      clockMHz: Math.round(wave(t, 9 * MINUTE, 360, 1750)),
+    },
+    ram: { usedMB: Math.round((r.ramPct / 100) * RAM_TOTAL_MB), totalMB: RAM_TOTAL_MB },
+    disks: [
+      { name: 'C:', usedGB: 612, totalGB: 931 },
+      { name: 'D:', usedGB: 1240, totalGB: 3726 },
+    ],
+    net: { downBps: r.down, upBps: r.up },
+  }
+}
+
+const HISTORY_STEP = 5000
+
+/** One hour of points, five seconds apart. */
+function history(now: number) {
+  const last = Math.floor(now / HISTORY_STEP)
+  return Array.from({ length: HOUR / HISTORY_STEP }, (_, i) => {
+    const t = (last - HOUR / HISTORY_STEP + 1 + i) * HISTORY_STEP
+    const r = readings(t)
+    return {
+      t,
+      cpuLoadPct: r.cpu,
+      gpuLoadPct: r.gpu,
+      cpuTempC: r.cpuTemp,
+      gpuTempC: r.gpuTemp,
+      ramPct: r.ramPct,
+      downBps: r.down,
+      upBps: r.up,
+    }
+  })
+}
+
+function procs(now: number) {
+  const entry = (name: string, lo: number, hi: number, memMB: number, period: number) => ({
+    name,
+    cpuPct: wave(now, period * MINUTE, lo, hi),
+    memMB,
+  })
+  const all = [
+    entry('code.exe', 2, 18, 1840, 3),
+    entry('chrome.exe', 1, 14, 2310, 4),
+    entry('rust-analyzer.exe', 0, 22, 1620, 5),
+    entry('obs64.exe', 4, 9, 540, 7),
+    entry('spotify.exe', 0, 3, 310, 2),
+    entry('explorer.exe', 0, 2, 190, 6),
+  ]
+  return {
+    byCpu: [...all].sort((a, b) => b.cpuPct - a.cpuPct),
+    byMem: [...all].sort((a, b) => b.memMB - a.memMB),
+  }
+}
+
+const TRACK_MS = 241_000
+
+const media = (now: number, startedAt: number) => ({
+  app: 'Spotify',
+  title: 'Northern Lights',
+  artist: 'The Examples',
+  album: 'First Light',
+  playing: true,
+  positionMs: (now - startedAt) % TRACK_MS,
+  durationMs: TRACK_MS,
+  at: now,
+  art: COVER_HASH,
+})
+
+// ---------------------------------------------------------------- planner
+
+const PLACES: PlaceView[] = [
+  {
+    name: 'Hanoi',
+    country: 'Vietnam',
+    admin1: 'Hanoi',
+    lat: 21.0245,
+    lon: 105.8412,
+    timezone: 'Asia/Bangkok',
+  },
+  {
+    name: 'Hamburg',
+    country: 'Germany',
+    admin1: 'Hamburg',
+    lat: 53.5507,
+    lon: 9.993,
+    timezone: 'Europe/Berlin',
+  },
+  {
+    name: 'Tokyo',
+    country: 'Japan',
+    admin1: 'Tokyo',
+    lat: 35.6895,
+    lon: 139.6917,
+    timezone: 'Asia/Tokyo',
+  },
+]
+
+/** Local calendar date, `YYYY-MM-DD`. */
+function isoDate(t: number): string {
+  const d = new Date(t)
+  const two = (n: number) => String(n).padStart(2, '0')
+  return `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}`
+}
+
+function weather(place: SavedPlace, now: number): WeatherMessage {
+  const daily = [
+    { code: 2, maxC: 27, minC: 19.5 },
+    { code: 61, maxC: 25, minC: 19 },
+    { code: 3, maxC: 24, minC: 18.5 },
+    { code: 0, maxC: 26, minC: 18 },
+    { code: 95, maxC: 23, minC: 20 },
+  ].map((day, i) => ({ date: isoDate(now + i * DAY), ...day }))
+  const hour = new Date(now).getHours()
+  return {
+    place: { name: place.name, country: place.country },
+    current: { tempC: 24.5, code: 2, windKmh: 9, isDay: hour >= 6 && hour < 18 },
+    daily,
+    updatedAt: now - 4 * MINUTE,
+  }
+}
+
+const sampleTodos = (now: number): Todo[] => [
+  {
+    id: 'todo-1',
+    title: 'Send the weekly report',
+    note: 'Include the build times',
+    due: isoDate(now),
+    dueTime: '16:30',
+    done: false,
+    order: 0,
+  },
+  {
+    id: 'todo-2',
+    title: 'Book the meeting room',
+    note: '',
+    due: isoDate(now + DAY),
+    done: false,
+    order: 1,
+  },
+  { id: 'todo-3', title: 'Buy coffee', note: '', due: null, done: true, order: 2 },
+]
+
+// ---------------------------------------------------------------- commands
+
+type TodoInput = Pick<Todo, 'title' | 'note' | 'due' | 'dueTime'>
+type Handler = (args: never) => unknown
+type Emit = (event: string, payload: unknown) => void
+
+const unavailable = () => {
+  // The backend rejects with plain strings, so the UI shows them without an "Error:" prefix.
+  throw 'Not available in demo'
+}
+
+/** A fresh in-memory backend; `emit` sends the events the agent would send. */
+export function createDemo(emit: Emit): (cmd: string, args?: unknown) => unknown {
+  const startedAt = Date.now()
+  let panel: unknown = {
+    version: 1,
+    pages: TEMPLATES.map((t) => ({ ...t, enabled: true })),
+  }
+  let deck = DECK
+  let devices: DeviceView[] = [
+    {
+      deviceId: 'demo-phone-1',
+      name: 'Pixel 8',
+      pairedAt: startedAt - 21 * DAY,
+      lastSeen: startedAt,
+      connected: true,
+    },
+    {
+      deviceId: 'demo-phone-2',
+      name: 'Galaxy S9 (desk)',
+      pairedAt: startedAt - 6 * DAY,
+      lastSeen: startedAt - 3 * HOUR,
+      connected: false,
+    },
+  ]
+  let place: SavedPlace | null = PLACES[0]
+  let todos = sampleTodos(startedAt)
+  let nextTodo = 4
+  let alerts: AlertSettings = {
+    todoReminders: true,
+    leadMinutes: 30,
+    dayTime: '09:00',
+    batteryAlerts: true,
+    batteryFirst: 20,
+    batterySecond: 10,
+  }
+  let obs: ObsSettings = {
+    enabled: true,
+    host: '127.0.0.1',
+    port: 4455,
+    hasPassword: true,
+    passwordFallback: false,
+    settingsError: null,
+  }
+  let autostart = true
+
+  const obsStatus = (): ObsStatus => ({ state: obs.enabled ? 'connected' : 'disabled' })
+  const agendaChanged = () => emit('dashboard-changed', { kind: 'agenda' })
+  const editTodo = (id: string, patch: Partial<Todo>): Todo => {
+    const next = todos.find((t) => t.id === id)
+    if (!next) throw `unknown to-do ${id}`
+    Object.assign(next, patch)
+    agendaChanged()
+    return next
+  }
+
+  const handlers: Record<string, Handler> = {
+    server_info: (): ServerInfo => ({
+      addresses: ['192.168.1.24'],
+      port: PORT,
+      connected: devices.filter((d) => d.connected).length,
+      error: null,
+      agentId: 'demo-agent',
+      configDir: 'C:\\Users\\demo\\AppData\\Roaming\\DeckStudio',
+    }),
+
+    start_pairing: unavailable,
+    cancel_pairing: () => null,
+    list_devices: () => devices,
+    revoke_device: ({ deviceId }: { deviceId: string }) => {
+      const known = devices.some((d) => d.deviceId === deviceId)
+      devices = devices.filter((d) => d.deviceId !== deviceId)
+      if (known) emit('devices-changed', { kind: 'revoked', deviceId })
+      return known
+    },
+
+    search_places: ({ query }: { query: string }) =>
+      PLACES.filter((p) => p.name.toLowerCase().startsWith(query.trim().toLowerCase())),
+    get_place: () => place,
+    set_place: (args: { place: SavedPlace | null }) => {
+      place = args.place
+      emit('dashboard-changed', { kind: 'place' })
+      return null
+    },
+    weather_now: () => place && weather(place, Date.now()),
+
+    list_todos: () => todos,
+    add_todo: ({ title, note, due, dueTime }: TodoInput) => {
+      const order = Math.max(-1, ...todos.map((t) => t.order)) + 1
+      const todo: Todo = { id: `todo-${nextTodo++}`, title, note, due, dueTime, done: false, order }
+      todos.push(todo)
+      agendaChanged()
+      return todo
+    },
+    update_todo: ({ id, title, note, due, dueTime }: TodoInput & { id: string }) =>
+      editTodo(id, { title, note, due, dueTime }),
+    set_todo_done: ({ id, done }: { id: string; done: boolean }) => {
+      editTodo(id, { done })
+      return null
+    },
+    remove_todo: ({ id }: { id: string }) => {
+      if (!todos.some((t) => t.id === id)) throw `unknown to-do ${id}`
+      todos = todos.filter((t) => t.id !== id)
+      agendaChanged()
+      return null
+    },
+    reorder_todos: ({ ids }: { ids: string[] }) => {
+      todos = todos.map((t) => ({ ...t, order: ids.indexOf(t.id) }))
+      agendaChanged()
+      return null
+    },
+
+    get_alerts: () => alerts,
+    set_alerts: (args: { alerts: AlertSettings }) => {
+      alerts = args.alerts
+      return null
+    },
+
+    get_panel: () => panel,
+    save_panel: (args: { panel: unknown }) => {
+      panel = args.panel
+      return null
+    },
+    widget_catalog: () => CATALOG,
+    panel_templates: () => TEMPLATES,
+    preview_data: () => {
+      const now = Date.now()
+      return {
+        agentName: 'DEMO-PC',
+        stats: stats(now),
+        history: history(now),
+        weather: place && weather(place, now),
+        todos,
+        media: media(now, startedAt),
+        procs: procs(now),
+        phoneBattery: { pct: 78, charging: false },
+      }
+    },
+
+    get_deck: () => deck,
+    save_deck: (args: { deck: DeckConfig }) => {
+      deck = args.deck
+      emit('deck-changed', null)
+      return null
+    },
+    import_icon: unavailable,
+    import_sound: unavailable,
+    icon_data: ({ hash }: { hash: string }) => iconPng(hash),
+    builtin_icons: () =>
+      Object.keys(ICONS).map((name) => ({ name, hash: `${ICON_PREFIX}${name}` })),
+    list_presets: () => PRESETS,
+    run_action: unavailable,
+    confirm_command: unavailable,
+    command_output: () => null,
+    run_power_confirmed: unavailable,
+
+    get_obs_settings: () => obs,
+    save_obs_settings: (next: Pick<ObsSettings, 'enabled' | 'host' | 'port'>) => {
+      obs = { ...obs, enabled: next.enabled, host: next.host, port: next.port }
+      emit('obs-status', obsStatus())
+      return null
+    },
+    set_obs_password: ({ password }: { password: string | null }) => {
+      obs = { ...obs, hasPassword: password !== null }
+      return null
+    },
+    test_obs: unavailable,
+    obs_lists: () => {
+      if (!obs.enabled) throw 'OBS is not connected.'
+      return OBS_LISTS
+    },
+    obs_status: obsStatus,
+    audio_status: (): AudioStatus => ({
+      available: true,
+      micAvailable: true,
+      volume: 42,
+      muted: false,
+      micMuted: true,
+    }),
+
+    'plugin:app|version': () => version,
+    'plugin:autostart|is_enabled': () => autostart,
+    'plugin:autostart|enable': () => {
+      autostart = true
+      return null
+    },
+    'plugin:autostart|disable': () => {
+      autostart = false
+      return null
+    },
+    'plugin:dialog|open': unavailable,
+  }
+
+  return (cmd, args = {}) => {
+    if (!Object.hasOwn(handlers, cmd)) throw `demo: unknown command ${cmd}`
+    // Copies both ways, as over the real IPC: no object is shared with the UI.
+    return structuredClone(handlers[cmd](structuredClone(args) as never))
+  }
+}
+
+/** Installs the demo backend. Call before the first render, only outside Tauri. */
+export function installDemo(): void {
+  mockWindows('main')
+  mockIPC(
+    createDemo((event, payload) => void emit(event, payload)),
+    { shouldMockEvents: true },
+  )
+}

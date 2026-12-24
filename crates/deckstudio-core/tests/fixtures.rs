@@ -4,8 +4,8 @@ use std::path::Path;
 use deckstudio_core::deck::{TargetOs, default_deck};
 use deckstudio_core::protocol::ButtonMode;
 use deckstudio_core::protocol::{
-    AlertSettings, ClientMessage, CpuStats, DiskStats, NetStats, RamStats, ServerMessage,
-    StatsPoint, StatsSnapshot,
+    AlertSettings, ClientMessage, CpuStats, DiskStats, MediaCmd, MediaMessage, NetStats, RamStats,
+    ServerMessage, StatsPoint, StatsSnapshot,
 };
 use serde_json::Value;
 
@@ -31,7 +31,36 @@ fn every_fixture_round_trips() {
         assert_eq!(again, original, "{name}");
         seen += 1;
     }
-    assert_eq!(seen, 28);
+    assert_eq!(seen, 33);
+}
+
+#[test]
+fn panel_fixture_holds_the_documented_pages() {
+    use deckstudio_core::panel::{MetricSource, WidgetKind};
+    let path =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../protocol/fixtures/server.panel.json");
+    let ServerMessage::Panel(panel) =
+        serde_json::from_str(&fs::read_to_string(path).unwrap()).unwrap()
+    else {
+        panic!("server.panel.json is not a `panel` message");
+    };
+    let [home, deck] = panel.pages.as_slice() else {
+        panic!("expected two pages, got {:?}", panel.pages);
+    };
+    assert_eq!((home.id.as_str(), deck.id.as_str()), ("home", "deck"));
+    assert!(matches!(home.widgets[0].kind, WidgetKind::Clock { .. }));
+    let net = &home.widgets[1];
+    assert_eq!((net.x, net.y, net.w, net.h), (6, 0, 3, 2));
+    assert_eq!(
+        net.kind,
+        WidgetKind::Metric {
+            source: MetricSource::Net,
+            chart: true
+        }
+    );
+    let grid = &deck.widgets[0];
+    assert_eq!((grid.x, grid.y, grid.w, grid.h), (0, 0, 12, 6));
+    assert_eq!(grid.kind, WidgetKind::Deck {});
 }
 
 #[test]
@@ -216,4 +245,59 @@ fn alert_settings_default_and_partial() {
             ..AlertSettings::default()
         }
     );
+}
+
+fn fixture(name: &str) -> Value {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../protocol/fixtures")
+        .join(name);
+    serde_json::from_str(&fs::read_to_string(path).unwrap()).unwrap()
+}
+
+#[test]
+fn media_none_is_exactly_the_none_flag() {
+    let wire = serde_json::json!({"type":"media","none":true});
+    assert_eq!(fixture("server.mediaNone.json"), wire);
+    let m = ServerMessage::Media(MediaMessage::Nothing);
+    assert_eq!(serde_json::to_value(&m).unwrap(), wire);
+    assert_eq!(serde_json::from_value::<ServerMessage>(wire).unwrap(), m);
+}
+
+#[test]
+fn media_track_is_flat_and_keeps_a_null_art() {
+    let mut wire = fixture("server.media.json");
+    wire["art"] = Value::Null;
+    let m: ServerMessage = serde_json::from_value(wire.clone()).unwrap();
+    let ServerMessage::Media(MediaMessage::Track(track)) = &m else {
+        panic!("not a track: {m:?}");
+    };
+    assert_eq!(track.title, "Northern Lights");
+    assert_eq!((track.position_ms, track.duration_ms), (83_500, 241_000));
+    assert_eq!(track.art, None);
+    assert_eq!(serde_json::to_value(&m).unwrap(), wire);
+}
+
+#[test]
+fn procs_fixture_holds_both_lists() {
+    let ServerMessage::Procs(procs) = serde_json::from_value(fixture("server.procs.json")).unwrap()
+    else {
+        panic!("server.procs.json is not a `procs` message");
+    };
+    assert_eq!(procs.by_cpu[0].name, "code.exe");
+    assert_eq!(procs.by_cpu[0].cpu_pct, 12.5);
+    assert_eq!(procs.by_mem[0].mem_mb, 2310);
+}
+
+#[test]
+fn media_cmd_names() {
+    for (cmd, name) in [
+        (MediaCmd::PlayPause, "playPause"),
+        (MediaCmd::Next, "next"),
+        (MediaCmd::Prev, "prev"),
+    ] {
+        assert_eq!(
+            serde_json::to_value(ClientMessage::MediaCmd { cmd }).unwrap(),
+            serde_json::json!({"type":"mediaCmd","cmd":name})
+        );
+    }
 }

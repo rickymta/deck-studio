@@ -16,7 +16,7 @@ import io.github.rickymta.deckstudio.protocol.Layout
 import io.github.rickymta.deckstudio.protocol.State
 import io.github.rickymta.deckstudio.slides.DashTheme
 
-class DeckGridView(context: Context) : View(context) {
+open class DeckGridView(context: Context) : View(context), DeckHandle {
     /** (buttonId, pageId of the layout the finger touched). */
     var onButtonPress: (String, String?) -> Unit = { _, _ -> }
     var onButtonRelease: (String, String?) -> Unit = { _, _ -> }
@@ -31,13 +31,16 @@ class DeckGridView(context: Context) : View(context) {
     private val density = resources.displayMetrics.density
     private val gap = 8f * density
     private val radius = 12f * density
-    private val dotsInset = 18f * density
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
     private val text = Paint(Paint.ANTI_ALIAS_FLAG).apply { textAlign = Paint.Align.CENTER }
     private val rect = RectF()
 
     private var layout: Layout? = null
     private var geometry: GridGeometry? = null
+
+    /** False until the agent sent a layout. */
+    protected val hasLayout: Boolean get() = layout != null
+
     private val pressed = HashSet<String>()
     private val clock: () -> Long = { android.os.SystemClock.elapsedRealtime() }
 
@@ -94,7 +97,7 @@ class DeckGridView(context: Context) : View(context) {
     }
 
     /** Applies the agent's `state`; ids not in the layout are ignored. */
-    fun applyState(m: State) {
+    override fun applyState(m: State) {
         val l = layout ?: return
         layout = StateMerge.apply(l, m, slider::acceptRemote)
         val open = slider.openId
@@ -107,7 +110,7 @@ class DeckGridView(context: Context) : View(context) {
         invalidate()
     }
 
-    fun setLayout(m: Layout) {
+    override fun setLayout(m: Layout) {
         slider.layoutChanged() // flush the last value (old pageId, layout not replaced yet), then close
         // Other page or other buttons: touches on the old one are cancelled (not released, which
         // would run the action) and still carry the old pageId because `layout` is replaced after.
@@ -122,7 +125,7 @@ class DeckGridView(context: Context) : View(context) {
         invalidate()
     }
 
-    fun cancelAll() {
+    override fun cancelAll() {
         tracker.cancelAll()
         slider.cancelTouch()
     }
@@ -131,10 +134,10 @@ class DeckGridView(context: Context) : View(context) {
     fun modeOf(buttonId: String): String? = layout?.buttons?.firstOrNull { it.id == buttonId }?.mode
 
     /** A touch became a swipe: send `cancel` for held non-hold buttons instead of releasing. */
-    fun cancelForSwipe() = tracker.cancelForSwipe()
+    override fun cancelForSwipe() = tracker.cancelForSwipe()
 
     /** True while a `mode=hold` button is held (swipes must be blocked). */
-    fun holdingBlocksSwipe(): Boolean = tracker.holdingBlocksSwipe(::modeOf) || slider.dragging()
+    override fun holdingBlocksSwipe(): Boolean = tracker.holdingBlocksSwipe(::modeOf) || slider.dragging()
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         super.onSizeChanged(w, h, oldw, oldh)
@@ -146,7 +149,7 @@ class DeckGridView(context: Context) : View(context) {
     private fun rebuildGeometry() {
         val l = layout
         geometry = if (l == null || width == 0 || height == 0 || l.rows <= 0 || l.cols <= 0) null
-        else GridGeometry(l.rows, l.cols, width.toFloat(), height - dotsInset, gap) // bottom strip stays free for the page dots
+        else GridGeometry(l.rows, l.cols, width.toFloat(), height.toFloat(), gap)
     }
 
     private fun buttonAt(x: Float, y: Float): ButtonView? {

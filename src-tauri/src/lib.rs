@@ -19,25 +19,36 @@ use deckstudio_core::live::LiveHub;
 use deckstudio_core::obs::{ObsClient, keep_watched_in_sync, watched_from};
 use deckstudio_core::obs_settings::{ObsSettings, ObsSettingsStore, SecretStore};
 use deckstudio_core::pairing::PairingManager;
+use deckstudio_core::panel::panel_from_slides;
+use deckstudio_core::panel_store::PanelStore;
 use deckstudio_core::runner::{BrightnessControl, ProcessRunner, SystemBrightness, SystemPower};
 use deckstudio_core::server::{AgentState, bind, serve};
 use deckstudio_core::timers::{SystemClock, Timers};
 use deckstudio_input::EnigoBackend;
+use deckstudio_media::SystemMedia;
+use deckstudio_sensors::SystemProcesses;
 use deckstudio_sound::{RodioOut, SoundPlayer, SoundStore};
 use serde::Serialize;
 use tauri::{Emitter, LogicalSize, Manager, State};
 use tokio::sync::broadcast::error::RecvError;
 
 mod alerts_task;
+mod config_dir;
 mod dashboard_cmd;
 mod deck_cmd;
+mod media_task;
 mod obs_cmd;
 mod pairing_cmd;
+mod panel_cmd;
 mod sampler;
 mod secret_store;
+#[cfg(test)]
+mod test_state;
 mod tray;
 mod weather_task;
+mod window_shown;
 
+use config_dir::config_dir;
 use deck_cmd::DeckApi;
 
 const DEFAULT_PORT: u16 = 8787;
@@ -65,6 +76,8 @@ pub struct ServerInfo {
     pub connected: usize,
     pub error: Option<String>,
     pub agent_id: Option<String>,
+    /// The configuration folder in use.
+    pub config_dir: Option<String>,
 }
 
 /// Shared with the UI: the running server (if any) plus the port and any startup error.
@@ -78,6 +91,8 @@ struct Agent {
     error: Option<String>,
     /// One HTTP client for every Open-Meteo request (`None` if TLS setup failed).
     http: Option<reqwest::Client>,
+    /// Process readings of the page editor's preview.
+    processes: Arc<Mutex<SystemProcesses>>,
     /// Keeps the mDNS advertisement alive; dropped on quit so the goodbye packet goes out.
     advertiser: Mutex<Option<Advertiser>>,
     /// Set once the orderly shutdown has started.
@@ -171,6 +186,7 @@ fn create_backend(_app_handle: &tauri::AppHandle) -> Result<EnigoBackend, InputE
 /// A running agent: its state, the button-editor commands and the mDNS advertisement.
 struct Started {
     state: AgentState,
+    icons: Arc<IconStore>,
     deck_api: Arc<DeckApi>,
     obs: ObsParts,
     advertiser: Option<Advertiser>,
@@ -178,23 +194,23 @@ struct Started {
 
 /// Starts the server. Failures are returned as the message shown in the UI.
 fn start_server(port: u16, app_handle: &tauri::AppHandle) -> Result<Started, String> {
-    let devices_path = dirs::config_dir()
-        .ok_or_else(|| "Cannot find the user configuration folder".to_owned())?
-        .join("DeckStudio")
-        .join("devices.json");
-    let devices = DeviceStore::load_or_create(devices_path).map_err(|e| e.to_string())?;
-    let dashboard_path = dirs::config_dir()
-        .ok_or_else(|| "Cannot find the user configuration folder".to_owned())?
-        .join("DeckStudio")
-        .join("dashboard.json");
-    let dashboard = DashboardStore::load_or_create(dashboard_path).map_err(|e| e.to_string())?;
-    let config_dir = dirs::config_dir()
-        .ok_or_else(|| "Cannot find the user configuration folder".to_owned())?
-        .join("DeckStudio");
+    let config_dir =
+        config_dir().ok_or_else(|| "Cannot find the user configuration folder".to_owned())?;
+    let devices =
+        DeviceStore::load_or_create(config_dir.join("devices.json")).map_err(|e| e.to_string())?;
+    let dashboard = DashboardStore::load_or_create(config_dir.join("dashboard.json"))
+        .map_err(|e| e.to_string())?;
     // A corrupt deck.json is reported (and left untouched) instead of being replaced.
     let deck = Arc::new(
         DeckStore::load_or_create(config_dir.join("deck.json"))
             .map_err(|e| deck_cmd::deck_load_message(&e))?,
+    );
+    // Same for panel.json; the first run builds its pages from the stored slides.
+    let panel = Arc::new(
+        PanelStore::load_or_create(config_dir.join("panel.json"), || {
+            panel_from_slides(&dashboard.slides())
+        })
+        .map_err(|e| panel_load_message(&e))?,
     );
     let icons = Arc::new(IconStore::open(config_dir.join("icons")).map_err(|e| e.to_string())?);
     let sound_store =
@@ -282,6 +298,7 @@ fn start_server(port: u16, app_handle: &tauri::AppHandle) -> Result<Started, Str
         Arc::new(devices),
         Arc::new(PairingManager::new()),
         Arc::new(dashboard),
+        panel,
         name.clone(),
         env!("CARGO_PKG_VERSION").to_string(),
     )
@@ -300,10 +317,12 @@ fn start_server(port: u16, app_handle: &tauri::AppHandle) -> Result<Started, Str
         }
     };
     let deck_api = Arc::new(
-        DeckApi::new(deck, icons, sound_store, backend, launcher, sounds).with_actions(actions),
+        DeckApi::new(deck, icons.clone(), sound_store, backend, launcher, sounds)
+            .with_actions(actions),
     );
     Ok(Started {
         state,
+        icons,
         deck_api,
         obs: ObsParts {
             client: obs_client,
@@ -315,6 +334,17 @@ fn start_server(port: u16, app_handle: &tauri::AppHandle) -> Result<Started, Str
         },
         advertiser,
     })
+}
+
+/// The message shown in the UI when `panel.json` cannot be opened.
+fn panel_load_message(e: &StoreError) -> String {
+    match e {
+        StoreError::Corrupt { path, reason } => format!(
+            "panel.json is corrupt: {reason} — fix or delete the file at {}",
+            path.display()
+        ),
+        other => other.to_string(),
+    }
 }
 
 /// The message shown in the UI when `obs.json` cannot be opened.
@@ -395,6 +425,7 @@ fn server_info(agent: State<'_, Agent>) -> ServerInfo {
         connected: agent.state.as_ref().map_or(0, AgentState::connected),
         error: agent.error.clone(),
         agent_id: agent.state.as_ref().map(|s| s.devices().agent_id()),
+        config_dir: config_dir().map(|dir| dir.display().to_string()),
     }
 }
 
@@ -447,14 +478,16 @@ fn size_main_window(app: &tauri::AppHandle) {
             tracing::warn!("cannot size window: {e}");
         }
     }
-    if let Err(e) = window.show() {
-        tracing::warn!("cannot show window: {e}");
+    match window.show() {
+        Ok(()) => window_shown::report(app, true),
+        Err(e) => tracing::warn!("cannot show window: {e}"),
     }
 }
 
 pub fn run() {
     init_tracing();
     tauri::Builder::default()
+        .manage(window_shown::Reported::default())
         .setup(|app| {
             size_main_window(app.handle());
             let port = port_from_env();
@@ -462,6 +495,7 @@ pub fn run() {
             let (state, deck_api, obs, advertiser, error) = match start_server(port, app.handle()) {
                 Ok(Started {
                     state,
+                    icons,
                     deck_api,
                     obs,
                     advertiser,
@@ -471,12 +505,11 @@ pub fn run() {
                     forward_dashboard_events(app.handle().clone(), &state);
                     obs_cmd::spawn_forwarders(app.handle().clone(), &obs);
                     sampler::spawn(state.clone());
-                    match dirs::config_dir() {
-                        Some(dir) => alerts_task::spawn(
-                            app.handle().clone(),
-                            state.clone(),
-                            dir.join("DeckStudio"),
-                        ),
+                    media_task::spawn(state.clone(), icons, Box::new(SystemMedia::new()));
+                    match config_dir() {
+                        Some(dir) => {
+                            alerts_task::spawn(app.handle().clone(), state.clone(), dir);
+                        }
                         None => tracing::error!("alerts disabled, no configuration folder"),
                     }
                     match deckstudio_weather::build_client() {
@@ -506,6 +539,7 @@ pub fn run() {
                 port,
                 error,
                 http,
+                processes: Arc::new(Mutex::new(SystemProcesses::new())),
                 advertiser: Mutex::new(advertiser),
                 exiting: AtomicBool::new(false),
                 exit_ready: AtomicBool::new(false),
@@ -518,14 +552,21 @@ pub fn run() {
             tauri_plugin_autostart::MacosLauncher::LaunchAgent,
             None,
         ))
-        .on_window_event(|window, event| {
+        .on_window_event(|window, event| match event {
             // Closing the window keeps the agent running in the tray; "Quit" exits.
-            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+            tauri::WindowEvent::CloseRequested { api, .. } => {
                 api.prevent_close();
-                if let Err(e) = window.hide() {
-                    tracing::warn!("cannot hide window: {e}");
+                match window.hide() {
+                    Ok(()) => window_shown::report(window.app_handle(), false),
+                    Err(e) => tracing::warn!("cannot hide window: {e}"),
                 }
             }
+            // Minimizing and restoring have no event of their own.
+            tauri::WindowEvent::Resized(_) | tauri::WindowEvent::Focused(_) => {
+                let app = window.app_handle();
+                window_shown::report(app, window_shown::is_shown(app));
+            }
+            _ => {}
         })
         .invoke_handler(tauri::generate_handler![
             server_info,
@@ -543,10 +584,13 @@ pub fn run() {
             dashboard_cmd::set_todo_done,
             dashboard_cmd::remove_todo,
             dashboard_cmd::reorder_todos,
-            dashboard_cmd::get_slides,
-            dashboard_cmd::set_slides,
             alerts_task::get_alerts,
             alerts_task::set_alerts,
+            panel_cmd::get_panel,
+            panel_cmd::save_panel,
+            panel_cmd::widget_catalog,
+            panel_cmd::panel_templates,
+            panel_cmd::preview_data,
             deck_cmd::get_deck,
             deck_cmd::save_deck,
             deck_cmd::import_icon,
@@ -602,5 +646,31 @@ mod window_size_tests {
     fn never_below_the_minimum() {
         assert_eq!(default_window_size(800.0, 600.0, 1.0), (720.0, 480.0));
         assert_eq!(default_window_size(1000.0, 500.0, 0.0), (800.0, 480.0));
+    }
+}
+
+#[cfg(test)]
+mod panel_load_tests {
+    use super::*;
+
+    #[test]
+    fn corrupt_panel_file_is_reported_and_left_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("panel.json");
+        std::fs::write(&path, b"{ not json").unwrap();
+        let err = PanelStore::load_or_create(path.clone(), || panic!("must not be recreated"))
+            .err()
+            .unwrap();
+        let StoreError::Corrupt { reason, .. } = &err else {
+            panic!("expected a corrupt file, got {err:?}");
+        };
+        assert_eq!(
+            panel_load_message(&err),
+            format!(
+                "panel.json is corrupt: {reason} — fix or delete the file at {}",
+                path.display()
+            )
+        );
+        assert_eq!(std::fs::read(&path).unwrap(), b"{ not json");
     }
 }

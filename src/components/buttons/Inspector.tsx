@@ -8,6 +8,8 @@ import {
 import ActionForm from './ActionForm'
 import FacePicker from './FacePicker'
 import StateEditor from './StateEditor'
+import Button from '../ui/Button'
+import { inputClass } from '../ui/Field'
 
 export default function Inspector({
   button,
@@ -44,21 +46,21 @@ export default function Inspector({
 }) {
   if (!button) {
     return (
-      <aside className="rounded-lg border border-zinc-800 p-4 text-sm text-zinc-400">
+      <aside className="rounded-card border border-line bg-card p-4 text-sm text-muted">
         Select a button to edit it, or drag a preset onto an empty slot.
       </aside>
     )
   }
-  const input = 'w-full rounded border border-zinc-700 bg-zinc-800 px-2 py-1 text-sm'
+  const input = `w-full ${inputClass}`
   return (
     <aside
       aria-label="Button properties"
       aria-busy={busy}
       inert={busy}
-      className="space-y-4 rounded-lg border border-zinc-800 p-4"
+      className="space-y-4 rounded-card border border-line bg-card p-4"
     >
       <label className="block text-sm">
-        <span className="text-xs uppercase tracking-wide text-zinc-400">Label</span>
+        <span className="text-xs uppercase tracking-wide text-muted">Label</span>
         <input
           value={button.label}
           onChange={(e) => onChange({ label: e.target.value }, 'label')}
@@ -67,29 +69,29 @@ export default function Inspector({
       </label>
       <div className="flex gap-4 text-sm">
         <label>
-          <span className="block text-xs uppercase tracking-wide text-zinc-400">Background</span>
+          <span className="block text-xs uppercase tracking-wide text-muted">Background</span>
           <input
             type="color"
             aria-label="Background color"
             value={button.bg}
             onChange={(e) => onChange({ bg: e.target.value }, 'bg')}
-            className="mt-1 h-8 w-14 cursor-pointer rounded border border-zinc-700 bg-transparent"
+            className="mt-1 h-8 w-14 cursor-pointer rounded border border-line bg-transparent"
           />
         </label>
         <label>
-          <span className="block text-xs uppercase tracking-wide text-zinc-400">Text</span>
+          <span className="block text-xs uppercase tracking-wide text-muted">Text</span>
           <input
             type="color"
             aria-label="Text color"
             value={button.fg}
             onChange={(e) => onChange({ fg: e.target.value }, 'fg')}
-            className="mt-1 h-8 w-14 cursor-pointer rounded border border-zinc-700 bg-transparent"
+            className="mt-1 h-8 w-14 cursor-pointer rounded border border-line bg-transparent"
           />
         </label>
       </div>
       <FacePicker face={button.face} onChange={(face) => onChange({ face })} />
       <fieldset>
-        <legend className="text-xs uppercase tracking-wide text-zinc-400">Mode</legend>
+        <legend className="text-xs uppercase tracking-wide text-muted">Mode</legend>
         <div role="radiogroup" aria-label="Mode" className="mt-1 flex gap-1">
           {(button.mode === 'slider'
             ? (['slider'] as const)
@@ -108,21 +110,21 @@ export default function Inspector({
                 (m === 'hold' && button.action.type !== 'hotkey')
               }
               onClick={() => onChange({ mode: m })}
-              className={`rounded px-3 py-1 text-sm disabled:opacity-40 ${button.mode === m ? 'bg-zinc-600 text-white' : 'bg-zinc-800 text-zinc-300 hover:bg-zinc-700'}`}
+              className={`rounded-lg px-3 py-1 text-sm disabled:opacity-40 ${button.mode === m ? 'bg-white/10 text-text' : 'text-muted hover:bg-white/5 hover:text-text'}`}
             >
               {m === 'tap' ? 'Tap' : m === 'hold' ? 'Hold' : m === 'confirm' ? 'Confirm' : 'Slider'}
             </button>
           ))}
         </div>
         {button.mode === 'slider' ? (
-          <p className="mt-1 text-xs text-zinc-500">The volume action is always a slider.</p>
+          <p className="mt-1 text-xs text-muted">The volume action is always a slider.</p>
         ) : button.mode === 'confirm' ? (
-          <p className="mt-1 text-xs text-zinc-500">
+          <p className="mt-1 text-xs text-muted">
             Power actions need the button held for 1.5 s on the phone.
           </p>
         ) : (
           button.action.type !== 'hotkey' && (
-            <p className="mt-1 text-xs text-zinc-500">Hold is only available for hotkeys.</p>
+            <p className="mt-1 text-xs text-muted">Hold is only available for hotkeys.</p>
           )
         )}
       </fieldset>
@@ -143,7 +145,7 @@ export default function Inspector({
         }
       />
       <fieldset>
-        <legend className="text-xs uppercase tracking-wide text-zinc-400">Position</legend>
+        <legend className="text-xs uppercase tracking-wide text-muted">Position</legend>
         <div className="mt-1 flex gap-2">
           {(['Move', 'Copy'] as const).map((verb) => (
             <select
@@ -167,13 +169,9 @@ export default function Inspector({
           ))}
         </div>
       </fieldset>
-      <button
-        type="button"
-        onClick={onDelete}
-        className="rounded border border-red-700 px-3 py-1 text-sm text-red-300 hover:bg-red-950"
-      >
+      <Button onClick={onDelete} variant="danger">
         Delete button
-      </button>
+      </Button>
     </aside>
   )
 }

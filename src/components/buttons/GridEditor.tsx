@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import type { PageConfig } from '../../lib/deck'
 import FaceThumb from './FaceThumb'
+import { inputClass } from '../ui/Field'
 
 export const SLOT_MIME = 'application/x-deck-slot'
 export const PRESET_MIME = 'application/x-deck-preset'
@@ -44,9 +45,11 @@ export default function GridEditor({
     else if (from !== '') onMove(Number(from), slot, e.ctrlKey || e.altKey)
   }
 
-  const select = 'rounded border border-zinc-700 bg-zinc-800 px-1 py-0.5 text-sm'
   return (
-    <section aria-label="Button grid">
+    <section
+      aria-label="Button grid"
+      className="self-start rounded-card border border-line bg-card p-4"
+    >
       <div className="mb-2 flex items-center gap-3 text-sm">
         <label>
           Rows{' '}
@@ -54,7 +57,7 @@ export default function GridEditor({
             aria-label="Rows"
             value={page.rows}
             onChange={(e) => onGrid(Number(e.target.value), page.cols)}
-            className={select}
+            className={inputClass}
           >
             {SIZES.map((n) => (
               <option key={n}>{n}</option>
@@ -67,14 +70,14 @@ export default function GridEditor({
             aria-label="Columns"
             value={page.cols}
             onChange={(e) => onGrid(page.rows, Number(e.target.value))}
-            className={select}
+            className={inputClass}
           >
             {SIZES.map((n) => (
               <option key={n}>{n}</option>
             ))}
           </select>
         </label>
-        <span className="text-xs text-zinc-500">Drag to move · Ctrl/Alt-drag to copy</span>
+        <span className="text-xs text-muted">Drag to move · Ctrl/Alt-drag to copy</span>
       </div>
       <div
         className="grid gap-2"
@@ -87,7 +90,7 @@ export default function GridEditor({
               <div
                 key={slot}
                 aria-label="Back button (reserved)"
-                className="flex aspect-square flex-col items-center justify-center rounded-lg border border-zinc-800 bg-zinc-900 text-xs text-zinc-600 opacity-50"
+                className="flex aspect-square flex-col items-center justify-center rounded-lg border border-line bg-bg text-xs text-muted/60 opacity-50"
               >
                 ← Back
               </div>
@@ -104,7 +107,7 @@ export default function GridEditor({
             onDrop: drop(slot),
           }
           const ring =
-            over === slot ? 'ring-2 ring-sky-400' : selectedSlot === slot ? 'ring-2 ring-white' : ''
+            over === slot ? 'ring-2 ring-accent' : selectedSlot === slot ? 'ring-2 ring-text' : ''
           if (!b) {
             return (
               <button
@@ -113,7 +116,7 @@ export default function GridEditor({
                 aria-label={`Empty slot ${slot + 1}`}
                 onClick={() => onSelect(slot)}
                 {...common}
-                className={`aspect-square rounded-lg border border-dashed border-zinc-700 text-zinc-600 hover:border-zinc-500 ${ring}`}
+                className={`aspect-square rounded-lg border border-dashed border-line text-muted/60 hover:border-muted ${ring}`}
               >
                 +
               </button>
@@ -158,7 +161,7 @@ export default function GridEditor({
           const from = e.dataTransfer.getData(SLOT_MIME)
           if (from !== '') onDelete(Number(from))
         }}
-        className={`mt-3 rounded border border-dashed px-2 py-1 text-center text-xs ${trash ? 'border-red-400 text-red-300' : 'border-zinc-700 text-zinc-500'}`}
+        className={`mt-3 rounded border border-dashed px-2 py-1 text-center text-xs ${trash ? 'border-danger/50 text-danger' : 'border-line text-muted'}`}
       >
         Drop a button here to delete it
       </div>

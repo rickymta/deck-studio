@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { checkChord, chordFromKeyEvent } from '../../lib/deck'
+import Button from '../ui/Button'
+import { inputClass } from '../ui/Field'
 
 export default function HotkeyRecorder({
   value,
@@ -59,30 +61,29 @@ export default function HotkeyRecorder({
           value={value}
           placeholder="ctrl+shift+m"
           onChange={(e) => onChange(e.target.value)}
-          className="min-w-0 flex-1 rounded border border-zinc-700 bg-zinc-800 px-2 py-1 font-mono text-sm"
+          className={`min-w-0 flex-1 font-mono ${inputClass}`}
         />
-        <button
-          type="button"
+        <Button
           onClick={() => {
             setNote(null)
             setRecording((r) => !r)
           }}
-          className={`rounded px-3 py-1 text-sm ${recording ? 'bg-red-700 text-white' : 'bg-zinc-700 hover:bg-zinc-600'}`}
+          variant={recording ? 'danger' : 'outline'}
         >
           {recording ? 'Cancel' : 'Record'}
-        </button>
+        </Button>
       </div>
       {recording ? (
-        <p role="status" className="mt-1 text-xs text-amber-300">
+        <p role="status" className="mt-1 text-xs text-warn">
           Press the key combination now… (Esc cancels)
         </p>
       ) : (
-        <p className="mt-1 text-xs text-zinc-500">
+        <p className="mt-1 text-xs text-muted">
           System shortcuts the OS intercepts cannot be recorded — type them above instead.
         </p>
       )}
       {note && (
-        <p role="alert" className="mt-1 text-xs text-red-300">
+        <p role="alert" className="mt-1 text-xs text-danger">
           {note}
         </p>
       )}
