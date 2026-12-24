@@ -71,3 +71,44 @@ app desktop thật chạy cô lập (xem mục 1); thư mục cấu hình thật
   hai agent dùng chung; đừng lưu hay xoá mật khẩu OBS khi chạy thử cô lập.
 - So với slide Lịch & việc cũ: bỏ mũi tên chuyển tháng và màu cuối tuần. Giữ lại: dòng báo thời tiết cũ (quá 3 giờ),
   ngày theo ngôn ngữ máy trên điện thoại, dòng ghi chú của việc (ở danh sách hẹp hơn 6 cột và cao từ 4 hàng).
+
+## 6. Góp ý nhỏ đã hoãn
+
+Các lượt review từng task và review toàn nhánh ghi lại những điểm nhỏ dưới đây. Reviewer cuối xếp tất cả vào loại "để sau
+được", không điểm nào chặn việc gộp nhánh.
+
+**Agent (Rust)**
+
+- `panel.rs`: nhãn múi giờ chỉ toàn dấu cách vẫn qua kiểm tra; khoá lạ nằm cạnh `options` của widget bị bỏ qua im lặng;
+  thông báo lỗi ghi cứng các giới hạn thay vì lấy từ hằng số; file dài 751 dòng (nên tách phần kiểm tra).
+- `panel_store.rs`: panel tạo lần đầu mà không hợp lệ bị báo là "hỏng" kèm đường dẫn file chưa tồn tại; phần đọc/ghi lặp lại
+  `deck_store.rs`. `panel_load_message` lặp lại `obs_load_message`.
+- `mediaCmd`: mỗi lệnh chạy một tác vụ riêng, không giới hạn số lượng và không giữ thứ tự. `{"none": false}` vẫn được đọc là
+  "không có bài". Giới hạn 10 dòng của `procs` chỉ nằm trong chú thích.
+- Top processes: lần đẩy đầu tiên sau khi đăng ký toàn 0 %.
+- Media: vị trí phát giả định tốc độ 1×; bìa có thể đứng nguyên cả bài (mục 5).
+- Thiếu test trực tiếp cho vòng lặp của bộ lấy mẫu, vòng lặp media và `preview_snapshot`; vòng ngủ của media lặp lại của bộ
+  lấy mẫu.
+- README chưa nói `DECKSTUDIO_CONFIG_DIR` dạng đường dẫn tương đối được tính từ thư mục đang chạy.
+
+**Giao diện máy tính (React)**
+
+- Trình chỉnh nút chuyển sang bố cục 3 cột từ 1280 px, nên màn 1920 px ở mức phóng 125 % mở ra dạng xếp chồng.
+- Nút Revoke/Delete bước đầu dùng cùng kiểu đỏ với bước xác nhận. "No network address found." hiện cả khi agent lỗi khởi động.
+- Trình chỉnh trang: ngón thứ hai trên màn cảm ứng có thể làm hỏng thao tác kéo; thông báo lỗi lưu biến mất sau bất kỳ chỉnh
+  sửa nào; hộp thoại vẫn đóng khi nhấn ở nền rồi nhả bên trong; vùng khung điện thoại chưa chặn bôi đen chữ;
+  `PagesSection.tsx` dài 332 dòng.
+- Dữ liệu mẫu của chế độ demo là bản chép tay từ `panel.rs`, chưa có kiểm tra lệch; lớp demo vẫn nằm trong gói bản phát hành
+  (chỉ tắt lúc chạy).
+- Vài hàm nhỏ bị lặp (`percent`, `two`); màu chấm trạng thái của đồng hồ ghi cứng; `pageFromTemplate` chưa chặn 24 widget.
+- README: một dòng quá dài; dòng trạng thái đầu file chưa dẫn tới bản thiết kế trang widget.
+
+**Android**
+
+- Mỗi giây widget đồng hồ, thời tiết, lịch và media vẫn làm lại việc không cần thiết (tạo `SimpleDateFormat`, dựng lại mô hình,
+  dựng lại shader của bìa), kể cả ở trang đang ẩn.
+- Cắt chữ dài có thể cắt đôi một emoji. Dòng "updated N h ago" co còn khoảng 5 dp ở widget thời tiết 3×3 trên máy 640×320 dp.
+- Vùng chạm của nút media lấn lên thanh tiến độ. Quy tắc "chưa gửi được thì chưa đánh dấu" của To-do chưa có test.
+- Đồng hồ thế giới: múi giờ mà dữ liệu múi giờ của máy cũ không có (ví dụ `Europe/Kyiv`) hiện "—" trên điện thoại trong khi
+  bản xem trước hiện giờ.
+
