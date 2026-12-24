@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type PointerEvent } from 'react'
+import { useEffect, useRef, useState, type MouseEvent, type PointerEvent } from 'react'
 import { keyEdit } from '../../lib/pagesEdit'
 import { placementError, type PanelPage, type Rect, type WidgetSpec } from '../../lib/panel'
 import { dragRect, emptyCells, gridBox, isDrag } from '../../lib/phoneFrame'
@@ -18,6 +18,8 @@ interface Props {
   onMove: (id: string, x: number, y: number) => void
   onResize: (id: string, w: number, h: number) => void
   onRemove: (id: string) => void
+  /** A slot of a button grid was double-clicked (null: between the buttons). */
+  onEditButtons: (id: string, slot: number | null) => void
 }
 
 type DragMode = 'move' | 'resize'
@@ -31,6 +33,14 @@ interface Drag {
   start: Rect
   /** Where the widget would go; null until the press becomes a drag. */
   target: Rect | null
+}
+
+/** The first of `elements` under the pointer; the previews themselves take no events. */
+function under(elements: NodeListOf<HTMLElement>, { clientX: x, clientY: y }: MouseEvent) {
+  return [...elements].find((element) => {
+    const box = element.getBoundingClientRect()
+    return x >= box.left && x < box.right && y >= box.top && y < box.bottom
+  })
 }
 
 const sameRect = (a: Rect | null, b: Rect) =>
@@ -48,6 +58,7 @@ export default function PhoneCanvas({
   onMove,
   onResize,
   onRemove,
+  onEditButtons,
 }: Props) {
   const area = useRef<HTMLDivElement>(null)
   const [drag, setDrag] = useState<Drag | null>(null)
@@ -104,6 +115,14 @@ export default function PhoneCanvas({
     if (!sameRect(drag.target, target)) setDrag({ ...drag, target })
   }
 
+  // Heard here, not on the widget: the press captures the pointer for this area.
+  const editButtons = (e: MouseEvent<HTMLDivElement>) => {
+    const grid = under(e.currentTarget.querySelectorAll('[data-buttons]'), e)
+    if (!grid) return
+    const slot = under(grid.querySelectorAll('[data-slot]'), e)?.dataset.slot
+    onEditButtons(grid.dataset.buttons!, slot === undefined ? null : Number(slot))
+  }
+
   const release = () => {
     setDrag(null)
     if (!drag?.target) return
@@ -135,6 +154,7 @@ export default function PhoneCanvas({
         onPointerMove={follow}
         onPointerUp={release}
         onPointerCancel={() => setDrag(null)}
+        onDoubleClick={editButtons}
       >
         {emptyCells(page.widgets).map(({ x, y }) => (
           <div
@@ -152,6 +172,7 @@ export default function PhoneCanvas({
           return (
             <div
               key={widget.id}
+              data-buttons={widget.type === 'deck' ? widget.id : undefined}
               className={`group absolute ${drag?.target && drag.id === widget.id ? 'opacity-40' : ''}`}
               style={gridBox(widget)}
             >
@@ -165,6 +186,7 @@ export default function PhoneCanvas({
                 onPointerDown={(e) => press(e, widget.id, 'move')}
                 // A pointer selects on press; this is Enter and Space.
                 onClick={() => onSelect(widget.id)}
+                title={widget.type === 'deck' ? 'Double-click a button to edit it' : undefined}
                 className={`absolute inset-0 cursor-grab touch-none rounded-[16px] ${isSelected ? 'ring-2 ring-accent' : 'hover:ring-1 hover:ring-muted/50'}`}
               />
               <div

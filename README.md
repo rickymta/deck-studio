@@ -193,6 +193,9 @@ A new page starts blank or from a template:
 | Office & Call | Full-page button grid showing the button page `office`                                   |
 | Dev           | Full-page button grid showing the button page `dev`                                      |
 
+To change the buttons of a page, press **Edit buttons** above the phone or double-click a button on it: the button editor
+opens on that page and button.
+
 A new installation starts with Home, System, Planner, Office & Call and Dev. Its deck has the button pages **Office & Call**
 (everyday shortcuts, microphone and Microsoft Teams call buttons, volume) and **Dev** (terminal, VS Code shortcuts, window
 snapping, volume) next to the home page **Main**. A phone app that does not know the `page` option yet shows the home page in

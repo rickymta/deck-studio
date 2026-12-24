@@ -9,6 +9,7 @@ import DevicesSection from './components/sections/DevicesSection'
 import GeneralSection from './components/sections/GeneralSection'
 import PlannerSection from './components/sections/PlannerSection'
 import AppShell from './components/shell/AppShell'
+import type { DeckTarget } from './lib/deck'
 import type { SectionActions, SectionId } from './lib/dirty'
 import type { DevicesChanged, DeviceView } from './lib/pairing'
 import type { ServerInfo } from './lib/serverInfo'
@@ -25,6 +26,7 @@ export default function App() {
   const [section, setSection] = useState<SectionId>('pages')
   const [pagesActions, setPagesActions] = useState<SectionActions>({ dirty: false })
   const [buttonsDirty, setButtonsDirty] = useState(false)
+  const [deckTarget, setDeckTarget] = useState<DeckTarget | null>(null)
 
   const refreshDevices = useCallback(() => {
     invoke<DeviceView[]>('list_devices')
@@ -116,10 +118,17 @@ export default function App() {
         </div>
       )}
       <div hidden={section !== 'pages'}>
-        <PagesSection active={section === 'pages'} onActions={setPagesActions} />
+        <PagesSection
+          active={section === 'pages'}
+          onActions={setPagesActions}
+          onEditButtons={(target) => {
+            setDeckTarget(target)
+            setSection('buttons')
+          }}
+        />
       </div>
       <div hidden={section !== 'buttons'}>
-        <ButtonsPanel onDirtyChange={setButtonsDirty} />
+        <ButtonsPanel onDirtyChange={setButtonsDirty} target={deckTarget} />
       </div>
       <div hidden={section !== 'planner'}>
         <PlannerSection />

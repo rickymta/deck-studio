@@ -51,6 +51,8 @@ interface Props {
   spec: WidgetSpec
   notice: string | null
   deck: DeckConfig | null
+  /** Opens the buttons of a button grid in the button editor. */
+  onEditButtons: () => void
   onOptions: (patch: Record<string, unknown>) => void
   onMove: (x: number, y: number) => void
   onResize: (w: number, h: number) => void
@@ -64,6 +66,7 @@ export default function WidgetInspector({
   spec,
   notice,
   deck,
+  onEditButtons,
   onOptions,
   onMove,
   onResize,
@@ -75,6 +78,11 @@ export default function WidgetInspector({
     <Card title={spec.name} description={spec.description}>
       <div className="space-y-3">
         <OptionsForm widget={widget} deck={deck} onChange={onOptions} />
+        {widget.type === 'deck' && (
+          <Button variant="primary" onClick={onEditButtons}>
+            Edit these buttons
+          </Button>
+        )}
       </div>
       <div className="mt-4 grid grid-cols-4 gap-2">
         <NumberField

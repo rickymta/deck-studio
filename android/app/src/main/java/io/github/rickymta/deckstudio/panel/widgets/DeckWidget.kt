@@ -10,7 +10,7 @@ import io.github.rickymta.deckstudio.slides.DashTheme
 import io.github.rickymta.deckstudio.ui.DeckGridView
 import io.github.rickymta.deckstudio.ui.IconCache
 
-/** The button grid on a card. Everything about touch and drawing buttons is [DeckGridView]'s. */
+/** The button grid; a card stands in until the first layout. Everything about touch and drawing buttons is [DeckGridView]'s. */
 @SuppressLint("ViewConstructor") // only ever created by WidgetFactory
 class DeckWidget(context: Context, actions: WidgetFactory.Actions, icons: IconCache<Bitmap>) : DeckGridView(context) {
     private val card = WidgetCard(resources.displayMetrics.density)
@@ -24,8 +24,10 @@ class DeckWidget(context: Context, actions: WidgetFactory.Actions, icons: IconCa
     }
 
     override fun onDraw(canvas: Canvas) {
-        card.draw(canvas, width, height)
-        if (!hasLayout) card.label(canvas, "Button grid", DashTheme.CPU, width, height)
+        if (!hasLayout) {
+            card.draw(canvas, width, height)
+            card.label(canvas, "Button grid", DashTheme.CPU, width, height)
+        }
         super.onDraw(canvas)
     }
 }

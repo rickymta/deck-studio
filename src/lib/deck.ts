@@ -1022,6 +1022,12 @@ export function updateButtonById(
   return updateButton(d, pageId, b.slot, typeof patch === 'function' ? patch(b) : patch)
 }
 
+/** A request to open a page of the deck in the button editor, on one of its slots if given. */
+export interface DeckTarget {
+  pageId: string
+  slot: number | null
+}
+
 /** The page a button grid shows for its `page` option: the home page when empty or gone. */
 export const deckPageOf = (deck: DeckConfig, id: string) =>
   deck.pages.find((p) => p.id === id) ?? deck.pages.find((p) => p.id === deck.home)

@@ -21,6 +21,8 @@ interface Props {
   onDuplicate: () => void
   onClear: () => void
   onDelete: () => void
+  /** Opens the button editor; null when the page has no button grid. */
+  onEditButtons: (() => void) | null
 }
 
 function IconPicker({ icon, onPick }: { icon: string; onPick: (icon: string) => void }) {
@@ -86,6 +88,7 @@ export default function PageHeader({
   onDuplicate,
   onClear,
   onDelete,
+  onEditButtons,
 }: Props) {
   return (
     <Card>
@@ -118,6 +121,11 @@ export default function PageHeader({
         </div>
       </div>
       <div className="mt-3 flex flex-wrap gap-2">
+        {onEditButtons && (
+          <Button variant="primary" onClick={onEditButtons}>
+            Edit buttons
+          </Button>
+        )}
         <Button onClick={onReplace}>Replace with template…</Button>
         <Button
           onClick={onDuplicate}

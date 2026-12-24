@@ -226,7 +226,7 @@ export default function OptionsForm({
             />
           </Field>
           <p className="text-xs text-muted">
-            Edit the buttons of each page in the Buttons section.
+            Which button page this grid shows. Double-click a button on the phone to edit it.
           </p>
         </>
       )

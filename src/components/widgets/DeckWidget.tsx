@@ -17,9 +17,10 @@ export default function DeckWidget({ widget, data }: { widget: Widget; data: Pre
     )
   }
   return (
-    <WidgetCard className="p-[clamp(4px,2.5cqmin,12px)]!">
+    // No card around it: the buttons line up with the widgets of the other pages.
+    <WidgetCard bare className="px-0!">
       <div
-        className="grid min-h-0 flex-1 gap-[clamp(3px,1.8cqmin,10px)]"
+        className="grid min-h-0 flex-1 gap-2"
         style={{
           gridTemplateColumns: `repeat(${page.cols}, minmax(0, 1fr))`,
           gridTemplateRows: `repeat(${page.rows}, minmax(0, 1fr))`,
@@ -28,10 +29,10 @@ export default function DeckWidget({ widget, data }: { widget: Widget; data: Pre
         {Array.from({ length: page.rows * page.cols }, (_, slot) => {
           const button = page.buttons.find((b) => b.slot === slot)
           return (
-            <div key={slot} className="[container-type:size]">
+            <div key={slot} data-slot={slot} className="[container-type:size]">
               {button ? (
                 <div
-                  className="flex h-full flex-col items-center justify-center gap-[6cqh] overflow-hidden rounded-[min(14cqmin,16px)] px-[5cqw]"
+                  className="flex h-full flex-col items-center justify-center gap-[6cqh] overflow-hidden rounded-[min(22cqmin,20px)] px-[5cqw]"
                   style={{ backgroundColor: button.bg, color: button.fg }}
                 >
                   {/* FaceThumb has a pixel size; here the picture follows the button instead. */}
@@ -47,7 +48,7 @@ export default function DeckWidget({ widget, data }: { widget: Widget; data: Pre
                   )}
                 </div>
               ) : (
-                <div className="h-full rounded-[min(14cqmin,16px)] border border-line/70" />
+                <div className="h-full rounded-[min(22cqmin,20px)] border border-line/70" />
               )}
             </div>
           )

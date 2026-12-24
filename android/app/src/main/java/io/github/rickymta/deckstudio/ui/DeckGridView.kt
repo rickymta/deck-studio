@@ -30,7 +30,9 @@ open class DeckGridView(context: Context) : View(context), DeckHandle {
 
     private val density = resources.displayMetrics.density
     private val gap = 8f * density
-    private val radius = 12f * density
+
+    /** Like the cards of the other widgets, but less on small buttons. */
+    private var radius = 0f
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
     private val text = Paint(Paint.ANTI_ALIAS_FLAG).apply { textAlign = Paint.Align.CENTER }
     private val rect = RectF()
@@ -150,6 +152,8 @@ open class DeckGridView(context: Context) : View(context), DeckHandle {
         val l = layout
         geometry = if (l == null || width == 0 || height == 0 || l.rows <= 0 || l.cols <= 0) null
         else GridGeometry(l.rows, l.cols, width.toFloat(), height.toFloat(), gap)
+        val cell = geometry?.box(0) ?: return
+        radius = minOf(DashTheme.CARD_RADIUS_DP * density, minOf(cell.right - cell.left, cell.bottom - cell.top) * 0.22f)
     }
 
     private fun buttonAt(x: Float, y: Float): ButtonView? {
