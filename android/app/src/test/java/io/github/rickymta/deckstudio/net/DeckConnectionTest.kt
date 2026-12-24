@@ -9,6 +9,9 @@ import io.github.rickymta.deckstudio.protocol.Stats
 import io.github.rickymta.deckstudio.protocol.Challenge
 import io.github.rickymta.deckstudio.protocol.Hello
 import io.github.rickymta.deckstudio.protocol.Layout
+import io.github.rickymta.deckstudio.protocol.Media
+import io.github.rickymta.deckstudio.protocol.Panel
+import io.github.rickymta.deckstudio.protocol.Procs
 import io.github.rickymta.deckstudio.protocol.Paired
 import io.github.rickymta.deckstudio.protocol.Protocol
 import io.github.rickymta.deckstudio.protocol.Screen
@@ -79,6 +82,9 @@ class DeckConnectionTest {
         override fun onServerError(code: String, message: String) { events.add("error:$code:$message") }
         override fun onAuthRejected(code: String) { events.add("rejected:$code") }
         override fun onClosed(reason: String) { events.add("closed:$reason") }
+        override fun onPanel(m: Panel) { events.add("panel:${m.pages.size}") }
+        override fun onProcs(m: Procs) { events.add("procs:${m.byCpu[0].name}:${m.byMem[0].name}") }
+        override fun onMedia(m: Media) { events.add("media:${m.none}:${m.title}") }
         override fun onStats(m: Stats) { events.add("stats:${m.cpu.name}:${m.gpu}") }
         override fun onAgenda(m: Agenda) { events.add("agenda:${m.todos.size}") }
         override fun onState(m: io.github.rickymta.deckstudio.protocol.State) { events.add("state:${m.buttons.size}") }
@@ -220,6 +226,30 @@ class DeckConnectionTest {
         agentSocket!!.send(sealS2c(fixture("server.agenda.json")))
         assertEquals("stats:Generic CPU:null", nextEvent())
         assertEquals("agenda:3", nextEvent())
+    }
+
+    @Test fun panel_procs_and_media_reach_listener() {
+        startPaired()
+        nextAgentSaw(); nextAgentSaw()
+        assertEquals("welcome:DESKTOP-DEV", nextEvent())
+        assertEquals("layout:0", nextEvent())
+        for (name in listOf("server.panel.json", "server.procs.json", "server.media.json", "server.mediaNone.json")) {
+            agentSocket!!.send(sealS2c(fixture(name)))
+        }
+        assertEquals("panel:2", nextEvent())
+        assertEquals("procs:code.exe:chrome.exe", nextEvent())
+        assertEquals("media:false:Northern Lights", nextEvent())
+        assertEquals("media:true:", nextEvent())
+    }
+
+    @Test fun mediaCmd_and_procs_subscribe_are_encrypted_binary() {
+        startPaired()
+        nextAgentSaw(); nextAgentSaw()
+        assertEquals("welcome:DESKTOP-DEV", nextEvent())
+        assertTrue(conn!!.subscribe(stats = true, procs = true))
+        assertTrue(conn!!.mediaCmd("playPause"))
+        assertEquals(fixtureCompact("client.subscribe.json"), String(nextAgentSaw() as ByteArray))
+        assertEquals(fixtureCompact("client.mediaCmd.json"), String(nextAgentSaw() as ByteArray))
     }
 
     @Test fun cancel_subscribe_todoSet_are_encrypted_binary() {

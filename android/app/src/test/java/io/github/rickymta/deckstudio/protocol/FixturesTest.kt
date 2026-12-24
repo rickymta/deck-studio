@@ -18,7 +18,7 @@ class FixturesTest {
         val files = dir.listFiles { f -> f.name.endsWith(".json") }!!.sortedBy { it.name }
         assertTrue("crypto.vectors.json" in files.map { it.name })
         assertTrue("alerts.cases.json" in files.map { it.name })
-        assertEquals(30, files.size)
+        assertEquals(35, files.size)
         for (f in files) {
             if (f.name == "crypto.vectors.json" || f.name == "alerts.cases.json") continue // not messages; see SessionCryptoTest, AlertRulesTest
             val text = f.readText()
@@ -46,6 +46,23 @@ class FixturesTest {
                 assertEquals(path, a.content.toDouble(), b.content.toDouble(), 1e-4)
             else -> assertEquals(path, a, b)
         }
+    }
+
+    private fun server(name: String) =
+        Protocol.decodeServer(File(javaClass.classLoader!!.getResource(name)!!.toURI()).readText())
+
+    @Test fun panelDecodesPagesAndRawOptions() {
+        val m = server("server.panel.json") as Panel
+        assertEquals(listOf("home", "deck"), m.pages.map { it.id })
+        val clock = m.pages[0].widgets[0]
+        assertEquals("clock", clock.type)
+        assertEquals(JsonPrimitive(true), clock.options["seconds"])
+        val metric = m.pages[0].widgets[1]
+        assertEquals(listOf(6, 0, 3, 2), listOf(metric.x, metric.y, metric.w, metric.h))
+    }
+
+    @Test fun mediaNoneDecodes() {
+        assertEquals(Media(none = true), server("server.mediaNone.json"))
     }
 
     @Test fun statsWithNullsParses() {

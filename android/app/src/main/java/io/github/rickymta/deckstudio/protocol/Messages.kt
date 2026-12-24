@@ -12,6 +12,7 @@ import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonClassDiscriminator
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.modules.SerializersModule
 
 @Serializable
@@ -59,7 +60,7 @@ data class Ping(val t: Long) : ClientMessage
 
 @Serializable
 @SerialName("subscribe")
-data class Subscribe(val stats: Boolean) : ClientMessage
+data class Subscribe(val stats: Boolean, val procs: Boolean = false) : ClientMessage
 
 @Serializable
 @SerialName("todoSet")
@@ -83,6 +84,11 @@ data class IconGet(val hash: String) : ClientMessage
 @Serializable
 @SerialName("setLevel")
 data class SetLevel(val buttonId: String, val pageId: String? = null, val value: Int) : ClientMessage
+
+/** Presses a media key on the computer: "playPause" | "next" | "prev". */
+@Serializable
+@SerialName("mediaCmd")
+data class MediaCmd(val cmd: String) : ClientMessage
 
 /** `mode` values this build knows; anything else decodes as "tap". */
 object ButtonModeSerializer : KSerializer<String> {
@@ -300,6 +306,53 @@ data class Alerts(
     @EncodeDefault val batteryAlerts: Boolean = true,
     @EncodeDefault val batteryFirst: Int = 20,
     @EncodeDefault val batterySecond: Int = 10,
+) : ServerMessage
+
+/** One widget on the 12 x 6 grid; [options] stays raw, each widget type reads its own. */
+@OptIn(ExperimentalSerializationApi::class)
+@Serializable
+data class WidgetDef(
+    val id: String,
+    val type: String,
+    val x: Int,
+    val y: Int,
+    val w: Int,
+    val h: Int,
+    @EncodeDefault val options: JsonObject = JsonObject(emptyMap()),
+)
+
+@Serializable
+data class PanelPage(val id: String, val name: String, val widgets: List<WidgetDef>)
+
+/** The user's widget pages (enabled ones only, in order). */
+@Serializable
+@SerialName("panel")
+data class Panel(val pages: List<PanelPage>) : ServerMessage
+
+@Serializable
+data class ProcEntry(val name: String, val cpuPct: Float, val memMB: Long)
+
+@Serializable
+@SerialName("procs")
+data class Procs(val byCpu: List<ProcEntry>, val byMem: List<ProcEntry>) : ServerMessage
+
+/**
+ * What the computer is playing; [none] alone means nothing is. [at] is the agent clock (ms) when
+ * [positionMs] was read, [art] the icon hash of the cover.
+ */
+@Serializable
+@SerialName("media")
+data class Media(
+    val none: Boolean = false,
+    val app: String = "",
+    val title: String = "",
+    val artist: String = "",
+    val album: String = "",
+    val playing: Boolean = false,
+    val positionMs: Long = 0,
+    val durationMs: Long = 0,
+    val at: Long = 0,
+    val art: String? = null,
 ) : ServerMessage
 
 object Protocol {
