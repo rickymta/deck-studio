@@ -2,6 +2,23 @@
 
 Các thay đổi đáng chú ý của DeckStudio. File này do `pnpm release` cập nhật.
 
+## v0.0.5 - 2026-12-24
+
+Thay đổi từ v0.0.4.
+
+- **Hai slide nút mới**: Office & Call (phím tắt văn phòng, micro, nút gọi Microsoft Teams, âm lượng) và Dev (terminal,
+  phím tắt VS Code, xếp cửa sổ, âm lượng). Bộ slide mặc định cho máy cài mới: Home, System, Planner, Office & Call, Dev.
+- **Mỗi slide một bộ nút**: widget lưới nút chọn được trang nút để hiện. Cần cập nhật app điện thoại lên v0.0.5; bản cũ
+  hiện trang nút chính ở mọi slide.
+- **Sửa nút ngay từ slide**: trong mục Pages, bấm đúp một nút hoặc bấm Edit buttons để mở đúng nút đó.
+- **Tải app điện thoại từ máy tính**: mục Devices hiện link và mã QR theo đúng IP và cổng đang dùng; bộ cài máy tính kèm
+  sẵn APK.
+- **Thời tiết**: chọn thành phố ngay trong tuỳ chọn của widget; tìm được "Hà Nội" trên máy dùng tiếng Anh; báo rõ khi
+  không có kết quả.
+- Nút mặc định dùng bộ icon có sẵn; lưới nút thẳng mép, cùng khoảng cách với các trang khác.
+- Sửa lỗi mục Buttons không lưu được nút dùng phím ` (ví dụ terminal của VS Code).
+- Bản v0.0.4 không được đăng lên GitHub Releases; các thay đổi của nó có trong bản này.
+
 ## v0.0.4 - 2026-12-24
 
 Thay đổi từ v0.0.3.
