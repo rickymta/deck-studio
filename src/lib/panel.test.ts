@@ -6,6 +6,7 @@ import {
   duplicateWidget,
   firstFree,
   inGrid,
+  MAX_WIDGETS_PER_PAGE,
   moveWidget,
   overlaps,
   pageFromTemplate,
@@ -164,6 +165,23 @@ describe('adding and removing', () => {
     const added = addWidget(page(), specOf('worldClock'), new Set())!
     expect(added.widgets[0].id).toBe('worldclock')
     expect(added.widgets[0].type).toBe('worldClock')
+  })
+
+  it('addWidget and duplicateWidget stop at 24 widgets, though the grid has room', () => {
+    const battery = spec('battery', 2, 1, 2, 1)
+    const specs = [...SPECS, battery]
+    const widgets = Array.from({ length: 24 }, (_, i) =>
+      widget(`b${i}`, 'battery', (i % 6) * 2, Math.floor(i / 6), 2, 1),
+    )
+    const full = frozen(page(...widgets))
+    expect(firstFree(full, 2, 1)).not.toBeNull()
+    expect(MAX_WIDGETS_PER_PAGE).toBe(24)
+    expect(addWidget(full, battery, new Set())).toBeNull()
+    expect(duplicateWidget(full, 'b0', specs, new Set())).toBeNull()
+
+    const oneShort = frozen(page(...widgets.slice(1)))
+    expect(addWidget(oneShort, battery, new Set())!.widgets).toHaveLength(24)
+    expect(duplicateWidget(oneShort, 'b1', specs, new Set())!.widgets).toHaveLength(24)
   })
 
   it('removeWidget drops only that widget', () => {

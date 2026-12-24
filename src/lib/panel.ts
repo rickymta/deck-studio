@@ -2,6 +2,7 @@
 // Mirrors crates/deckstudio-core/src/panel.rs; nothing here mutates its input.
 
 export const GRID = { cols: 12, rows: 6 } as const
+export const MAX_WIDGETS_PER_PAGE = 24
 
 export type WidgetType =
   | 'clock'
@@ -149,14 +150,15 @@ export function resizeWidget(
   return place(page, id, { w, h }, specs)
 }
 
+const isFull = (page: PanelPage) => page.widgets.length >= MAX_WIDGETS_PER_PAGE
 const hasDeck = (page: PanelPage) => page.widgets.some((w) => w.type === 'deck')
 
 /** Ids allow only a-z, 0-9 and `-`, so a camel-case type is lowercased. */
 const idBase = (type: WidgetType) => type.toLowerCase()
 
-/** Null when the page has no room, or already has the one deck it may have. */
+/** Null when the page has no room or 24 widgets, or already has the one deck it may have. */
 export function addWidget(page: PanelPage, spec: WidgetSpec, taken: Set<string>): PanelPage | null {
-  if (spec.type === 'deck' && hasDeck(page)) return null
+  if (isFull(page) || (spec.type === 'deck' && hasDeck(page))) return null
   const at = firstFree(page, spec.w, spec.h)
   if (!at) return null
   const widget: Widget = {
@@ -183,7 +185,7 @@ export function duplicateWidget(
 ): PanelPage | null {
   const widget = page.widgets.find((w) => w.id === id)
   const spec = specs.find((s) => s.type === widget?.type)
-  if (!widget || !spec || widget.type === 'deck') return null
+  if (!widget || !spec || widget.type === 'deck' || isFull(page)) return null
   const at = firstFree(page, widget.w, widget.h)
   if (!at) return null
   const copy: Widget = {
