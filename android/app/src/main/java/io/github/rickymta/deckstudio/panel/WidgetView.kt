@@ -35,6 +35,21 @@ abstract class WidgetView(context: Context, val def: WidgetDef, val data: PanelD
     /** [text] cut to what fits as this widget's label; call in [arrange]. */
     protected fun fitLabel(text: String): String = card.fitLabel(text, width, height)
 
+    /** [text] cut to [room] as a label for [labelAt]; call in [arrange]. */
+    protected fun fitLabel(text: String, room: Float): String = card.fitLabel(text, width, height, room)
+
+    /** A label from [fitLabel] elsewhere than at the top left, its line starting at [top]. */
+    protected fun labelAt(c: Canvas, fitted: String, color: Int, x: Float, top: Float, align: Paint.Align = Paint.Align.LEFT) =
+        card.labelAt(c, fitted, color, x, top, width, height, align)
+
+    protected fun labelWidth(fitted: String): Float = card.labelWidth(fitted, width, height)
+
+    /** Height of a label's line. */
+    protected val labelLine: Float get() = card.labelLine(width, height)
+
+    /** Keeps what is drawn next inside the card, up to the canvas' restore. */
+    protected fun clipCard(c: Canvas) = card.clip(c, width, height)
+
     /** Space between the card's edge and its content. */
     protected val pad: Float get() = card.pad(width, height)
 
@@ -96,10 +111,9 @@ abstract class WidgetView(context: Context, val def: WidgetDef, val data: PanelD
     }
 
     /** A big light number with its small muted units, from [x], centred on [cy]; shrinks to [maxW]. */
-    protected fun bigValue(c: Canvas, parts: List<WidgetText.Part>, x: Float, cy: Float, sizePx: Float, maxW: Float) {
+    protected fun bigValue(c: Canvas, parts: List<WidgetText.Part>, x: Float, cy: Float, sizePx: Float, maxW: Float, color: Int = DashTheme.TEXT) {
         val full = size(sizePx)
-        var total = 0f
-        for (i in parts.indices) total += partWidth(parts[i], full, last = i == parts.lastIndex)
+        val total = valueWidth(parts, sizePx)
         val size = if (total > maxW && total > 0f) full * maxW / total else full
         val y = baseline(cy, size)
         var at = x
@@ -108,10 +122,18 @@ abstract class WidgetView(context: Context, val def: WidgetDef, val data: PanelD
             if (p.unit) {
                 text(c, p.text, at + u(size) * UNIT_BEFORE, y, size * UNIT_SIZE, DashTheme.MUTED)
             } else {
-                text(c, p.text, at, y, size, DashTheme.TEXT, light = true)
+                text(c, p.text, at, y, size, color, light = true)
             }
             at += partWidth(p, size, last = false)
         }
+    }
+
+    /** How wide [bigValue] draws [parts] at its full size. */
+    protected fun valueWidth(parts: List<WidgetText.Part>, sizePx: Float): Float {
+        val size = size(sizePx)
+        var total = 0f
+        for (i in parts.indices) total += partWidth(parts[i], size, last = i == parts.lastIndex)
+        return total
     }
 
     private fun partWidth(p: WidgetText.Part, size: Float, last: Boolean): Float = when {

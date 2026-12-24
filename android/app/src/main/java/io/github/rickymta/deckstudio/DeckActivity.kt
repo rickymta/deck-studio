@@ -82,8 +82,13 @@ class DeckActivity : Activity() {
     private val icons: IconCache<Bitmap> by lazy {
         IconCache.forApp(applicationContext, ICON_CAP_PX) { hash -> conn?.iconGet(hash) }
             .also {
-                // Any thread; the list of grids belongs to the main one.
-                it.onLoaded = { _ -> runOnUiThread { factory.deckViews.forEach(View::invalidate) } }
+                // Any thread; the list of grids and the data belong to the main one.
+                it.onLoaded = { _ ->
+                    runOnUiThread {
+                        factory.deckViews.forEach(View::invalidate)
+                        data.changed(PanelData.Kind.MEDIA) // it may be the cover
+                    }
+                }
             }
     }
     private lateinit var pager: SlidePager

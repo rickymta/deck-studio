@@ -56,6 +56,12 @@ class StatsBuffer(private val capacity: Int = 720) {
         return List(points.size - from) { points[from + it] }
     }
 
+    /** The points of the last [spanMs], counted from the newest one. */
+    fun within(spanMs: Long): List<StatsPoint> {
+        val from = (points.lastOrNull() ?: return emptyList()).t - spanMs
+        return points.filter { it.t >= from }
+    }
+
     private fun countFor(minutes: Int): Int =
         (minutes.toLong() * 60_000L / intervalMs).toInt().coerceIn(0, points.size)
 

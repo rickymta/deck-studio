@@ -22,8 +22,23 @@ class FormatTest {
 
     @Test fun rateUnits() {
         assertEquals("999 B/s", Format.rate(999))
-        assertEquals("640 KB/s", Format.rate(655_360))
-        assertEquals("3.7 MB/s", Format.rate(3_880_000))
+        assertEquals("850 B/s", Format.rate(850))
+        assertEquals("251 KB/s", Format.rate(251_000))
+        assertEquals("5.7 MB/s", Format.rate(5_700_000))
+        assertEquals("1.25 GB/s", Format.rate(1_250_000_000))
+    }
+
+    @Test fun rateNeverShowsAFullNextUnit() {
+        assertEquals("1 KB/s", Format.rate(1000))
+        assertEquals("999 KB/s", Format.rate(999_499))
+        assertEquals("1.0 MB/s", Format.rate(999_600))
+        assertEquals("1.00 GB/s", Format.rate(999_960_000))
+    }
+
+    @Test fun percentIsWhole() {
+        assertEquals("24%", Format.percent(23.5f))
+        assertEquals("0%", Format.percent(0f))
+        assertEquals("—", Format.percent(null))
     }
 
     @Test fun mbUsesGbFromOneGibibyte() {
@@ -48,5 +63,6 @@ class FormatTest {
     @Test fun gbPair() {
         assertEquals("720 GB / 4 TB", Format.gb(720, 4096))
         assertEquals("100 / 500 GB", Format.gb(100, 500))
+        assertEquals("1.2 TB / 3.6 TB", Format.gb(1240, 3726))
     }
 }

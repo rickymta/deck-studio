@@ -143,8 +143,11 @@ abstract class DashView(context: Context) : View(context) {
         paint.strokeCap = Paint.Cap.BUTT
     }
 
-    /** Line chart (optionally with a soft area) of [s] in the box; NaN breaks the line. */
-    protected fun spark(c: Canvas, s: FloatArray, l: Float, t: Float, r: Float, b: Float, color: Int, lo: Float, hi: Float, fill: Boolean, strokeDp: Float = 1.5f) {
+    /**
+     * Line chart (optionally with a soft area) of [s] in the box; NaN breaks the line. The points
+     * are evenly spaced unless [xs] places them, 0 at the left edge and 1 at the right.
+     */
+    protected fun spark(c: Canvas, s: FloatArray, l: Float, t: Float, r: Float, b: Float, color: Int, lo: Float, hi: Float, fill: Boolean, strokeDp: Float = 1.5f, xs: FloatArray? = null) {
         val n = s.size
         if (n < 2 || hi <= lo) return
         paint.strokeWidth = max(1f, u(strokeDp))
@@ -155,7 +158,7 @@ abstract class DashView(context: Context) : View(context) {
         for (i in 0..n) {
             val ok = i < n && !s[i].isNaN()
             if (ok) {
-                val x = l + (r - l) * i / (n - 1)
+                val x = l + (r - l) * (if (xs != null) xs[i] else i / (n - 1f))
                 val y = b - (b - t) * ((s[i] - lo) / (hi - lo)).coerceIn(0f, 1f)
                 if (segStart < 0) {
                     segStart = i; firstX = x

@@ -89,4 +89,12 @@ class StatsBufferTest {
         assertEquals(0, b.lastMinutes(0).size)
         assertEquals(0, b.series(-1) { it.cpuLoadPct }.size)
     }
+
+    @Test fun withinGoesByTimeFromTheNewestPoint() {
+        val b = StatsBuffer()
+        assertTrue(b.within(60_000).isEmpty())
+        for (t in listOf(0L, 40_000L, 94_000L, 100_000L)) b.add(pt(t))
+        assertEquals(listOf(40_000L, 94_000L, 100_000L), b.within(60_000).map { it.t })
+        assertEquals(4, b.within(3_600_000).size)
+    }
 }

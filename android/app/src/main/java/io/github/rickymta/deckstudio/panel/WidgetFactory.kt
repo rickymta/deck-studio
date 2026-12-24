@@ -5,11 +5,16 @@ import android.graphics.Bitmap
 import android.view.View
 import io.github.rickymta.deckstudio.panel.widgets.BatteryWidget
 import io.github.rickymta.deckstudio.panel.widgets.CalendarWidget
+import io.github.rickymta.deckstudio.panel.widgets.ChartWidget
 import io.github.rickymta.deckstudio.panel.widgets.ClockWidget
 import io.github.rickymta.deckstudio.panel.widgets.CountdownWidget
 import io.github.rickymta.deckstudio.panel.widgets.DeckWidget
+import io.github.rickymta.deckstudio.panel.widgets.MediaWidget
+import io.github.rickymta.deckstudio.panel.widgets.MemoryWidget
+import io.github.rickymta.deckstudio.panel.widgets.MetricWidget
 import io.github.rickymta.deckstudio.panel.widgets.NoteWidget
 import io.github.rickymta.deckstudio.panel.widgets.PlaceholderWidget
+import io.github.rickymta.deckstudio.panel.widgets.ProcessesWidget
 import io.github.rickymta.deckstudio.panel.widgets.TodoWidget
 import io.github.rickymta.deckstudio.panel.widgets.WeatherWidget
 import io.github.rickymta.deckstudio.panel.widgets.WorldClockWidget
@@ -47,6 +52,11 @@ class WidgetFactory(val data: PanelData, val actions: Actions, val icons: IconCa
         "todo" -> TodoWidget(context, def, data, actions)
         "note" -> NoteWidget(context, def, data)
         "battery" -> BatteryWidget(context, def, data)
+        "metric" -> MetricWidget(context, def, data)
+        "chart" -> ChartWidget(context, def, data)
+        "memory" -> MemoryWidget(context, def, data)
+        "processes" -> ProcessesWidget(context, def, data)
+        "media" -> MediaWidget(context, def, data, actions, icons)
         "deck" -> DeckWidget(context, actions, icons).also(decks::add)
         else -> PlaceholderWidget(context, def, data)
     }
