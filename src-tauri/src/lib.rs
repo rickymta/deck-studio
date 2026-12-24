@@ -19,6 +19,8 @@ use deckstudio_core::live::LiveHub;
 use deckstudio_core::obs::{ObsClient, keep_watched_in_sync, watched_from};
 use deckstudio_core::obs_settings::{ObsSettings, ObsSettingsStore, SecretStore};
 use deckstudio_core::pairing::PairingManager;
+use deckstudio_core::panel::panel_from_slides;
+use deckstudio_core::panel_store::PanelStore;
 use deckstudio_core::runner::{BrightnessControl, ProcessRunner, SystemBrightness, SystemPower};
 use deckstudio_core::server::{AgentState, bind, serve};
 use deckstudio_core::timers::{SystemClock, Timers};
@@ -196,6 +198,13 @@ fn start_server(port: u16, app_handle: &tauri::AppHandle) -> Result<Started, Str
         DeckStore::load_or_create(config_dir.join("deck.json"))
             .map_err(|e| deck_cmd::deck_load_message(&e))?,
     );
+    // Same for panel.json; the first run builds its pages from the stored slides.
+    let panel = Arc::new(
+        PanelStore::load_or_create(config_dir.join("panel.json"), || {
+            panel_from_slides(&dashboard.slides())
+        })
+        .map_err(|e| panel_load_message(&e))?,
+    );
     let icons = Arc::new(IconStore::open(config_dir.join("icons")).map_err(|e| e.to_string())?);
     let sound_store =
         Arc::new(SoundStore::open(config_dir.join("sounds")).map_err(|e| e.to_string())?);
@@ -282,6 +291,7 @@ fn start_server(port: u16, app_handle: &tauri::AppHandle) -> Result<Started, Str
         Arc::new(devices),
         Arc::new(PairingManager::new()),
         Arc::new(dashboard),
+        panel,
         name.clone(),
         env!("CARGO_PKG_VERSION").to_string(),
     )
@@ -315,6 +325,17 @@ fn start_server(port: u16, app_handle: &tauri::AppHandle) -> Result<Started, Str
         },
         advertiser,
     })
+}
+
+/// The message shown in the UI when `panel.json` cannot be opened.
+fn panel_load_message(e: &StoreError) -> String {
+    match e {
+        StoreError::Corrupt { path, reason } => format!(
+            "panel.json is corrupt: {reason} — fix or delete the file at {}",
+            path.display()
+        ),
+        other => other.to_string(),
+    }
 }
 
 /// The message shown in the UI when `obs.json` cannot be opened.
@@ -602,5 +623,31 @@ mod window_size_tests {
     fn never_below_the_minimum() {
         assert_eq!(default_window_size(800.0, 600.0, 1.0), (720.0, 480.0));
         assert_eq!(default_window_size(1000.0, 500.0, 0.0), (800.0, 480.0));
+    }
+}
+
+#[cfg(test)]
+mod panel_load_tests {
+    use super::*;
+
+    #[test]
+    fn corrupt_panel_file_is_reported_and_left_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("panel.json");
+        std::fs::write(&path, b"{ not json").unwrap();
+        let err = PanelStore::load_or_create(path.clone(), || panic!("must not be recreated"))
+            .err()
+            .unwrap();
+        let StoreError::Corrupt { reason, .. } = &err else {
+            panic!("expected a corrupt file, got {err:?}");
+        };
+        assert_eq!(
+            panel_load_message(&err),
+            format!(
+                "panel.json is corrupt: {reason} — fix or delete the file at {}",
+                path.display()
+            )
+        );
+        assert_eq!(std::fs::read(&path).unwrap(), b"{ not json");
     }
 }

@@ -31,7 +31,36 @@ fn every_fixture_round_trips() {
         assert_eq!(again, original, "{name}");
         seen += 1;
     }
-    assert_eq!(seen, 28);
+    assert_eq!(seen, 29);
+}
+
+#[test]
+fn panel_fixture_holds_the_documented_pages() {
+    use deckstudio_core::panel::{MetricSource, WidgetKind};
+    let path =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../protocol/fixtures/server.panel.json");
+    let ServerMessage::Panel(panel) =
+        serde_json::from_str(&fs::read_to_string(path).unwrap()).unwrap()
+    else {
+        panic!("server.panel.json is not a `panel` message");
+    };
+    let [home, deck] = panel.pages.as_slice() else {
+        panic!("expected two pages, got {:?}", panel.pages);
+    };
+    assert_eq!((home.id.as_str(), deck.id.as_str()), ("home", "deck"));
+    assert!(matches!(home.widgets[0].kind, WidgetKind::Clock { .. }));
+    let net = &home.widgets[1];
+    assert_eq!((net.x, net.y, net.w, net.h), (6, 0, 3, 2));
+    assert_eq!(
+        net.kind,
+        WidgetKind::Metric {
+            source: MetricSource::Net,
+            chart: true
+        }
+    );
+    let grid = &deck.widgets[0];
+    assert_eq!((grid.x, grid.y, grid.w, grid.h), (0, 0, 12, 6));
+    assert_eq!(grid.kind, WidgetKind::Deck {});
 }
 
 #[test]

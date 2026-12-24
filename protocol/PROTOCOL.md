@@ -47,7 +47,8 @@ Sizes:
 | phone → agent | `setLevel` | `buttonId`, `pageId?`, `value` (0–100) | Slider position while dragging and on release. `101`–`255` is clamped to 100; a `value` outside `u8` → `error badMessage`; a stale `pageId` is ignored; a button that is not a slider → `badMessage`, an unknown one → `unknownButton`. The phone sends at most 20 per second plus the final value on release; the agent coalesces queued `setLevel` for the same button (encrypted phase only) |
 | phone → agent | `iconGet` | `hash` | Ask for the PNG of a face `hash` (encrypted phase only; at most 4 in flight) |
 | agent → phone | `icon` | `hash`, `png` (base64url) | Answer to `iconGet`; an unknown hash gets `error badMessage` and the connection stays open |
-| agent → phone | `slides` | `order[]` of `details`, `deck`, `agenda` (enabled slides only, in order; a phone ignores ids it does not know, e.g. the retired `overview`) | After `layout`; whenever the user changes it |
+| agent → phone | `slides` | `order[]` of `details`, `deck`, `agenda` (enabled slides only, in order; a phone ignores ids it does not know, e.g. the retired `overview`) | After `layout`; whenever the user changes it. Legacy: still sent, ignored by apps that understand `panel` |
+| agent → phone | `panel` | `pages[]` of `{id, name, widgets[]}` (enabled pages only, in order; widget shape below) | Right after `slides`; whenever the user saves the pages. Older phones ignore the unknown type |
 | agent → phone | `stats` | a `StatsSnapshot` (fields flattened next to `type`) | Every 1 s, only to sessions with `subscribe stats=true` |
 | agent → phone | `statsHistory` | `intervalMs`, `points[]` (≤ 720 `StatsPoint`) | Once, when a session switches to `subscribe stats=true` |
 | agent → phone | `weather` | `place {name,country}`, `current {tempC,code,windKmh,isDay}`, `daily[5] {date,code,maxC,minC}`, `updatedAt` (ms) | After `layout` if data exists; on every successful refresh |
@@ -65,6 +66,26 @@ Each entry of `layout.buttons` has `id`, `slot`, `label`, `bg`, `fg` (colors as 
 - Images are 128×128 PNG, at most 64 KB, and only ever travel inside the encrypted channel.
 - `pageId` on `press`/`release`/`cancel` is optional. If it differs from the page the session is on, the agent ignores the message (no action, no error). Absent means "current page".
 - On a folder page, slot 0 holds the agent-added Back button (id `__back`). `cancel` is ignored for a button that isn't pressed.
+
+Each entry of `panel.pages[].widgets` is `{"id","type","x","y","w","h","options"}`:
+
+- Pages are a grid of 12 columns × 6 rows. `x`, `y` (0-based, from the top left), `w` and `h` are in grid cells; widgets never overlap or leave the grid.
+- Page and widget `id`s match `[a-z0-9-]{1,32}` and are unique across the panel. There are 1–16 pages with at most 24 widgets each, and at most one `deck` widget per page.
+- `options` is always an object holding every option of the type:
+
+| `type` | `options` |
+|---|---|
+| `clock` | `seconds`, `date`, `status`, `hour12` (bools) |
+| `worldClock` | `zones[]` of `{label, tz}` (at most 4; `tz` is an IANA name) |
+| `countdown` | `title`, `target` (`"YYYY-MM-DDTHH:MM"`, or empty when not set) |
+| `calendar` | `weekStart` (`"mon"` \| `"sun"`) |
+| `weather` | `forecast` (bool) |
+| `todo` | `showDone` (bool) |
+| `note` | `title`, `text` |
+| `metric` | `source` (`"cpu"` \| `"gpu"` \| `"ram"` \| `"net"` \| `"cpuTemp"` \| `"gpuTemp"`), `chart` (bool) |
+| `chart` | `source` (`"cpu"` \| `"gpu"` \| `"net"`) |
+| `processes` | `sort` (`"cpu"` \| `"memory"`) |
+| `battery`, `memory`, `media`, `deck` | none (`{}`) |
 
 ## Pairing QR
 

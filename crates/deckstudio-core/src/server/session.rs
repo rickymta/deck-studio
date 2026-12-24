@@ -39,6 +39,7 @@ pub(super) async fn session_loop<I, O>(
     // (at worst twice) and never missed.
     let mut dash = state.dashboard.subscribe();
     let mut deck_events = state.deck.subscribe();
+    let mut panel_events = state.panel.subscribe();
     state.dispatcher.sync_page(session);
     let welcome = ServerMessage::Welcome {
         agent_name: state.agent_name.clone(),
@@ -60,10 +61,12 @@ pub(super) async fn session_loop<I, O>(
     {
         return;
     }
-    // Order after the layout: slides, weather (if known), agenda, alerts. Nothing is pushed before
-    // `welcome`: this loop is the only sender and it starts here.
+    // Order after the layout: slides, panel, weather (if known), agenda, alerts. Nothing is
+    // pushed before `welcome`: this loop is the only sender and it starts here.
     mailbox.take_weather();
-    if !send_encrypted(state, &mut channel.tx, outgoing, &slides_message(state)).await {
+    if !send_encrypted(state, &mut channel.tx, outgoing, &slides_message(state)).await
+        || !send_encrypted(state, &mut channel.tx, outgoing, &panel_message(state)).await
+    {
         return;
     }
     if let Some(w) = state.latest_weather()
@@ -82,6 +85,7 @@ pub(super) async fn session_loop<I, O>(
     tokio::pin!(idle);
     let mut dash_open = true;
     let mut deck_open = true;
+    let mut panel_open = true;
     let mut flight: Option<Flight> = None;
     let mut queue: VecDeque<Queued> = VecDeque::new();
     // A deck change that arrived while the session state was away with an action.
@@ -196,6 +200,16 @@ pub(super) async fn session_loop<I, O>(
                     out.push(layout_message(state, session, &mut shown));
                 }
                 Err(broadcast::error::RecvError::Closed) => deck_open = false,
+            },
+            ev = panel_events.recv(), if panel_open => match ev {
+                Ok(()) => out.push(panel_message(state)),
+                Err(broadcast::error::RecvError::Lagged(_)) => {
+                    // The current panel covers the missed events and the ones still queued:
+                    // skip those (before reading the panel) and send it once.
+                    panel_events = panel_events.resubscribe();
+                    out.push(panel_message(state));
+                }
+                Err(broadcast::error::RecvError::Closed) => panel_open = false,
             },
             changed = live_rx.changed(), if live_open && !live_pending => match changed {
                 Ok(()) => {
@@ -470,6 +484,10 @@ fn slides_message(state: &AgentState) -> ServerMessage {
     ServerMessage::Slides {
         order: state.dashboard.enabled_order(),
     }
+}
+
+fn panel_message(state: &AgentState) -> ServerMessage {
+    ServerMessage::Panel(state.panel.get().to_message())
 }
 
 fn agenda_message(state: &AgentState) -> ServerMessage {

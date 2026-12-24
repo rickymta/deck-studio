@@ -8,7 +8,7 @@ use serde_json::{Map, Value};
 use thiserror::Error;
 
 use crate::dashboard::{SlideSetting, is_valid_date, is_valid_hhmm};
-use crate::protocol::SlideId;
+use crate::protocol::{PanelMessage, PanelPageView, SlideId};
 
 pub const GRID_COLS: u8 = 12;
 pub const GRID_ROWS: u8 = 6;
@@ -582,6 +582,22 @@ pub enum PanelError {
 }
 
 impl PanelConfig {
+    /// What a phone is sent: the enabled pages only, in file order.
+    pub fn to_message(&self) -> PanelMessage {
+        PanelMessage {
+            pages: self
+                .pages
+                .iter()
+                .filter(|page| page.enabled)
+                .map(|page| PanelPageView {
+                    id: page.id.clone(),
+                    name: page.name.clone(),
+                    widgets: page.widgets.clone(),
+                })
+                .collect(),
+        }
+    }
+
     pub fn validate(&self) -> Result<(), PanelError> {
         if self.version != PANEL_VERSION {
             return Err(PanelError::BadVersion(self.version));

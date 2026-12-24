@@ -106,6 +106,8 @@ pub enum ServerMessage {
     Slides {
         order: Vec<SlideId>,
     },
+    /// The widget pages to show; replaces `slides` for apps that know it.
+    Panel(PanelMessage),
     Stats(StatsSnapshot),
     StatsHistory {
         interval_ms: u64,
@@ -134,6 +136,21 @@ pub enum ServerMessage {
         code: ErrorCode,
         message: String,
     },
+}
+
+/// The enabled widget pages, in display order.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PanelMessage {
+    pub pages: Vec<PanelPageView>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PanelPageView {
+    pub id: String,
+    pub name: String,
+    pub widgets: Vec<crate::panel::Widget>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

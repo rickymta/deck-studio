@@ -13,9 +13,12 @@ use deckstudio_core::icon_store::IconStore;
 use deckstudio_core::input::{InputBackend, InputError, InputEvent, RecordingBackend};
 use deckstudio_core::keys::Key;
 use deckstudio_core::pairing::PairingManager;
+use deckstudio_core::panel::{PanelConfig, page_from_template, panel_from_slides};
+use deckstudio_core::panel_store::PanelStore;
 use deckstudio_core::protocol::{
-    AlertSettings, ClientMessage, CpuStats, ErrorCode, NetStats, RamStats, ServerMessage, SlideId,
-    StatsPoint, StatsSnapshot, WeatherDay, WeatherMessage, WeatherNow, WeatherPlace,
+    AlertSettings, ClientMessage, CpuStats, ErrorCode, NetStats, PanelMessage, RamStats,
+    ServerMessage, SlideId, StatsPoint, StatsSnapshot, WeatherDay, WeatherMessage, WeatherNow,
+    WeatherPlace,
 };
 use deckstudio_core::server::{AgentEvent, AgentState, BindError, bind, router, serve};
 use deckstudio_sound::SoundPlayer;
@@ -77,6 +80,8 @@ async fn start_rig(
 ) -> Harness {
     let icons_dir = tempfile::tempdir().unwrap();
     let icons = Arc::new(IconStore::open(icons_dir.path().join("icons")).unwrap());
+    let dashboard = DashboardStore::in_memory();
+    let panel = PanelStore::in_memory(panel_from_slides(&dashboard.slides()));
     let state = AgentState::new(
         rig.deck.clone(),
         icons,
@@ -89,7 +94,8 @@ async fn start_rig(
         rig.audio.clone(),
         devices,
         Arc::new(PairingManager::new()),
-        Arc::new(DashboardStore::in_memory()),
+        Arc::new(dashboard),
+        Arc::new(panel),
         "TEST-PC".into(),
         "0.0.0-test".into(),
     )
@@ -1102,12 +1108,32 @@ fn weather(temp: f32) -> WeatherMessage {
     }
 }
 
+async fn recv_panel(s: &mut Session) -> PanelMessage {
+    match s.recv().await {
+        ServerMessage::Panel(panel) => panel,
+        other => panic!("expected panel, got {other:?}"),
+    }
+}
+
+fn page_ids(panel: &PanelMessage) -> Vec<&str> {
+    panel.pages.iter().map(|p| p.id.as_str()).collect()
+}
+
+/// The stored panel plus a page made from the `music` template.
+fn with_music_page(h: &Harness) -> PanelConfig {
+    let mut panel = h.state.panel().get();
+    panel
+        .pages
+        .push(page_from_template("music", &Default::default()).unwrap());
+    panel
+}
+
 async fn subscribe(s: &mut Session, on: bool) {
     s.send(&ClientMessage::Subscribe { stats: on }).await;
 }
 
 #[tokio::test]
-async fn after_layout_session_gets_slides_weather_agenda_alerts() {
+async fn panel_follows_slides_on_login() {
     let h = start().await;
     let todo = h
         .state
@@ -1126,6 +1152,9 @@ async fn after_layout_session_gets_slides_weather_agenda_alerts() {
             order: vec![SlideId::Details, SlideId::Deck, SlideId::Agenda]
         }
     );
+    let panel = recv_panel(&mut s).await;
+    assert_eq!(page_ids(&panel), ["home", "system", "deck", "planner"]);
+    assert_eq!(panel, h.state.panel().get().to_message());
     assert_eq!(s.recv().await, ServerMessage::Weather(weather(21.0)));
     assert_eq!(s.recv().await, ServerMessage::Agenda { todos: vec![todo] });
     assert_eq!(
@@ -1329,6 +1358,38 @@ async fn slides_change_is_pushed() {
             order: vec![SlideId::Details, SlideId::Agenda]
         }
     );
+}
+
+#[tokio::test]
+async fn saving_the_panel_pushes_it_to_live_sessions() {
+    let h = start().await;
+    let (_a, mut a) = h.login("dev1").await;
+    let (_b, mut b) = h.login("dev2").await;
+    let mut panel = with_music_page(&h);
+    panel.pages[1].enabled = false; // system
+    let music = panel.pages[4].clone();
+    h.state.panel().save(panel).unwrap();
+    for s in [&mut a, &mut b] {
+        let got = recv_panel(s).await;
+        assert_eq!(page_ids(&got), ["home", "deck", "planner", "music"]);
+        assert_eq!(got.pages[3].name, music.name);
+        assert_eq!(got.pages[3].widgets, music.widgets);
+        s.expect_silence(QUIET).await;
+    }
+}
+
+#[tokio::test]
+async fn a_session_that_missed_panel_events_gets_the_latest_panel_once() {
+    let h = start().await;
+    let (_p, mut s) = h.login("dev1").await;
+    // No await between the saves: the session cannot run and its event queue overflows.
+    let mut panel = h.state.panel().get();
+    for n in 0..100 {
+        panel.pages[0].name = format!("Home {n}");
+        h.state.panel().save(panel.clone()).unwrap();
+    }
+    assert_eq!(recv_panel(&mut s).await.pages[0].name, "Home 99");
+    s.expect_silence(QUIET).await;
 }
 
 #[tokio::test]

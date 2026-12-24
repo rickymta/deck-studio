@@ -140,12 +140,15 @@ impl Session {
         (self.recv().await, self.recv().await)
     }
 
-    /// Reads what follows `layout` on a fresh session with no weather yet: `slides`, `agenda`,
-    /// `alerts`.
-    pub async fn read_slides_agenda_alerts(
-        &mut self,
-    ) -> (ServerMessage, ServerMessage, ServerMessage) {
-        (self.recv().await, self.recv().await, self.recv().await)
+    /// Reads what follows `layout` on a fresh session with no weather yet: `slides`, `panel`,
+    /// `agenda`, `alerts`.
+    pub async fn read_slides_panel_agenda_alerts(&mut self) -> [ServerMessage; 4] {
+        [
+            self.recv().await,
+            self.recv().await,
+            self.recv().await,
+            self.recv().await,
+        ]
     }
 
     /// Next message within `wait`, or `None` if nothing arrives (panics if the socket closes).
@@ -232,8 +235,9 @@ impl Phone {
             "{welcome:?}"
         );
         assert!(matches!(layout, ServerMessage::Layout(_)), "{layout:?}");
-        let (slides, agenda, alerts) = session.read_slides_agenda_alerts().await;
+        let [slides, panel, agenda, alerts] = session.read_slides_panel_agenda_alerts().await;
         assert!(matches!(slides, ServerMessage::Slides { .. }), "{slides:?}");
+        assert!(matches!(panel, ServerMessage::Panel(_)), "{panel:?}");
         assert!(matches!(agenda, ServerMessage::Agenda { .. }), "{agenda:?}");
         assert!(matches!(alerts, ServerMessage::Alerts(_)), "{alerts:?}");
         session

@@ -45,6 +45,7 @@ use crate::input::InputBackend;
 use crate::live::LiveHub;
 use crate::netfilter::is_lan_peer;
 use crate::pairing::PairingManager;
+use crate::panel_store::PanelStore;
 use crate::protocol::{ClientMessage, ErrorCode, PROTOCOL_VERSION, ServerMessage, WeatherMessage};
 use crate::push::Mailbox;
 
@@ -97,6 +98,7 @@ pub struct AgentState {
     devices: Arc<DeviceStore>,
     pairing: Arc<PairingManager>,
     dashboard: Arc<DashboardStore>,
+    panel: Arc<PanelStore>,
     history: Arc<Mutex<History>>,
     weather: Arc<Mutex<Option<WeatherMessage>>>,
     agent_name: String,
@@ -124,6 +126,7 @@ impl AgentState {
         devices: Arc<DeviceStore>,
         pairing: Arc<PairingManager>,
         dashboard: Arc<DashboardStore>,
+        panel: Arc<PanelStore>,
         agent_name: String,
         agent_version: String,
     ) -> Self {
@@ -144,6 +147,7 @@ impl AgentState {
             devices,
             pairing,
             dashboard,
+            panel,
             history: Arc::new(Mutex::new(History::new())),
             weather: Arc::new(Mutex::new(None)),
             agent_name,
@@ -200,6 +204,10 @@ impl AgentState {
 
     pub fn dashboard(&self) -> &Arc<DashboardStore> {
         &self.dashboard
+    }
+
+    pub fn panel(&self) -> &Arc<PanelStore> {
+        &self.panel
     }
 
     pub fn hub(&self) -> &Arc<LiveHub> {
