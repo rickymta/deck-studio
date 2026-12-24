@@ -46,7 +46,10 @@ use crate::live::LiveHub;
 use crate::netfilter::is_lan_peer;
 use crate::pairing::PairingManager;
 use crate::panel_store::PanelStore;
-use crate::protocol::{ClientMessage, ErrorCode, PROTOCOL_VERSION, ServerMessage, WeatherMessage};
+use crate::protocol::{
+    ClientMessage, ErrorCode, MediaMessage, PROTOCOL_VERSION, ServerMessage, StatsSnapshot,
+    WeatherMessage,
+};
 use crate::push::Mailbox;
 
 mod publish;
@@ -101,6 +104,12 @@ pub struct AgentState {
     panel: Arc<PanelStore>,
     history: Arc<Mutex<History>>,
     weather: Arc<Mutex<Option<WeatherMessage>>>,
+    media: Arc<Mutex<Option<MediaMessage>>>,
+    latest_stats: Arc<Mutex<Option<StatsSnapshot>>>,
+    /// Newest battery report of any phone: (pct, charging).
+    battery: Arc<Mutex<Option<(u8, bool)>>>,
+    /// When (ms) the desktop page editor last called `touch_preview`.
+    preview_touched: Arc<Mutex<Option<u64>>>,
     agent_name: String,
     agent_version: String,
     hello_timeout: Duration,
@@ -150,6 +159,10 @@ impl AgentState {
             panel,
             history: Arc::new(Mutex::new(History::new())),
             weather: Arc::new(Mutex::new(None)),
+            media: Arc::new(Mutex::new(None)),
+            latest_stats: Arc::new(Mutex::new(None)),
+            battery: Arc::new(Mutex::new(None)),
+            preview_touched: Arc::new(Mutex::new(None)),
             agent_name,
             agent_version,
             hello_timeout: DEFAULT_HELLO_TIMEOUT,

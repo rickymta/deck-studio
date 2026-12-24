@@ -1,0 +1,3 @@
+{"type":"procs",
+ "byCpu":[{"name":"code.exe","cpuPct":12.5,"memMB":1840},{"name":"chrome.exe","cpuPct":8.25,"memMB":2310}],
+ "byMem":[{"name":"chrome.exe","cpuPct":8.25,"memMB":2310},{"name":"code.exe","cpuPct":12.5,"memMB":1840}]}

@@ -22,7 +22,7 @@ use crate::push::Mailbox;
 pub(super) async fn session_loop<I, O>(
     state: &AgentState,
     cancel: &CancellationToken,
-    mailbox: &Mailbox,
+    mailbox: &Arc<Mailbox>,
     device_id: &str,
     session: &mut DeviceSession,
     channel: &mut Channel,
@@ -61,11 +61,17 @@ pub(super) async fn session_loop<I, O>(
     {
         return;
     }
-    // Order after the layout: slides, panel, weather (if known), agenda, alerts. Nothing is
-    // pushed before `welcome`: this loop is the only sender and it starts here.
+    // Order after the layout: slides, panel, media and weather (if known), agenda, alerts.
+    // Nothing is pushed before `welcome`: this loop is the only sender and it starts here.
+    mailbox.take_media();
     mailbox.take_weather();
     if !send_encrypted(state, &mut channel.tx, outgoing, &slides_message(state)).await
         || !send_encrypted(state, &mut channel.tx, outgoing, &panel_message(state)).await
+    {
+        return;
+    }
+    if let Some(m) = state.latest_media()
+        && !send_encrypted(state, &mut channel.tx, outgoing, &ServerMessage::Media(m)).await
     {
         return;
     }
@@ -165,6 +171,12 @@ pub(super) async fn session_loop<I, O>(
                 }
             }
             () = mailbox.notified() => {
+                if mailbox.take_media_failed() {
+                    out.push(error(ErrorCode::BadMessage, MEDIA_FAILED_TEXT));
+                }
+                if mailbox.take_media() {
+                    out.extend(state.latest_media().map(ServerMessage::Media));
+                }
                 if mailbox.take_weather() {
                     out.push(match state.latest_weather() {
                         Some(w) => ServerMessage::Weather(w),
@@ -174,6 +186,7 @@ pub(super) async fn session_loop<I, O>(
                 if let Some(s) = mailbox.take_stats() {
                     out.push(ServerMessage::Stats(s));
                 }
+                out.extend(mailbox.take_procs().map(ServerMessage::Procs));
             }
             done = async { flight.as_mut().expect("guarded").await }, if flight.is_some() => {
                 flight = None;
@@ -271,6 +284,7 @@ pub(super) async fn session_loop<I, O>(
 }
 
 const COMMAND_FAILED_TEXT: &str = "The action failed on the computer";
+const MEDIA_FAILED_TEXT: &str = "Media keys are not supported on this computer";
 
 /// At most one `state` per session in this time (a burst of changes becomes one message).
 const STATE_MIN_GAP: Duration = Duration::from_millis(50);
@@ -443,7 +457,7 @@ fn finish_input(
             // The detail (paths, user names) stays on the computer.
             tracing::warn!("button action failed: {e}");
             let text = match e {
-                DispatchError::Media(_) => "Media keys are not supported on this computer",
+                DispatchError::Media(_) => MEDIA_FAILED_TEXT,
                 DispatchError::Sound(_) => "Sound could not play",
                 _ => COMMAND_FAILED_TEXT,
             };
@@ -502,7 +516,7 @@ fn alerts_message(state: &AgentState) -> ServerMessage {
 
 fn handle_message(
     state: &AgentState,
-    mailbox: &Mailbox,
+    mailbox: &Arc<Mailbox>,
     device_id: &str,
     msg: ClientMessage,
 ) -> Option<ServerMessage> {
@@ -523,18 +537,28 @@ fn handle_message(
             },
             None => error(ErrorCode::BadMessage, "unknown icon"),
         }),
-        ClientMessage::Subscribe { stats } => {
+        ClientMessage::Subscribe { stats, procs } => {
+            mailbox.set_procs(procs);
             // The history goes out once, on the off -> on edge, before any `stats`
             // (this loop is the only sender and sends the reply first).
             let was = mailbox.set_subscribed(stats);
             (stats && !was).then(|| ServerMessage::StatsHistory {
                 interval_ms: HISTORY_INTERVAL_MS,
-                points: state
-                    .history
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner)
-                    .points(),
+                points: state.history_points(),
             })
+        }
+        ClientMessage::MediaCmd { cmd } => {
+            // Fire and forget: pressing a key may block, and nothing waits for it. A failure
+            // comes back through the mailbox.
+            let dispatcher = state.dispatcher.clone();
+            let mailbox = mailbox.clone();
+            tokio::task::spawn_blocking(move || {
+                if let Err(e) = dispatcher.media_cmd(cmd) {
+                    tracing::warn!("media command failed: {e}");
+                    mailbox.post_media_failed();
+                }
+            });
+            None
         }
         // Success is announced by the `Agenda` event, to every session including this one.
         ClientMessage::TodoSet { id, done } => match state.dashboard.set_done(&id, done) {
@@ -552,6 +576,7 @@ fn handle_message(
             if pct > 100 {
                 return Some(error(ErrorCode::BadMessage, "battery percent out of range"));
             }
+            state.set_last_battery(pct, charging);
             state.emit(AgentEvent::Battery {
                 device_id: device_id.to_owned(),
                 pct,

@@ -325,3 +325,36 @@ fn get_rejects_non_hash_names() {
     assert!(store.get("../deck").is_none());
     assert!(store.get("").is_none());
 }
+
+#[test]
+fn transient_icons_are_served_and_capped_at_4() {
+    let (d, store) = open();
+    let png = |n: u32| encode(&gradient(20 + n, 20), ImageFormat::Png);
+    let hashes: Vec<String> = (0..4).map(|n| store.put_transient(png(n))).collect();
+    for (n, hash) in (0..).zip(&hashes) {
+        assert_eq!(store.get(hash).unwrap(), png(n), "entry {n}");
+    }
+    // Putting a kept image again adds nothing: it only becomes the newest.
+    assert_eq!(store.put_transient(png(0)), hashes[0]);
+    assert!(hashes.iter().all(|h| store.get(h).is_some()));
+    // A fifth image drops the oldest one, which is now image 1.
+    let fifth = store.put_transient(png(4));
+    assert_eq!(store.get(&fifth).unwrap(), png(4));
+    assert!(store.get(&hashes[1]).is_none());
+    for i in [0, 2, 3] {
+        assert!(store.get(&hashes[i]).is_some(), "entry {i}");
+    }
+    // Memory only.
+    let files = std::fs::read_dir(d.path().join("icons")).unwrap().count();
+    assert_eq!(files, 0);
+}
+
+#[test]
+fn transient_hash_matches_import() {
+    let (_d, store) = open();
+    let hash = store
+        .import(&encode(&gradient(50, 50), ImageFormat::Png))
+        .unwrap();
+    let stored = store.get(&hash).unwrap();
+    assert_eq!(store.put_transient(stored), hash);
+}

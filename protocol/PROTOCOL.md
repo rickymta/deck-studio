@@ -35,7 +35,8 @@ Sizes:
 | phone → agent | `press` | `buttonId`, `pageId?` | Finger down on a button |
 | phone → agent | `release` | `buttonId`, `pageId?` | Finger up on the same button that was pressed |
 | phone → agent | `cancel` | `buttonId`, `pageId?` | The finger on that button turned out to be a swipe: drop that press (encrypted phase only) |
-| phone → agent | `subscribe` | `stats` (bool) | Start/stop `stats` pushes for this session (encrypted phase only) |
+| phone → agent | `subscribe` | `stats` (bool), `procs` (bool, absent means `false`) | Start/stop `stats` and `procs` pushes for this session; every `subscribe` sets both (encrypted phase only) |
+| phone → agent | `mediaCmd` | `cmd` = `"playPause"` \| `"next"` \| `"prev"` | Press that media key on the computer, whether or not something is playing. No answer on success; a computer without media keys (macOS) → `error badMessage`, connection stays (encrypted phase only) |
 | phone → agent | `todoSet` | `id`, `done` | Mark a to-do done/undone (encrypted phase only) |
 | phone → agent | `battery` | `pct` (0–100), `charging` | After `welcome`; whenever `pct` or `charging` changes; `pct > 100` → `error badMessage`, connection stays (encrypted phase only) |
 | phone → agent | `ping` | `t` | Latency probe |
@@ -51,6 +52,8 @@ Sizes:
 | agent → phone | `panel` | `pages[]` of `{id, name, widgets[]}` (enabled pages only, in order; widget shape below) | Right after `slides`; whenever the user saves the pages. Older phones ignore the unknown type |
 | agent → phone | `stats` | a `StatsSnapshot` (fields flattened next to `type`) | Every 1 s, only to sessions with `subscribe stats=true` |
 | agent → phone | `statsHistory` | `intervalMs`, `points[]` (≤ 720 `StatsPoint`) | Once, when a session switches to `subscribe stats=true` |
+| agent → phone | `procs` | `byCpu[]` and `byMem[]` (≤ 10 each) of `{name, cpuPct, memMB}`, highest CPU / memory first | Every 2 s, only to sessions with `subscribe procs=true` |
+| agent → phone | `media` | `app`, `title`, `artist`, `album`, `playing`, `positionMs`, `durationMs`, `at` (ms, agent clock when `positionMs` was read), `art` (hash or `null`) — or only `none: true` when nothing is playing | After `panel` if known; whenever it changes. Older phones ignore the unknown type |
 | agent → phone | `weather` | `place {name,country}`, `current {tempC,code,windKmh,isDay}`, `daily[5] {date,code,maxC,minC}`, `updatedAt` (ms) | After `layout` if data exists; on every successful refresh |
 | agent → phone | `weatherClear` | — | The weather place was cleared or changed; forget the cached weather (a new `weather` follows if there is one). Older phones ignore the unknown type |
 | agent → phone | `agenda` | `todos[]` (each `id`, `title`, `note`, `due`, optional `dueTime` `"HH:MM"` — only with `due`, `done`, `order`) | After `layout`; whenever the list changes |
@@ -63,7 +66,7 @@ Each entry of `layout.buttons` has `id`, `slot`, `label`, `bg`, `fg` (colors as 
 - `face` is `{"kind":"none"}`, `{"kind":"image","hash":"<16 hex>"}` (fetch the PNG with `iconGet`; built-in icons are sent as `image` too) or `{"kind":"glyph","text":"<1–4 graphemes>"}`. A phone that doesn't know the face yet shows the glyph or the label meanwhile.
 - `on` (default `false`) is the live state of a two-state button (it shows the "on" look); `unavailable` (default `false`) means the backend behind the button is offline (OBS not connected, no audio device) and the phone draws it dimmed. A dimmed non-slider button still sends `press`/`release`: the agent decides what happens. An unavailable slider never opens.
 - `level` (0–100) is only present on `slider` buttons (the position of the bar).
-- Images are 128×128 PNG, at most 64 KB, and only ever travel inside the encrypted channel.
+- Images are 128×128 PNG, at most 64 KB, and only ever travel inside the encrypted channel. The cover behind `media.art` is also fetched with `iconGet`, but is a square PNG of at most 160 px that the agent keeps in memory for a short time only: an old hash may get `error badMessage`.
 - `pageId` on `press`/`release`/`cancel` is optional. If it differs from the page the session is on, the agent ignores the message (no action, no error). Absent means "current page".
 - On a folder page, slot 0 holds the agent-added Back button (id `__back`). `cancel` is ignored for a button that isn't pressed.
 
