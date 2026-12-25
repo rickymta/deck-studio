@@ -26,6 +26,7 @@ mod windows {
     use std::time::{Duration, Instant};
 
     use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
+    use deckstudio_microphone::hurry;
     use deckstudio_plugin::{
         Frame, HostMessage, PROTOCOL, PluginMessage, read_frame, write_data, write_message,
     };
@@ -61,16 +62,20 @@ mod windows {
         println!("recording {rate} Hz, {channels} channels");
         let recorded = Recorded::default();
         let to = recorded.clone();
+        let mut urgent = false;
         let stream = device
             .build_input_stream(
                 config.into(),
                 move |block: &[f32], info: &cpal::InputCallbackInfo| {
+                    if !std::mem::replace(&mut urgent, true) {
+                        hurry();
+                    }
                     let stamp = info.timestamp();
                     let age = stamp.callback.duration_since(stamp.capture);
                     let left = block.iter().step_by(channels).copied().collect();
                     to.lock().unwrap().push((Instant::now() - age, left));
                 },
-                |e| println!("recording: {e}"),
+                |e| println!("the recording itself has a gap: {e}"),
                 None,
             )
             .ok()?;
@@ -141,6 +146,7 @@ mod windows {
             json!({"type":"format","codec":"pcm16","sampleRate":48000,"channels":1,"frameMs":10});
         write_data(&mut to, 1, format!("\0{format}").as_bytes()).unwrap();
 
+        hurry();
         let start = Instant::now();
         // By its own clock the phone records a frame every 10 ms, and sends it when it is full.
         let real = |time: f64| start + Duration::from_secs_f64(time / (1.0 + ppm / 1e6));
