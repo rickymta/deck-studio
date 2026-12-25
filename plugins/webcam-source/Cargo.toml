@@ -1,0 +1,35 @@
+[package]
+name = "deckstudio-webcam-source"
+description = "The camera Windows shows for the DeckStudio webcam plugin: a media source for MFCreateVirtualCamera"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+
+[lib]
+# The DLL for Windows; the plugin uses `link` from the Rust library.
+crate-type = ["cdylib", "rlib"]
+
+# COM needs `unsafe`: only the modules in `src/com` opt in.
+[lints.rust]
+unsafe_code = "deny"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }
+
+[target.'cfg(windows)'.dependencies]
+windows = { workspace = true, features = [
+    "Win32_Foundation",
+    "Win32_Media_KernelStreaming",
+    "Win32_Media_MediaFoundation",
+    "Win32_Storage_FileSystem",
+    "Win32_System_Com",
+    "Win32_System_Com_StructuredStorage",
+    "Win32_System_IO",
+    "Win32_System_Variant",
+] }
+windows-core = "0.101"
+
+[build-dependencies]
+static_vcruntime = "3"

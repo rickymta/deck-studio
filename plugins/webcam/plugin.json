@@ -1,0 +1,8 @@
+{
+  "id": "webcam",
+  "name": "Webcam",
+  "version": "0.0.5",
+  "protocol": 1,
+  "program": "deckstudio-webcam.exe",
+  "setup": true
+}
