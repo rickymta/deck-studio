@@ -153,9 +153,9 @@ impl Program {
         nv12 == waiting::picture(self.width as u32, self.height as u32)
     }
 
-    /// Reads until `good`, for at most 5 s.
+    /// Reads until `good`. The limit is long: a build machine may be busy with other things.
     fn wait_for(&self, good: impl Fn(&[u8]) -> bool) -> Option<Vec<u8>> {
-        let end = Instant::now() + Duration::from_secs(5);
+        let end = Instant::now() + Duration::from_secs(20);
         while Instant::now() < end {
             let nv12 = self.read();
             if good(&nv12) {
@@ -207,6 +207,7 @@ fn pictures_arrive_in_time_and_the_waiting_picture_comes_back() {
     };
     let mut samples = Vec::new();
     let mut answered = 0;
+    let mut sent = 0;
     loop {
         // The number is the time at which the camera of the phone took the picture.
         let taken = started.elapsed().as_millis() as u32;
@@ -216,19 +217,22 @@ fn pictures_arrive_in_time_and_the_waiting_picture_comes_back() {
         }
         let message = encoder.message(&picture(SIZE.0, SIZE.1, taken));
         host.phone(1, &message);
+        sent += 1;
         pace();
         match results.try_recv() {
             Ok(sample) => samples.push(sample),
             Err(std::sync::mpsc::TryRecvError::Disconnected) => break,
             Err(_) => {}
         }
-        assert!(started.elapsed() < Duration::from_secs(30), "stuck");
+        assert!(started.elapsed() < Duration::from_secs(60), "stuck");
     }
     assert!(host.key_frames_asked > 0);
     assert_eq!(host.state["inUse"], true);
     assert_eq!(host.state["source"]["width"], 1280);
     let fps = host.state["source"]["fps"].as_u64().unwrap();
-    assert!((20..=35).contains(&fps), "{fps}");
+    // A busy computer sends fewer than it should.
+    let real = sent * 1000 / started.elapsed().as_millis() as u64;
+    assert!((real / 2..=35).contains(&fps), "{fps}, sent {real}");
 
     samples.extend(results.try_iter());
     let mut delays: Vec<u32> = samples

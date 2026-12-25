@@ -40,7 +40,7 @@ mod example {
         let (seconds, width, height) = (get(0, 10), get(1, 1280), get(2, 720));
         start_media_foundation()?;
         let Some(camera) = find()? else {
-            println!("no camera with DeckStudio in its name");
+            println!("DeckStudio Webcam is not there");
             return Ok(());
         };
         let first = MF_SOURCE_READER_FIRST_VIDEO_STREAM.0 as u32;
@@ -141,8 +141,10 @@ mod example {
                 )?;
                 let text = name.to_string().unwrap_or_default();
                 CoTaskMemFree(Some(name.as_ptr().cast()));
-                println!("camera: {text}");
-                if text.contains("DeckStudio") {
+
+                // Never another one: opening it would turn the user's own camera on.
+                if text.starts_with("DeckStudio Webcam") {
+                    println!("camera: {text}");
                     found = Some(device);
                 }
             }
