@@ -13,6 +13,7 @@ use crate::protocol::{AUDIO_FRAME, ClientMessage, ErrorCode, ServerMessage};
 use crate::speaker::{End, FRAME_MS, JoinError, ListenerKind, Next, write_pcm};
 
 const UNSUPPORTED_TEXT: &str = "This computer cannot send its sound yet (Windows only)";
+const OFF_TEXT: &str = "Phone audio is turned off in DeckStudio on the computer";
 
 /// Runs one speaker session to completion: the handshake of `/ws`, then sound.
 pub async fn run_audio_session<I, O>(state: &AgentState, mut incoming: I, mut outgoing: O)
@@ -20,11 +21,20 @@ where
     I: Stream<Item = Incoming> + Unpin,
     O: Sink<Outgoing> + Unpin,
 {
-    if let Some(auth) = handshake(state, &mut incoming, &mut outgoing).await {
+    if let Some(auth) = handshake(state, true, &mut incoming, &mut outgoing).await {
         speak(state, auth, &mut incoming, &mut outgoing).await;
     }
-    // Read on until the phone has answered: dropping a socket with unread pings resets it, and a
-    // `speakerStop` still on its way would be lost.
+    // A `speakerStop` may still be on its way.
+    say_goodbye(incoming, outgoing).await;
+}
+
+/// Closes and reads on until the phone has answered: dropping a socket with unread messages resets
+/// it, and what was sent last would be lost.
+pub(super) async fn say_goodbye<I, O>(mut incoming: I, mut outgoing: O)
+where
+    I: Stream<Item = Incoming> + Unpin,
+    O: Sink<Outgoing> + Unpin,
+{
     let goodbye = async {
         if outgoing.close().await.is_ok() {
             while let Some(Incoming::Binary(_) | Incoming::Text(_)) = incoming.next().await {}
@@ -69,8 +79,10 @@ where
     }
     let (hub, mut listener) = match joined {
         Ok(joined) => joined,
-        Err(JoinError::Unsupported) => {
-            let e = error(ErrorCode::Unavailable, UNSUPPORTED_TEXT);
+        Err(e @ (JoinError::Unsupported | JoinError::Off)) => {
+            let off = e == JoinError::Off;
+            let text = if off { OFF_TEXT } else { UNSUPPORTED_TEXT };
+            let e = error(ErrorCode::Unavailable, text);
             send_encrypted(state, &mut channel.tx, outgoing, &e).await;
             return;
         }

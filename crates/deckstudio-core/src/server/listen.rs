@@ -68,7 +68,9 @@ pub(super) async fn socket(
 }
 
 fn enabled(state: &AgentState) -> Option<&Arc<SpeakerHub>> {
-    state.speaker().filter(|hub| hub.browser_key().is_some())
+    state
+        .speaker()
+        .filter(|hub| hub.is_on() && hub.browser_key().is_some())
 }
 
 fn is_key(hub: &SpeakerHub, given: &str) -> bool {
@@ -106,7 +108,9 @@ async fn listen(mut ws: WebSocket, peer: SocketAddr, state: AgentState, hub: Arc
     let mut listener = match joined {
         Ok(listener) => listener,
         Err(JoinError::Full) => return close(&mut ws, CLOSE_FULL).await,
-        Err(JoinError::Unsupported | JoinError::Closed | JoinError::SentAway) => return,
+        Err(JoinError::Unsupported | JoinError::Closed | JoinError::Off | JoinError::SentAway) => {
+            return;
+        }
     };
     // Checked again after joining: a change of the link before that found nobody to end.
     if !is_key(&hub, &key) {

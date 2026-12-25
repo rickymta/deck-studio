@@ -29,6 +29,9 @@ pub const MEDIA: &str = "media";
 pub const WEATHER: &str = "weather";
 pub const PLANNER: &str = "planner";
 
+/// The plugins that are parts of the app.
+pub const BUILT_IN: [&str; 6] = [PHONE_AUDIO, OBS, HARDWARE, MEDIA, WEATHER, PLANNER];
+
 struct Known {
     id: &'static str,
     name: &'static str,

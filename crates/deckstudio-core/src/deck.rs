@@ -1,6 +1,6 @@
 //! Deck model: multi-page, folder-aware button configuration (`deck.json`).
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::OnceLock;
 
 use serde::{Deserialize, Serialize};
@@ -8,6 +8,7 @@ use thiserror::Error;
 
 use crate::keys::parse_chord;
 use crate::live::{LiveSnapshot, live_view};
+use crate::plugins;
 use crate::presets::{Preset, SystemResolver, presets_where};
 use crate::protocol::{
     ButtonMode, ButtonState, ButtonView, FaceView, LayoutMessage, ServerMessage,
@@ -502,7 +503,28 @@ fn back_button() -> &'static ButtonDef {
     })
 }
 
+impl ActionDef {
+    /// Id of the plugin it belongs to; phones do not get its buttons while that is off.
+    pub fn plugin(&self) -> Option<&'static str> {
+        match self {
+            Self::Obs { .. } => Some(plugins::OBS),
+            Self::Monitor { .. } => Some(plugins::HARDWARE),
+            _ => None,
+        }
+    }
+}
+
 impl DeckConfig {
+    /// A copy without the buttons of the plugins in `off`.
+    pub fn without(&self, off: &BTreeSet<&'static str>) -> Self {
+        let mut deck = self.clone();
+        for page in &mut deck.pages {
+            page.buttons
+                .retain(|b| !b.action.plugin().is_some_and(|p| off.contains(p)));
+        }
+        deck
+    }
+
     pub fn page(&self, id: &str) -> Option<&PageConfig> {
         self.pages.iter().find(|p| p.id == id)
     }

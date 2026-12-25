@@ -17,12 +17,17 @@
 //!   broadcast itself and re-reads current state on every event (a lagged receiver just
 //!   resends both), so they cannot be lost either.
 
+use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
+use serde_json::Value;
 use tokio::sync::Notify;
 
 use crate::protocol::{ProcsMessage, StatsSnapshot};
+
+/// Most plugin messages kept for a phone that does not read; then the oldest are lost.
+const MAX_PLUGIN_MESSAGES: usize = 64;
 
 /// A push the phone can switch on and off; keeps only the newest unsent value.
 struct Slot<T> {
@@ -84,6 +89,8 @@ pub(crate) struct Mailbox {
     media: AtomicBool,
     media_failed: AtomicBool,
     speaker_start: AtomicBool,
+    /// From plugins: (plugin, data), oldest first.
+    plugin_messages: Mutex<VecDeque<(String, Value)>>,
     notify: Notify,
 }
 
@@ -136,6 +143,22 @@ impl Mailbox {
         self.notify.notify_one();
     }
 
+    pub(crate) fn post_plugin_message(&self, plugin: &str, data: Value) {
+        let mut waiting = self.plugin_messages();
+        if waiting.len() == MAX_PLUGIN_MESSAGES {
+            waiting.pop_front();
+        }
+        waiting.push_back((plugin.to_owned(), data));
+        drop(waiting);
+        self.notify.notify_one();
+    }
+
+    fn plugin_messages(&self) -> MutexGuard<'_, VecDeque<(String, Value)>> {
+        self.plugin_messages
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
     pub(crate) fn post_weather(&self) {
         self.weather.store(true, Ordering::SeqCst);
         self.notify.notify_one();
@@ -159,6 +182,10 @@ impl Mailbox {
 
     pub(crate) fn take_speaker_start(&self) -> bool {
         self.speaker_start.swap(false, Ordering::SeqCst)
+    }
+
+    pub(crate) fn take_plugin_messages(&self) -> VecDeque<(String, Value)> {
+        std::mem::take(&mut *self.plugin_messages())
     }
 
     pub(crate) fn take_weather(&self) -> bool {

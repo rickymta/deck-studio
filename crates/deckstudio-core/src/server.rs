@@ -8,7 +8,7 @@
 //! uses plain JSON text frames; from `welcome` on every message is an AES-256-GCM binary
 //! frame. In the encrypted phase anything unexpected closes the session silently.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -18,7 +18,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use axum::Router;
 use axum::extract::rejection::ExtensionRejection;
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
-use axum::extract::{ConnectInfo, Request, State};
+use axum::extract::{self, ConnectInfo, Request, State};
 use axum::http::{StatusCode, header};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
@@ -48,6 +48,7 @@ use crate::live::LiveHub;
 use crate::netfilter::is_lan_peer;
 use crate::pairing::PairingManager;
 use crate::panel_store::PanelStore;
+use crate::plugins::{self, BUILT_IN, Plugins};
 use crate::protocol::{
     ClientMessage, ErrorCode, MediaMessage, PROTOCOL_VERSION, ServerMessage, StatsSnapshot,
     WeatherMessage,
@@ -57,12 +58,14 @@ use crate::speaker::SpeakerHub;
 
 mod audio;
 mod listen;
+mod plugin;
 mod publish;
 mod session;
 mod tab;
 
 pub use audio::run_audio_session;
 pub use listen::LISTEN_PATH;
+pub use plugin::run_plugin_session;
 pub use tab::TAB_PATH;
 
 const DEFAULT_HELLO_TIMEOUT: Duration = Duration::from_secs(5);
@@ -70,6 +73,8 @@ const DEFAULT_HELLO_TIMEOUT: Duration = Duration::from_secs(5);
 const DEFAULT_IDLE_TIMEOUT: Duration = Duration::from_secs(6);
 /// Largest WebSocket message accepted from a peer; real messages are far smaller.
 const MAX_INCOMING_BYTES: usize = 16 * 1024;
+/// The same for `/plugin/<id>`: one picture of a camera, with room to spare.
+const MAX_PLUGIN_BYTES: usize = 2 * 1024 * 1024;
 const MAX_DEVICE_ID_LEN: usize = 128;
 const EVENT_CAPACITY: usize = 64;
 
@@ -126,6 +131,8 @@ pub struct AgentState {
     apk: Option<Arc<Path>>,
     /// Sends the computer's sound to phones and browsers.
     speaker: Option<Arc<SpeakerHub>>,
+    /// Without them everything built in is on and phones hear nothing about plugins.
+    plugins: Option<Arc<Plugins>>,
     hello_timeout: Duration,
     idle_timeout: Duration,
     connected: Arc<AtomicUsize>,
@@ -181,6 +188,7 @@ impl AgentState {
             agent_version,
             apk: None,
             speaker: None,
+            plugins: None,
             hello_timeout: DEFAULT_HELLO_TIMEOUT,
             idle_timeout: DEFAULT_IDLE_TIMEOUT,
             connected: Arc::new(AtomicUsize::new(0)),
@@ -223,6 +231,54 @@ impl AgentState {
 
     pub fn speaker(&self) -> Option<&Arc<SpeakerHub>> {
         self.speaker.as_ref()
+    }
+
+    /// Lets the user turn parts off, and phones talk to the plugins. After [`Self::with_speaker`].
+    #[must_use]
+    pub fn with_plugins(mut self, plugins: Arc<Plugins>) -> Self {
+        let sessions = self.sessions.clone();
+        plugins.on_tell(move |plugin, device_id, data| {
+            let registry = sessions
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            for session in registry.by_device.get(device_id).into_iter().flatten() {
+                session.1.mailbox.post_plugin_message(plugin, data.clone());
+            }
+        });
+        self.plugins = Some(plugins);
+        self.apply_plugins();
+        self
+    }
+
+    pub fn plugins(&self) -> Option<&Arc<Plugins>> {
+        self.plugins.as_ref()
+    }
+
+    /// Whether this plugin does its work.
+    pub fn plugin_on(&self, id: &str) -> bool {
+        self.plugins.as_ref().is_none_or(|p| p.is_on(id))
+    }
+
+    /// [`Plugins::enable`], and what follows from it for phones (blocking).
+    ///
+    /// # Errors
+    /// A sentence for the user.
+    pub fn enable_plugin(&self, id: &str, on: bool) -> Result<(), String> {
+        let plugins = self.plugins.as_ref().ok_or("There are no plugins")?;
+        let result = plugins.enable(id, on);
+        self.apply_plugins();
+        result
+    }
+
+    /// Takes away from phones what belongs to a plugin that is off, or gives it back.
+    fn apply_plugins(&self) {
+        let off = BUILT_IN.into_iter().filter(|id| !self.plugin_on(id));
+        let off: BTreeSet<&'static str> = off.collect();
+        self.deck.set_off(&off);
+        self.panel.set_off(&off);
+        if let Some(hub) = self.speaker() {
+            hub.set_on(!off.contains(plugins::PHONE_AUDIO));
+        }
     }
 
     /// How long each handshake step may wait for the phone's message. Default 5 s.
@@ -366,6 +422,9 @@ impl AgentState {
         if let Some(hub) = self.speaker() {
             hub.drop_device(device_id);
         }
+        if let Some(plugins) = &self.plugins {
+            plugins.drop_device(device_id);
+        }
         let tokens: Vec<CancellationToken> = self
             .registry()
             .by_device
@@ -403,6 +462,7 @@ pub fn router(state: AgentState) -> Router {
     Router::new()
         .route("/ws", get(ws_handler))
         .route("/audio", get(audio_handler))
+        .route("/plugin/{id}", get(plugin_handler))
         .route(LISTEN_PATH, get(listen::page))
         .route("/listen/ws", get(listen::socket))
         .route(TAB_PATH, get(tab::page))
@@ -498,6 +558,20 @@ async fn audio_handler(ws: WebSocketUpgrade, State(state): State<AgentState>) ->
         })
 }
 
+async fn plugin_handler(
+    ws: WebSocketUpgrade,
+    extract::Path(id): extract::Path<String>,
+    State(state): State<AgentState>,
+) -> Response {
+    ws.max_message_size(MAX_PLUGIN_BYTES)
+        .max_frame_size(MAX_PLUGIN_BYTES)
+        .on_upgrade(move |socket| async move {
+            let (incoming, outgoing) = frames(socket);
+            futures_util::pin_mut!(incoming, outgoing);
+            run_plugin_session(&state, &id, incoming, outgoing).await;
+        })
+}
+
 /// The socket as the transport-neutral frames the sessions work on.
 fn frames(
     socket: WebSocket,
@@ -547,7 +621,7 @@ where
     I: Stream<Item = Incoming> + Unpin,
     O: Sink<Outgoing> + Unpin,
 {
-    if let Some(auth) = handshake(state, &mut incoming, &mut outgoing).await {
+    if let Some(auth) = handshake(state, true, &mut incoming, &mut outgoing).await {
         encrypted_phase(state, auth, &mut incoming, &mut outgoing).await;
     }
     let _ = outgoing.close().await;
@@ -675,9 +749,11 @@ struct Hello {
     nonce_c: String,
 }
 
-/// `pair`/`hello` → `challenge` → `auth`. `Some` only when the phone proved it holds the token.
+/// `pair` (where `pairing` allows it) or `hello` → `challenge` → `auth`. `Some` only when the phone
+/// proved it holds the token.
 async fn handshake<I, O>(
     state: &AgentState,
+    pairing: bool,
     incoming: &mut I,
     outgoing: &mut O,
 ) -> Option<Authenticated>
@@ -693,7 +769,7 @@ where
             device_name,
             nonce,
             proof,
-        }) => {
+        }) if pairing => {
             if !pair(state, outgoing, &device_id, &device_name, &nonce, &proof).await {
                 return None;
             }

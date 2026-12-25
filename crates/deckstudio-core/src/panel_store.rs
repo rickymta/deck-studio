@@ -1,6 +1,7 @@
 //! Persistent store for the widget pages (`panel.json`): validated, atomic
 //! writes and a change notification for live sessions.
 
+use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::sync::{Mutex, MutexGuard};
 
@@ -24,6 +25,8 @@ pub enum PanelSaveError {
 pub struct PanelStore {
     path: Option<PathBuf>,
     inner: Mutex<PanelConfig>,
+    /// Built-in plugins that are off.
+    off: Mutex<BTreeSet<&'static str>>,
     events: broadcast::Sender<()>,
 }
 
@@ -65,6 +68,7 @@ impl PanelStore {
         Self {
             path,
             inner: Mutex::new(panel),
+            off: Mutex::default(),
             events: broadcast::channel(EVENT_CAPACITY).0,
         }
     }
@@ -73,8 +77,31 @@ impl PanelStore {
         self.inner.lock().unwrap_or_else(|p| p.into_inner())
     }
 
+    /// What the user made.
     pub fn get(&self) -> PanelConfig {
         self.lock().clone()
+    }
+
+    /// What phones may use of it: nothing that belongs to a plugin that is off.
+    pub fn visible(&self) -> PanelConfig {
+        self.lock().without(&self.off())
+    }
+
+    fn off(&self) -> MutexGuard<'_, BTreeSet<&'static str>> {
+        self.off.lock().unwrap_or_else(|p| p.into_inner())
+    }
+
+    /// Sets the plugins that are off; tells subscribers if that is a change. Nothing is written.
+    pub fn set_off(&self, off: &BTreeSet<&'static str>) {
+        let changed = {
+            let mut now = self.off();
+            let changed = *now != *off;
+            now.clone_from(off);
+            changed
+        };
+        if changed {
+            let _ = self.events.send(()); // no receivers is fine
+        }
     }
 
     /// Validates, writes atomically, swaps in, then notifies subscribers.
@@ -95,9 +122,9 @@ impl PanelStore {
         self.events.subscribe()
     }
 
-    /// True when an enabled page holds a widget of wire type `type_name`.
+    /// True when an enabled page holds a widget of wire type `type_name` that phones get.
     pub fn uses(&self, type_name: &str) -> bool {
-        self.lock()
+        self.visible()
             .pages
             .iter()
             .filter(|page| page.enabled)

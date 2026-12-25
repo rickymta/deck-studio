@@ -1,7 +1,7 @@
 //! The encrypted session loop: input, replies and server pushes, one writer per session.
 
 use futures_util::{Sink, Stream, StreamExt};
-use tokio::sync::broadcast;
+use tokio::sync::{broadcast, watch};
 use tokio_util::sync::CancellationToken;
 
 use std::collections::VecDeque;
@@ -15,6 +15,7 @@ use crate::deck::Face;
 use crate::dispatcher::{DeviceSession, DispatchError, Dispatcher, Nav};
 use crate::history::HISTORY_INTERVAL_MS;
 use crate::live::LiveSnapshot;
+use crate::plugins::PLANNER;
 use crate::protocol::{ClientMessage, ErrorCode, ServerMessage};
 use crate::push::Mailbox;
 
@@ -40,6 +41,8 @@ pub(super) async fn session_loop<I, O>(
     let mut dash = state.dashboard.subscribe();
     let mut deck_events = state.deck.subscribe();
     let mut panel_events = state.panel.subscribe();
+    let mut plugin_ids = state.plugins.as_ref().map(|p| p.ids());
+    let mut planner_on = state.plugin_on(PLANNER);
     state.dispatcher.sync_page(session);
     let welcome = ServerMessage::Welcome {
         agent_name: state.agent_name.clone(),
@@ -56,9 +59,17 @@ pub(super) async fn session_loop<I, O>(
     // The live state the phone has been shown (by the layout or the last `state`).
     let mut shown = LiveSnapshot::default();
     let layout = layout_message(state, session, &mut shown);
-    if !send_encrypted(state, &mut channel.tx, outgoing, &welcome).await
-        || !send_encrypted(state, &mut channel.tx, outgoing, &layout).await
-    {
+    if !send_encrypted(state, &mut channel.tx, outgoing, &welcome).await {
+        return;
+    }
+    if let Some(ids) = &mut plugin_ids {
+        let ids = ids.borrow_and_update().clone();
+        let message = ServerMessage::Plugins { ids };
+        if !send_encrypted(state, &mut channel.tx, outgoing, &message).await {
+            return;
+        }
+    }
+    if !send_encrypted(state, &mut channel.tx, outgoing, &layout).await {
         return;
     }
     // Order after the layout: slides, panel, media and weather (if known), agenda, alerts.
@@ -178,6 +189,9 @@ pub(super) async fn session_loop<I, O>(
                 if mailbox.take_speaker_start() {
                     out.push(ServerMessage::SpeakerStart {});
                 }
+                for (plugin, data) in mailbox.take_plugin_messages() {
+                    out.push(ServerMessage::PluginMessage { plugin, data });
+                }
                 if mailbox.take_media() {
                     out.extend(media_message(state));
                 }
@@ -218,6 +232,15 @@ pub(super) async fn session_loop<I, O>(
                 }
                 Err(broadcast::error::RecvError::Closed) => deck_open = false,
             },
+            ids = next_ids(&mut plugin_ids) => {
+                let planner = ids.iter().any(|id| id == PLANNER);
+                out.push(ServerMessage::Plugins { ids });
+                // The deck and the pages have their own events.
+                if std::mem::replace(&mut planner_on, planner) != planner {
+                    out.push(agenda_message(state));
+                    out.push(alerts_message(state));
+                }
+            }
             ev = panel_events.recv(), if panel_open => match ev {
                 Ok(()) => out.push(panel_message(state)),
                 Err(broadcast::error::RecvError::Lagged(_)) => {
@@ -240,7 +263,7 @@ pub(super) async fn session_loop<I, O>(
             () = tokio::time::sleep_until(live_due), if live_pending && flight.is_none() => {
                 live_pending = false;
                 let now = live_rx.borrow_and_update().clone();
-                let deck = state.deck.get();
+                let deck = state.deck.visible();
                 let icons = &state.icons;
                 let msg = deck.state_message(
                     &session.page_id,
@@ -256,7 +279,7 @@ pub(super) async fn session_loop<I, O>(
             },
             failed = fail_rx.recv(), if fail_open => match failed {
                 Ok(button_id) => {
-                    if state.deck.get().find_button(&page_now, &button_id).is_some() {
+                    if state.deck.visible().find_button(&page_now, &button_id).is_some() {
                         out.push(error(ErrorCode::BadMessage, COMMAND_FAILED_TEXT));
                     }
                 }
@@ -513,17 +536,34 @@ fn media_message(state: &AgentState) -> Option<ServerMessage> {
 }
 
 fn panel_message(state: &AgentState) -> ServerMessage {
-    ServerMessage::Panel(state.panel.get().to_message())
+    ServerMessage::Panel(state.panel.visible().to_message())
 }
 
 fn agenda_message(state: &AgentState) -> ServerMessage {
     ServerMessage::Agenda {
-        todos: state.dashboard.todos(),
+        todos: if state.plugin_on(PLANNER) {
+            state.dashboard.todos()
+        } else {
+            Vec::new()
+        },
     }
 }
 
+/// The battery alerts are not part of the planner.
 fn alerts_message(state: &AgentState) -> ServerMessage {
-    ServerMessage::Alerts(state.dashboard.alerts())
+    let mut alerts = state.dashboard.alerts();
+    alerts.todo_reminders &= state.plugin_on(PLANNER);
+    ServerMessage::Alerts(alerts)
+}
+
+/// The next change of the plugins that run; never comes without plugins.
+async fn next_ids(ids: &mut Option<watch::Receiver<Vec<String>>>) -> Vec<String> {
+    if let Some(ids) = ids
+        && ids.changed().await.is_ok()
+    {
+        return ids.borrow_and_update().clone();
+    }
+    std::future::pending().await
 }
 
 fn handle_message(
@@ -573,6 +613,10 @@ fn handle_message(
             });
             None
         }
+        ClientMessage::TodoSet { .. } if !state.plugin_on(PLANNER) => Some(error(
+            ErrorCode::BadMessage,
+            "To-dos are turned off on the computer",
+        )),
         // Success is announced by the `Agenda` event, to every session including this one.
         ClientMessage::TodoSet { id, done } => match state.dashboard.set_done(&id, done) {
             Ok(()) => None,

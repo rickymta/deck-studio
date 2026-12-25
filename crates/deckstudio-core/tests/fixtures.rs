@@ -31,7 +31,7 @@ fn every_fixture_round_trips() {
         assert_eq!(again, original, "{name}");
         seen += 1;
     }
-    assert_eq!(seen, 37);
+    assert_eq!(seen, 39);
 }
 
 #[test]
