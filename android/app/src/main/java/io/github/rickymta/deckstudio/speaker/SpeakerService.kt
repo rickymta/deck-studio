@@ -142,7 +142,7 @@ class SpeakerService : Service() {
             logic.onStreaming()
         }
 
-        override fun onAudio(message: ByteArray) {
+        override fun onData(message: ByteArray) {
             if (gen != generation) return
             lastHeard = SystemClock.elapsedRealtime()
             player?.offer(message)

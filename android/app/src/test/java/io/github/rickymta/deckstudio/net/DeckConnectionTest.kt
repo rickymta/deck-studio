@@ -11,6 +11,8 @@ import io.github.rickymta.deckstudio.protocol.Hello
 import io.github.rickymta.deckstudio.protocol.Layout
 import io.github.rickymta.deckstudio.protocol.Media
 import io.github.rickymta.deckstudio.protocol.Panel
+import io.github.rickymta.deckstudio.protocol.PluginMessage
+import io.github.rickymta.deckstudio.protocol.Plugins
 import io.github.rickymta.deckstudio.protocol.Procs
 import io.github.rickymta.deckstudio.protocol.Paired
 import io.github.rickymta.deckstudio.protocol.Protocol
@@ -92,7 +94,9 @@ class DeckConnectionTest {
         override fun onSpeaker(m: SpeakerFormat) { events.add("speaker:${m.sampleRate}:${m.channels}:${m.frameMs}") }
         override fun onSpeakerStart() { events.add("speakerStart") }
         override fun onSpeakerStop() { events.add("speakerStop") }
-        override fun onAudio(message: ByteArray) { events.add("audio:${message.toList()}") }
+        override fun onData(message: ByteArray) { events.add("data:${message.toList()}") }
+        override fun onPlugins(m: Plugins) { events.add("plugins:${m.ids}") }
+        override fun onPluginMessage(m: PluginMessage) { events.add("pluginMessage:${m.plugin}:${m.data}") }
         override fun onIcon(m: io.github.rickymta.deckstudio.protocol.Icon) { events.add("icon:${m.hash}:${m.png}") }
     }
 
@@ -455,6 +459,7 @@ class DeckConnectionTest {
         assertFalse(conn!!.release("copy"))
         assertFalse(conn!!.ping())
         assertFalse(conn!!.battery(18, false))
+        assertFalse(conn!!.sendData(byteArrayOf(1, 7)))
         assertNull(agentSaw.poll(300, TimeUnit.MILLISECONDS))
     }
 
@@ -470,8 +475,29 @@ class DeckConnectionTest {
         assertEquals("welcome:PC", nextEvent())
         assertEquals("speakerStart", nextEvent())
         assertEquals("speaker:48000:2:10", nextEvent())
-        assertEquals("audio:[1, 5, 0, -5, -1]", nextEvent())
+        assertEquals("data:[1, 5, 0, -5, -1]", nextEvent())
         assertEquals("speakerStop", nextEvent())
+    }
+
+    @Test fun pluginsAndTheirMessagesReachTheListener() {
+        afterAuth = { ws ->
+            ws.send(sealS2c(Protocol.encodeServer(Welcome("PC", "0.2.0", agentId))))
+            ws.send(sealS2c("""{"type":"plugins","ids":["obs","webcam"]}"""))
+            ws.send(sealS2c("""{"type":"pluginMessage","plugin":"webcam","data":{"type":"start"}}"""))
+        }
+        startPaired()
+        assertEquals("welcome:PC", nextEvent())
+        assertEquals("plugins:[obs, webcam]", nextEvent())
+        assertEquals("""pluginMessage:webcam:{"type":"start"}""", nextEvent())
+    }
+
+    @Test fun pluginDataGoesOutAsItIs() {
+        startPaired()
+        nextAgentSaw() // hello
+        nextAgentSaw() // auth
+        assertEquals("welcome:DESKTOP-DEV", nextEvent())
+        assertTrue(conn!!.sendData(byteArrayOf(1, 7, 8)))
+        assertEquals(listOf<Byte>(1, 7, 8), (nextAgentSaw() as ByteArray).toList())
     }
 
     @Test fun soundBeforeTheWelcomeIsAViolation() {

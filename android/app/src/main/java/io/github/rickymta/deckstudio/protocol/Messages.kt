@@ -12,6 +12,7 @@ import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonClassDiscriminator
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.modules.SerializersModule
 
@@ -377,11 +378,24 @@ data object SpeakerStart : ServerMessage
 @SerialName("speakerStop")
 data object SpeakerStop : ServerMessage
 
+/** The plugins that run on the computer; again after every change. Computers up to v0.0.5 never send it. */
+@Serializable
+@SerialName("plugins")
+data class Plugins(val ids: List<String>) : ServerMessage
+
+/** A plugin has something for this phone; what [data] is depends on the plugin. */
+@Serializable
+@SerialName("pluginMessage")
+data class PluginMessage(val plugin: String, val data: JsonElement) : ServerMessage
+
 object Protocol {
     const val VERSION = 2
 
-    /** First byte of a decrypted `/audio` message that is sound (16-bit little-endian PCM) and not JSON. */
-    const val AUDIO_FRAME: Byte = 1
+    /**
+     * First byte of a decrypted message that is not JSON: sound on `/audio` (16-bit little-endian
+     * PCM), the plugin's own data on `/plugin/<id>`.
+     */
+    const val DATA_FRAME: Byte = 1
 
     val json: Json = Json {
         classDiscriminator = "type"

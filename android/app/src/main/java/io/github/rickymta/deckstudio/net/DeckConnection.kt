@@ -22,6 +22,8 @@ import io.github.rickymta.deckstudio.protocol.MediaCmd
 import io.github.rickymta.deckstudio.protocol.Panel
 import io.github.rickymta.deckstudio.protocol.Paired
 import io.github.rickymta.deckstudio.protocol.Ping
+import io.github.rickymta.deckstudio.protocol.PluginMessage
+import io.github.rickymta.deckstudio.protocol.Plugins
 import io.github.rickymta.deckstudio.protocol.Pong
 import io.github.rickymta.deckstudio.protocol.Press
 import io.github.rickymta.deckstudio.protocol.Procs
@@ -103,12 +105,15 @@ class DeckConnection(
         fun onMedia(m: Media) {}
         fun onSpeakerStart() {}
 
+        fun onPlugins(m: Plugins) {}
+        fun onPluginMessage(m: PluginMessage) {}
+
         // `/audio` only.
         fun onSpeaker(m: SpeakerFormat) {}
         fun onSpeakerStop() {}
 
-        /** A sound message as decrypted: [Protocol.AUDIO_FRAME], then the PCM. */
-        fun onAudio(message: ByteArray) {}
+        /** `/audio` and `/plugin/<id>`, as decrypted: [Protocol.DATA_FRAME], then the PCM or the plugin's data. */
+        fun onData(message: ByteArray) {}
     }
 
     private enum class Stage { AWAIT_PAIRED, AWAIT_CHALLENGE, AWAIT_WELCOME, READY, CLOSED }
@@ -169,9 +174,16 @@ class DeckConnection(
         socket?.cancel()
     }
 
-    private fun sendEncrypted(m: ClientMessage): Boolean {
+    /** `/plugin/<id>`: [message] is [Protocol.DATA_FRAME] followed by the plugin's data. */
+    fun sendData(message: ByteArray): Boolean = seal(message)
+
+    /** Bytes handed over that have not gone out yet. */
+    fun queuedBytes(): Long = socket?.queueSize() ?: 0
+
+    private fun sendEncrypted(m: ClientMessage): Boolean = seal(Protocol.encode(m).toByteArray(Charsets.UTF_8))
+
+    private fun seal(plain: ByteArray): Boolean {
         if (!ready) return false
-        val plain = Protocol.encode(m).toByteArray(Charsets.UTF_8)
         synchronized(sendLock) {
             val cipher = c2s ?: return false
             return socket?.send(cipher.seal(plain).toByteString()) ?: false
@@ -271,8 +283,8 @@ class DeckConnection(
                 return violation(webSocket)
             }
             val plain = cipher.open(bytes.toByteArray()) ?: return violation(webSocket)
-            if (stage == Stage.READY && plain.isNotEmpty() && plain[0] == Protocol.AUDIO_FRAME) {
-                return listener.onAudio(plain)
+            if (stage == Stage.READY && plain.isNotEmpty() && plain[0] == Protocol.DATA_FRAME) {
+                return listener.onData(plain)
             }
             val msg = Protocol.decodeServer(String(plain, Charsets.UTF_8))
             if (stage == Stage.AWAIT_WELCOME) {
@@ -300,6 +312,8 @@ class DeckConnection(
                 is Procs -> listener.onProcs(msg)
                 is Media -> listener.onMedia(msg)
                 is SpeakerStart -> listener.onSpeakerStart()
+                is Plugins -> listener.onPlugins(msg)
+                is PluginMessage -> listener.onPluginMessage(msg)
                 is SpeakerFormat -> listener.onSpeaker(msg)
                 is SpeakerStop -> listener.onSpeakerStop()
                 else -> Unit

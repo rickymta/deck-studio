@@ -1,0 +1,7 @@
+{
+  "type": "plugins",
+  "ids": [
+    "obs",
+    "webcam"
+  ]
+}
