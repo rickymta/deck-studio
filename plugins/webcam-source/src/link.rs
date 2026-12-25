@@ -14,6 +14,10 @@ pub const SIZES: [(u32, u32); 4] = [(1280, 720), (1920, 1080), (640, 480), (640,
 /// Pictures per second the camera offers.
 pub const FPS: u32 = 30;
 
+/// What the source may do with the pipe, as Windows access rights: read, write and wait, but not
+/// create a pipe of the same name (which the usual right to write includes).
+pub const PIPE_ACCESS: u32 = 0x0012_019b;
+
 /// There is nothing to show.
 pub const NOTHING: u8 = 0;
 /// Nothing new since the last picture on this pipe.

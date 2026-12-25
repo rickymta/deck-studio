@@ -112,6 +112,11 @@ fn shows_the_waiting_picture_and_unloads() {
         drop((source, again, attributes));
         activate.DetachObject().unwrap();
         drop(activate);
+        // Media Foundation lets go of the last ones on its own threads, a moment later.
+        let start = Instant::now();
+        while DllCanUnloadNow() != S_OK && start.elapsed() < Duration::from_secs(5) {
+            std::thread::sleep(Duration::from_millis(1));
+        }
         assert_eq!(DllCanUnloadNow(), S_OK);
     }
 }

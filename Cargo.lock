@@ -1215,9 +1215,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "deckstudio-webcam"
+version = "0.0.5"
+dependencies = [
+ "deckstudio-plugin",
+ "deckstudio-webcam-source",
+ "rand 0.10.5",
+ "serde",
+ "serde_json",
+ "static_vcruntime",
+ "tempfile",
+ "windows 0.101.0",
+]
+
+[[package]]
 name = "deckstudio-webcam-source"
 version = "0.0.5"
 dependencies = [
+ "static_vcruntime",
  "windows 0.101.0",
  "windows-core 0.101.0",
 ]

@@ -17,7 +17,7 @@ use windows::Win32::System::IO::CancelSynchronousIo;
 use windows::core::{GUID, IUnknown, Interface, Result};
 
 use super::lock;
-use crate::link::{FPS, Key, NOTHING, PICTURE, Request, UNCHANGED, picture_len};
+use crate::link::{FPS, Key, NOTHING, PICTURE, PIPE_ACCESS, Request, UNCHANGED, picture_len};
 use crate::waiting;
 
 /// The last picture is given again when no newer one comes for this long: longer than the time
@@ -198,8 +198,7 @@ impl Shared {
 
     fn receive_from(&self, key: &Key, size: Request, spare: &mut Vec<u8>) -> io::Result<()> {
         let mut pipe: File = OpenOptions::new()
-            .read(true)
-            .write(true)
+            .access_mode(PIPE_ACCESS)
             // Whoever serves the pipe may not act as Local Service.
             .security_qos_flags(SECURITY_IDENTIFICATION.0)
             .open(key.pipe_name())?;

@@ -30,3 +30,6 @@ windows = { workspace = true, features = [
     "Win32_System_Variant",
 ] }
 windows-core = "0.101"
+
+[build-dependencies]
+static_vcruntime = "3"
