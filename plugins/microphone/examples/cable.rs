@@ -21,7 +21,7 @@ mod windows {
     use std::io::BufReader;
     use std::process::{Command, Stdio};
     use std::sync::mpsc::{Receiver, channel};
-    use std::sync::{Arc, Mutex};
+    use std::sync::{Arc, Mutex, OnceLock};
     use std::thread;
     use std::time::{Duration, Instant};
 
@@ -63,6 +63,9 @@ mod windows {
         let recorded = Recorded::default();
         let to = recorded.clone();
         let mut urgent = false;
+        // What the clock of the recording said, and when.
+        let clock = Arc::new(OnceLock::<(cpal::StreamInstant, Instant)>::new());
+        let origin = clock.clone();
         let stream = device
             .build_input_stream(
                 config.into(),
@@ -70,15 +73,21 @@ mod windows {
                     if !std::mem::replace(&mut urgent, true) {
                         hurry();
                     }
-                    let stamp = info.timestamp();
-                    let age = stamp.callback.duration_since(stamp.capture);
+                    let Some((zero, then)) = origin.get() else {
+                        return;
+                    };
+                    let since = info.timestamp().capture.checked_duration_since(*zero);
+                    let Some(since) = since else {
+                        return;
+                    };
                     let left = block.iter().step_by(channels).copied().collect();
-                    to.lock().unwrap().push((Instant::now() - age, left));
+                    to.lock().unwrap().push((*then + since, left));
                 },
                 |e| println!("the recording itself has a gap: {e}"),
                 None,
             )
             .ok()?;
+        let _ = clock.set((stream.now(), Instant::now()));
         stream.play().ok()?;
         Some((stream, rate, recorded))
     }
