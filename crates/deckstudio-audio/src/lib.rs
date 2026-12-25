@@ -13,6 +13,12 @@ use thiserror::Error;
 mod macos;
 #[cfg(windows)]
 mod win_core_audio;
+#[cfg(windows)]
+mod win_loopback;
+
+mod loopback;
+
+pub use loopback::{CHANNELS, LoopbackSource, SAMPLE_RATE, SystemLoopback};
 
 #[cfg(target_os = "macos")]
 use macos as backend;

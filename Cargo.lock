@@ -1081,6 +1081,7 @@ dependencies = [
 name = "deckstudio-audio"
 version = "0.0.5"
 dependencies = [
+ "rodio",
  "thiserror 2.0.21",
  "tracing",
  "windows 0.101.0",

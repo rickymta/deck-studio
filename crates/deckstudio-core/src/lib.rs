@@ -28,5 +28,7 @@ pub mod protocol;
 mod push;
 pub mod runner;
 pub mod server;
+pub mod speaker;
+pub mod speaker_store;
 pub mod timers;
 pub mod which;

@@ -1,0 +1,230 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>DeckStudio — Listen</title>
+    <link rel="icon" href="data:," />
+    <style>
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        min-height: 100vh;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        padding: 20px;
+        background: #07080c;
+        color: #f4f4f8;
+        font: 16px/1.4 system-ui, sans-serif;
+      }
+      main {
+        width: 100%;
+        max-width: 360px;
+        padding: 28px 24px;
+        border: 1px solid #23252f;
+        border-radius: 20px;
+        background: #11131a;
+        text-align: center;
+      }
+      h1 {
+        margin: 0;
+        font-size: 18px;
+      }
+      #status {
+        min-height: 44px;
+        margin: 6px 0 20px;
+        color: #9a9db0;
+        font-size: 15px;
+      }
+      button {
+        width: 96px;
+        height: 96px;
+        border: 0;
+        border-radius: 50%;
+        background: #22d3ee;
+        color: #07080c;
+        cursor: pointer;
+      }
+      button:focus-visible,
+      input:focus-visible {
+        outline: 3px solid #f4f4f8;
+        outline-offset: 3px;
+      }
+      button svg {
+        width: 44px;
+        height: 44px;
+        display: block;
+        margin: auto;
+        fill: currentColor;
+      }
+      label {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        margin-top: 28px;
+        color: #9a9db0;
+        font-size: 14px;
+      }
+      input {
+        flex: 1;
+        height: 32px;
+        accent-color: #22d3ee;
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>Computer sound</h1>
+      <p id="status" role="status">Press play to listen.</p>
+      <button id="toggle" type="button" aria-label="Play">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path id="icon" d="M8 5v14l11-7z" /></svg>
+      </button>
+      <label>Volume <input id="volume" type="range" min="0" max="100" value="100" /></label>
+      <audio id="out" hidden></audio>
+    </main>
+    <script>
+      'use strict'
+      const PLAY = 'M8 5v14l11-7z'
+      const STOP = 'M7 7h10v10H7z'
+      // Seconds of sound kept ready, and the most before old sound is skipped.
+      const TARGET = 0.1
+      const MOST = 0.3
+      const RETRY_MS = [1000, 2000, 4000, 5000]
+      const FINAL = {
+        4000: 'Disconnected by the computer.',
+        4401: 'This link no longer works. Get a new one from DeckStudio on the computer.',
+        4429: 'Too many browsers are listening already.',
+      }
+
+      const $ = (id) => document.getElementById(id)
+      const key = new URLSearchParams(location.hash.slice(1)).get('k')
+      let ctx = null
+      let gain = null
+      let ws = null
+      let retry = null
+      let failures = 0
+      let format = null
+      let at = 0
+
+      const say = (text) => ($('status').textContent = text)
+
+      function show(on) {
+        $('icon').setAttribute('d', on ? STOP : PLAY)
+        $('toggle').setAttribute('aria-label', on ? 'Stop' : 'Play')
+        if ('mediaSession' in navigator) navigator.mediaSession.playbackState = on ? 'playing' : 'none'
+      }
+
+      function stop(text) {
+        clearTimeout(retry)
+        const socket = ws
+        ws = null
+        if (socket) socket.close()
+        $('out').pause()
+        $('out').srcObject = null
+        if (ctx) ctx.close()
+        ctx = null
+        show(false)
+        say(text)
+      }
+
+      function start() {
+        const Context = window.AudioContext || window.webkitAudioContext
+        try {
+          ctx = new Context({ sampleRate: 48000 })
+        } catch {
+          ctx = new Context()
+        }
+        gain = ctx.createGain()
+        setVolume()
+        // Through an <audio> element phones keep playing with the screen off.
+        const node = ctx.createMediaStreamDestination ? ctx.createMediaStreamDestination() : null
+        const mine = ctx
+        const direct = () => {
+          if (ctx === mine) gain.connect(ctx.destination)
+        }
+        if (node) {
+          gain.connect(node)
+          $('out').srcObject = node.stream
+          Promise.resolve($('out').play()).catch(direct)
+        } else {
+          direct()
+        }
+        ctx.resume()
+        failures = 0
+        show(true)
+        connect()
+      }
+
+      function connect() {
+        say(failures ? 'Reconnecting…' : 'Connecting…')
+        const socket = new WebSocket(`ws://${location.host}/listen/ws`)
+        socket.binaryType = 'arraybuffer'
+        ws = socket
+        socket.onopen = () => socket.send(JSON.stringify({ k: key }))
+        socket.onmessage = (e) => {
+          if (ws !== socket) return
+          if (typeof e.data === 'string') {
+            format = JSON.parse(e.data)
+            failures = 0
+            at = 0
+            say('Listening')
+          } else if (format) {
+            play(new DataView(e.data))
+          }
+        }
+        socket.onclose = (e) => {
+          if (ws !== socket) return
+          ws = null
+          if (FINAL[e.code]) return stop(FINAL[e.code])
+          say('Connection lost. Reconnecting…')
+          retry = setTimeout(connect, RETRY_MS[Math.min(failures++, RETRY_MS.length - 1)])
+        }
+      }
+
+      function play(data) {
+        const now = ctx.currentTime
+        if (at - now > MOST) return // too far behind: skip until the reserve is normal again
+        if (at < now) at = now + TARGET
+        const frames = data.byteLength / 2 / format.channels
+        const buffer = ctx.createBuffer(format.channels, frames, format.sampleRate)
+        for (let c = 0; c < format.channels; c++) {
+          const out = buffer.getChannelData(c)
+          for (let i = 0; i < frames; i++) {
+            out[i] = data.getInt16((i * format.channels + c) * 2, true) / 32768
+          }
+        }
+        const source = ctx.createBufferSource()
+        source.buffer = buffer
+        source.connect(gain)
+        source.start(at)
+        at += buffer.duration
+      }
+
+      function setVolume() {
+        // Squared: feels even from quiet to loud.
+        if (gain) gain.gain.value = ($('volume').value / 100) ** 2
+      }
+
+      $('volume').addEventListener('input', setVolume)
+      $('toggle').addEventListener('click', () => (ctx ? stop('Stopped.') : start()))
+      document.addEventListener('visibilitychange', () => {
+        if (ctx && ctx.state === 'suspended') ctx.resume()
+      })
+      if ('mediaSession' in navigator && window.MediaMetadata) {
+        navigator.mediaSession.metadata = new MediaMetadata({ title: 'Computer sound', artist: 'DeckStudio' })
+        for (const action of ['pause', 'stop']) {
+          try {
+            navigator.mediaSession.setActionHandler(action, () => ctx && stop('Stopped.'))
+          } catch {}
+        }
+      }
+      if (!key) {
+        $('toggle').disabled = true
+        say('This link is not complete. Open the full link or scan the QR code in DeckStudio.')
+      }
+    </script>
+  </body>
+</html>
