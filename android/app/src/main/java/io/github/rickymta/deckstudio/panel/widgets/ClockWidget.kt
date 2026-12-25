@@ -14,7 +14,7 @@ import java.util.Locale
 import java.util.TimeZone
 import kotlin.math.min
 
-/** The phone's time straight on the page, with the date and a line about the connection. */
+/** The phone's time straight on the page, with the date, a line about the connection and the phone's battery. */
 @SuppressLint("ViewConstructor") // only ever created by WidgetFactory
 class ClockWidget(context: Context, def: WidgetDef, data: PanelData) : WidgetView(context, def, data) {
     override val kinds = setOf(PanelData.Kind.CLOCK, PanelData.Kind.STATUS)
@@ -26,10 +26,10 @@ class ClockWidget(context: Context, def: WidgetDef, data: PanelData) : WidgetVie
 
     private val datePattern = datePattern("EEEEMMMMd")
 
-    /** Everything shown; an option that is off leaves its text empty. */
-    private data class Face(val time: String, val seconds: String, val amPm: String, val date: String, val agent: String, val status: String)
+    /** Everything shown; an option that is off leaves its part empty. */
+    private data class Face(val time: String, val seconds: String, val amPm: String, val date: String, val agent: String, val latencyMs: Long?, val battery: Pair<Int, Boolean>?)
 
-    private var face = Face("", "", "", "", "", "")
+    private var face = Face("", "", "", "", "", null, null)
 
     // Set in arrange(): sizes for text(), the rest in pixels.
     private var digits = 0f
@@ -42,6 +42,9 @@ class ClockWidget(context: Context, def: WidgetDef, data: PanelData) : WidgetVie
     private var statusRest = ""
     private var dateFit = ""
 
+    /** Size of the battery's percentage beside the digits; 0 where it only fits into the status line. */
+    private var batterySize = 0f
+
     override fun refresh(): Boolean {
         val now = System.currentTimeMillis()
         val zone = TimeZone.getDefault()
@@ -51,8 +54,9 @@ class ClockWidget(context: Context, def: WidgetDef, data: PanelData) : WidgetVie
             seconds = if (withSeconds) seconds else "",
             amPm = if (hour12) TimeText.amPm(now, zone) else "",
             date = if (withDate) TimeText.date(now, datePattern, zone, Locale.getDefault()) else "",
-            agent = data.agentName.orEmpty(),
-            status = if (withStatus) WidgetText.status(data.agentName, data.latencyMs, data.battery) else "",
+            agent = if (withStatus) data.agentName.orEmpty() else "",
+            latencyMs = if (withStatus) data.latencyMs else null,
+            battery = if (withStatus) data.battery else null,
         )
         if (next == face) return false
         face = next
@@ -82,7 +86,15 @@ class ClockWidget(context: Context, def: WidgetDef, data: PanelData) : WidgetVie
         dateY = digitsTop + digitsH + gap + u(dateSize) * LINE / 2
 
         dateFit = fit(face.date, dateSize, room)
-        val status = fit(face.status, statusSize, room - u(statusSize) * DOT * 2)
+        // Measured full, so it does not move to the status line and back.
+        val beside = digits * ASIDE * BATTERY
+        val batteryW = u(beside) * (BATTERY_GLYPH + BATTERY_GAP) + measure("100%", beside)
+        val free = width - 2 * barePad - measure("00:00", digits, light = true) - asideOffset()
+        val fitted = beside * min(1f, free / batteryW)
+        batterySize = if (withStatus && fitted >= statusSize * BATTERY_LEAST) fitted else 0f
+
+        val line = WidgetText.status(data.agentName, face.latencyMs, face.battery.takeIf { batterySize == 0f })
+        val status = fit(if (withStatus) line else "", statusSize, room - u(statusSize) * DOT * 2)
         val nameEnd = min(face.agent.length, status.length)
         statusName = status.substring(0, nameEnd)
         statusRest = status.substring(nameEnd)
@@ -92,7 +104,7 @@ class ClockWidget(context: Context, def: WidgetDef, data: PanelData) : WidgetVie
 
     override fun onDraw(canvas: Canvas) {
         val left = barePad
-        if (face.status.isNotEmpty()) {
+        if (statusName.isNotEmpty() || statusRest.isNotEmpty()) {
             val dot = u(statusSize) * DOT
             dot(canvas, left + dot / 2, statusY, dot / 2, if (face.agent.isEmpty()) DashTheme.MUTED else CONNECTED)
             val x = left + dot * 2
@@ -109,6 +121,14 @@ class ClockWidget(context: Context, def: WidgetDef, data: PanelData) : WidgetVie
             val small = first * 0.7f
             text(canvas, face.amPm, x, baseline(digitsTop + em * (if (withSeconds) 0.53f else 0.16f), small), small, DashTheme.MUTED, light = true)
         }
+        val battery = face.battery
+        if (battery != null && batterySize > 0f) {
+            val cy = digitsTop + em * BATTERY_Y
+            val glyph = u(batterySize) * BATTERY_GLYPH
+            battery(canvas, x, cy, glyph, battery)
+            val color = if (WidgetText.batteryLow(battery.first, battery.second)) DashTheme.TEMP_HOT else DashTheme.TEXT
+            text(canvas, "${battery.first}%", x + glyph + u(batterySize) * BATTERY_GAP, baseline(cy, batterySize), batterySize, color)
+        }
         if (withDate) text(canvas, dateFit, left, baseline(dateY, dateSize), dateSize, DashTheme.MUTED)
     }
 
@@ -120,6 +140,17 @@ class ClockWidget(context: Context, def: WidgetDef, data: PanelData) : WidgetVie
 
         /** Size of the seconds against the digits. */
         const val ASIDE = 0.3f
+
+        /** Size of the battery's percentage against the seconds; its symbol and the gap against that. */
+        const val BATTERY = 0.6f
+        const val BATTERY_GLYPH = 1.5f
+        const val BATTERY_GAP = 0.3f
+
+        /** Smaller than this against the status line, it is no easier to read than in there. */
+        const val BATTERY_LEAST = 1.2f
+
+        /** Middle of the battery against the size of the digits: level with their lower end. */
+        const val BATTERY_Y = 0.72f
 
         /** Diameter of the status dot, and the gap after it, against the text. */
         const val DOT = 0.6f

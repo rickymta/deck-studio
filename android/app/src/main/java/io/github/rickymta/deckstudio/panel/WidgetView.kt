@@ -4,6 +4,7 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Paint
+import android.graphics.Path
 import android.text.format.DateFormat
 import android.view.MotionEvent
 import io.github.rickymta.deckstudio.protocol.WidgetDef
@@ -141,6 +142,42 @@ abstract class WidgetView(context: Context, val def: WidgetDef, val data: PanelD
         else -> measure(p.text, size * UNIT_SIZE) + u(size) * (UNIT_BEFORE + if (last) 0f else UNIT_AFTER)
     }
 
+    /**
+     * The phone's battery ([level] in percent, and whether it charges), [width] wide and centred on
+     * [cy]. Drawn in a 46 x 24 box.
+     */
+    protected fun battery(c: Canvas, left: Float, cy: Float, width: Float, level: Pair<Int, Boolean>?) {
+        val k = width / BATTERY_W
+        c.save()
+        c.translate(left, cy - 12 * k)
+        c.scale(k, k)
+        val unit = size(1f) // the canvas is scaled: one unit of the box
+        outline(c, 1f, 1f, 40f, 23f, DashTheme.MUTED, 6 * unit, 1.6f * unit)
+        seg(c, 43f, 9f, 43f, 15f, DashTheme.MUTED, 3 * unit)
+        val pct = level?.first ?: 0
+        val charging = level?.second == true
+        if (pct > 0) {
+            val color = if (WidgetText.batteryLow(pct, charging)) DashTheme.TEMP_HOT else DashTheme.CPU
+            card(c, 4f, 4f, 4f + 0.33f * pct, 20f, color, 3 * unit, border = false)
+        }
+        if (charging) {
+            bolt.style = Paint.Style.FILL
+            bolt.color = DashTheme.TEXT
+            c.drawPath(BOLT, bolt)
+            bolt.style = Paint.Style.STROKE
+            bolt.color = DashTheme.BG
+            c.drawPath(BOLT, bolt)
+        }
+        c.restore()
+    }
+
+    private val bolt by lazy {
+        Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            strokeWidth = 1.4f
+            strokeJoin = Paint.Join.ROUND
+        }
+    }
+
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
         stopListening = data.listen(kinds, ::update)
@@ -169,5 +206,16 @@ abstract class WidgetView(context: Context, val def: WidgetDef, val data: PanelD
         private const val UNIT_SIZE = 0.42f
         private const val UNIT_BEFORE = 0.05f
         private const val UNIT_AFTER = 0.126f
+
+        private const val BATTERY_W = 46f
+        private val BOLT = Path().apply {
+            moveTo(22f, 3.5f)
+            lineTo(13.5f, 13f)
+            lineTo(19f, 13f)
+            lineTo(17.5f, 20.5f)
+            lineTo(26f, 11f)
+            lineTo(20.5f, 11f)
+            close()
+        }
     }
 }

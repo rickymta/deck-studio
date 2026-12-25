@@ -16,6 +16,7 @@
     <string name="change_address">Change address</string>
     <string name="server_error">%1$s: %2$s</string>
     <string name="latency_ms">%1$d ms</string>
+    <string name="percent">%1$d%%</string>
     <string name="scan_qr">Scan QR to pair</string>
     <string name="paste_link_hint">Paste pairing link (deckstudio://pair?…)</string>
     <string name="pair_with_link">Pair with link</string>

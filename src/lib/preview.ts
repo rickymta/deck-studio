@@ -82,8 +82,19 @@ export interface PreviewPayload {
   todos: Todo[]
   media: MediaMessage | null
   procs: ProcsMessage | null
-  phoneBattery: { pct: number; charging: boolean } | null
+  phoneBattery: PhoneBattery | null
 }
+
+export interface PhoneBattery {
+  pct: number
+  charging: boolean
+}
+
+/** At or below this and not charging, it is shown in red, as on the phone. */
+const LOW_BATTERY_PCT = 20
+
+export const batteryLow = (battery: PhoneBattery) =>
+  battery.pct <= LOW_BATTERY_PCT && !battery.charging
 
 /** Everything a widget may draw. */
 export interface PreviewData extends PreviewPayload {

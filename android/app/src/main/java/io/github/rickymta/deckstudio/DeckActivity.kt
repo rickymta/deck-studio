@@ -1,16 +1,17 @@
 package io.github.rickymta.deckstudio
 
+import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.res.ColorStateList
-import android.os.BatteryManager
 import android.graphics.Bitmap
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.RippleDrawable
+import android.os.BatteryManager
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -26,13 +27,15 @@ import android.widget.Button
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
+import android.window.OnBackInvokedCallback
+import android.window.OnBackInvokedDispatcher
 import io.github.rickymta.deckstudio.alerts.BatteryMonitor
 import io.github.rickymta.deckstudio.alerts.BatteryWatch
 import io.github.rickymta.deckstudio.alerts.Notifier
 import io.github.rickymta.deckstudio.alerts.ReminderStore
 import io.github.rickymta.deckstudio.alerts.Reminders
-import io.github.rickymta.deckstudio.capture.CaptureBar
 import io.github.rickymta.deckstudio.capture.CaptureControl
+import io.github.rickymta.deckstudio.hub.BubbleHub
 import io.github.rickymta.deckstudio.microphone.Microphone
 import io.github.rickymta.deckstudio.net.AgentFinder
 import io.github.rickymta.deckstudio.net.Credentials
@@ -40,15 +43,15 @@ import io.github.rickymta.deckstudio.net.DeckConnection
 import io.github.rickymta.deckstudio.net.ReconnectLoop
 import io.github.rickymta.deckstudio.net.ReconnectPolicy
 import io.github.rickymta.deckstudio.net.Scheduler
+import io.github.rickymta.deckstudio.pairing.AgentSession
+import io.github.rickymta.deckstudio.pairing.AgentStore
+import io.github.rickymta.deckstudio.pairing.PairingUri
+import io.github.rickymta.deckstudio.pairing.PrefsAgentStore
 import io.github.rickymta.deckstudio.panel.PanelData
 import io.github.rickymta.deckstudio.panel.PanelModel
 import io.github.rickymta.deckstudio.panel.PanelPageView
 import io.github.rickymta.deckstudio.panel.Subscriptions
 import io.github.rickymta.deckstudio.panel.WidgetFactory
-import io.github.rickymta.deckstudio.pairing.AgentStore
-import io.github.rickymta.deckstudio.pairing.AgentSession
-import io.github.rickymta.deckstudio.pairing.PairingUri
-import io.github.rickymta.deckstudio.pairing.PrefsAgentStore
 import io.github.rickymta.deckstudio.plugins.PluginData
 import io.github.rickymta.deckstudio.plugins.RunningPlugins
 import io.github.rickymta.deckstudio.protocol.Agenda
@@ -70,11 +73,8 @@ import io.github.rickymta.deckstudio.protocol.Welcome
 import io.github.rickymta.deckstudio.slides.DashTheme
 import io.github.rickymta.deckstudio.slides.SlidePager
 import io.github.rickymta.deckstudio.slides.StatsBuffer
-import io.github.rickymta.deckstudio.speaker.SoundBubble
 import io.github.rickymta.deckstudio.speaker.Speaker
 import io.github.rickymta.deckstudio.ui.IconCache
-import io.github.rickymta.deckstudio.ui.BubblePlace
-import io.github.rickymta.deckstudio.webcam.CameraBar
 import io.github.rickymta.deckstudio.webcam.Webcam
 import java.util.concurrent.TimeUnit
 import okhttp3.OkHttpClient
@@ -120,12 +120,8 @@ class DeckActivity : Activity() {
     private var deckPage = ""
     private lateinit var latency: TextView
 
-    /** Pauses the computer's sound on this phone and plays it again, above every page. */
-    private lateinit var bubble: SoundBubble
-
-    /** Turn camera and microphone on, and say that they are on. */
-    private lateinit var cameraBar: CaptureBar<*>
-    private lateinit var microphoneBar: CaptureBar<*>
+    /** Sound, volume, camera and microphone, above every page; says what of them is on. */
+    private lateinit var hub: BubbleHub
     private lateinit var overlay: View
     private lateinit var overlayText: TextView
     private lateinit var actionBtn: Button
@@ -224,6 +220,28 @@ class DeckActivity : Activity() {
             conn?.setLevel(id, page, v)
         }
     }
+
+    private val hubActions = object : BubbleHub.Actions {
+        override fun toggleSound() = actions.toggleSpeaker()
+        override fun startCamera() = turnOn(Webcam)
+        override fun stopCamera() = Webcam.stop()
+        override fun flipCamera() = Webcam.flip()
+        override fun startMicrophone() = turnOn(Microphone)
+        override fun stopMicrophone() = Microphone.stop()
+
+        override fun onOpenChanged(open: Boolean) {
+            if (Build.VERSION.SDK_INT < 33) return
+            val callback = closeHub as OnBackInvokedCallback
+            if (open) {
+                onBackInvokedDispatcher.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT, callback)
+            } else {
+                onBackInvokedDispatcher.unregisterOnBackInvokedCallback(callback)
+            }
+        }
+    }
+
+    /** An OnBackInvokedCallback, which older Androids do not have. */
+    private val closeHub: Any? = if (Build.VERSION.SDK_INT >= 33) OnBackInvokedCallback { hub.close() } else null
 
     private val scheduler = object : Scheduler {
         private var pendingAction: Runnable? = null
@@ -419,7 +437,7 @@ class DeckActivity : Activity() {
         stopSpeakerListening = Speaker.listen {
             data.speaker = it
             data.changed(PanelData.Kind.SPEAKER)
-            if (::bubble.isInitialized) bubble.show(it)
+            if (::hub.isInitialized) hub.show(it)
         }
         buildUi(savedInstanceState?.getString(STATE_SLIDE)
             ?: getSharedPreferences(UI_PREFS, MODE_PRIVATE).getString(KEY_SLIDE, null))
@@ -454,6 +472,7 @@ class DeckActivity : Activity() {
         paused = true
         handler.removeCallbacks(clockTick)
         syncSubscription() // streams off while backgrounded
+        hub.close()
         loop.cancel()
         handler.removeCallbacks(pinger)
         // Cheap stuck-key guard: a finger can be lifted while we are backgrounded.
@@ -546,22 +565,13 @@ class DeckActivity : Activity() {
         overlay = box
         root.addView(box, match())
         // Last, so it also works while the overlay covers the pages: the sound has its own connection.
-        bubble = SoundBubble(this) { actions.toggleSpeaker() }
-        root.addView(bubble, FrameLayout.LayoutParams(bubble.sizePx, bubble.sizePx))
-        bubble.show(data.speaker)
-        cameraBar = CameraBar(this) { turnOn(Webcam) }.also { stopWebcamListening = Webcam.listen(it::show) }
-        microphoneBar = CaptureBar(
-            this, R.drawable.ic_microphone, "Use this phone as a microphone", "Turn the microphone off",
-            "microphonePlace", BubblePlace(BubblePlace.Edge.LEFT, 0.5f), Microphone,
-        ) { turnOn(Microphone) }.also { stopMicrophoneListening = Microphone.listen(it::show) }
-        for (bar in listOf(cameraBar, microphoneBar)) {
-            root.addView(bar, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-        }
-        root.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
-            bubble.float.settle()
-            cameraBar.float.settle()
-            microphoneBar.float.settle()
-        }
+        hub = BubbleHub(this, hubActions)
+        root.addView(hub.scrim, match())
+        root.addView(hub, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        hub.show(data.speaker)
+        stopWebcamListening = Webcam.listen { hub.show(it) }
+        stopMicrophoneListening = Microphone.listen { hub.show(it) }
+        root.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> hub.float.settle() }
         setContentView(root)
     }
 
@@ -582,9 +592,7 @@ class DeckActivity : Activity() {
         plugins = next
         data.speakerAvailable = next.phoneAudio
         data.changed(PanelData.Kind.SPEAKER)
-        bubble.available = next.phoneAudio
-        cameraBar.available = next.webcam
-        microphoneBar.available = next.microphone
+        hub.show(next)
     }
 
     private fun showWeather(m: Weather?) {
@@ -751,6 +759,14 @@ class DeckActivity : Activity() {
         actionBtn.visibility = if (action == null) View.GONE else View.VISIBLE
         changeBtn.visibility = if (showChange) View.VISIBLE else View.GONE
         overlay.visibility = View.VISIBLE
+    }
+
+    /** Back up to Android 15; later ones only call what [hubActions] registers. */
+    @SuppressLint("GestureBackNavigation")
+    @Deprecated("Deprecated in Java")
+    override fun onBackPressed() {
+        @Suppress("DEPRECATION")
+        if (hub.isOpen) hub.close() else super.onBackPressed()
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {

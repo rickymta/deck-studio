@@ -155,7 +155,8 @@ The **Buttons** section also offers these actions, a bigger icon set (80 built-i
   computer logs the reason). Only the desktop app can confirm. A run is limited to 10 min; the last 20 output lines and the
   exit code are kept, and the button shows that it is running.
 - The phone app shows the **phone's own battery** in the **Phone battery** widget (percentage and charging bolt, red at 20 % or
-  less while not charging) and in the status line of the **Clock** widget.
+  less while not charging) and, with the status line on, large beside the time in the **Clock** widget, so on the first page.
+  Where a clock is too small for that, the percentage is in its status line.
 - Verification: [docs/verification/2026-12-22-actions-pack.md](docs/verification/2026-12-22-actions-pack.md).
 
 ## Pages and widgets
@@ -247,6 +248,19 @@ System, Deck and Planner pages. The messages are described in [protocol/PROTOCOL
 - Verification: [docs/verification/2026-12-24-widget-pages.md](docs/verification/2026-12-24-widget-pages.md) (the earlier
   slides: [docs/verification/2026-12-21-slides.md](docs/verification/2026-12-21-slides.md)).
 
+## The bubble on the phone
+
+One bubble floats above every page of the phone app. Drag it to any edge; it fades after a moment. It shows what is on: the
+speaker, the webcam, the microphone. While the webcam or the microphone is on it has a red border and never fades.
+
+Tap it to open it, tap beside it (or wait 10 s) to close it. Open, it has a round button for each of the three, and below them
+the controls of the chosen one:
+
+- **Speaker**: play or pause the computer's sound, and the **volume of the phone** itself (−, + and a slider), which does the
+  same as the phone's volume keys. The volume is there without the Phone audio plugin, too.
+- **Webcam** (with the Webcam plugin): start, stop, switch between front and back camera.
+- **Microphone** (with the Microphone plugin): start, stop.
+
 ## Phone as a speaker
 
 Windows only for now. In **Phone audio**, click **Play on phone** next to a connected phone. Or add the **Speaker** widget to
@@ -254,7 +268,7 @@ a page (**Pages**, group Media) and tap it on the phone. The phone plays what th
 notification, to end it. Several phones can listen at once; the sound is encrypted like everything else the app sends.
 
 The **Phone audio** section shows who is listening, with a volume for each phone and a **Stop** button. While a phone plays,
-a round button floats above every page of it: tap to pause, tap again to go on, drag it to any edge. It fades after a moment. The section offers:
+the [bubble](#the-bubble-on-the-phone) on it shows a speaker. The section offers:
 
 - **Send one browser tab** — opens a page in Chrome or Edge (you pick which) where you choose a tab. Phones then play only
   that tab until you stop it or close the page. Safari and Firefox cannot share the sound of a tab.
