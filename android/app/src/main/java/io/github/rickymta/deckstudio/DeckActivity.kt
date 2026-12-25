@@ -31,6 +31,9 @@ import io.github.rickymta.deckstudio.alerts.BatteryWatch
 import io.github.rickymta.deckstudio.alerts.Notifier
 import io.github.rickymta.deckstudio.alerts.ReminderStore
 import io.github.rickymta.deckstudio.alerts.Reminders
+import io.github.rickymta.deckstudio.capture.CaptureBar
+import io.github.rickymta.deckstudio.capture.CaptureControl
+import io.github.rickymta.deckstudio.microphone.Microphone
 import io.github.rickymta.deckstudio.net.AgentFinder
 import io.github.rickymta.deckstudio.net.Credentials
 import io.github.rickymta.deckstudio.net.DeckConnection
@@ -46,6 +49,8 @@ import io.github.rickymta.deckstudio.pairing.AgentStore
 import io.github.rickymta.deckstudio.pairing.AgentSession
 import io.github.rickymta.deckstudio.pairing.PairingUri
 import io.github.rickymta.deckstudio.pairing.PrefsAgentStore
+import io.github.rickymta.deckstudio.plugins.PluginData
+import io.github.rickymta.deckstudio.plugins.RunningPlugins
 import io.github.rickymta.deckstudio.protocol.Agenda
 import io.github.rickymta.deckstudio.protocol.Alerts
 import io.github.rickymta.deckstudio.protocol.Icon
@@ -53,6 +58,8 @@ import io.github.rickymta.deckstudio.protocol.Layout
 import io.github.rickymta.deckstudio.protocol.Media
 import io.github.rickymta.deckstudio.protocol.Panel
 import io.github.rickymta.deckstudio.protocol.PanelPage
+import io.github.rickymta.deckstudio.protocol.PluginMessage
+import io.github.rickymta.deckstudio.protocol.Plugins
 import io.github.rickymta.deckstudio.protocol.Procs
 import io.github.rickymta.deckstudio.protocol.Screen
 import io.github.rickymta.deckstudio.protocol.State
@@ -66,6 +73,9 @@ import io.github.rickymta.deckstudio.slides.StatsBuffer
 import io.github.rickymta.deckstudio.speaker.SoundBubble
 import io.github.rickymta.deckstudio.speaker.Speaker
 import io.github.rickymta.deckstudio.ui.IconCache
+import io.github.rickymta.deckstudio.ui.BubblePlace
+import io.github.rickymta.deckstudio.webcam.CameraBar
+import io.github.rickymta.deckstudio.webcam.Webcam
 import java.util.concurrent.TimeUnit
 import okhttp3.OkHttpClient
 
@@ -112,6 +122,10 @@ class DeckActivity : Activity() {
 
     /** Pauses the computer's sound on this phone and plays it again, above every page. */
     private lateinit var bubble: SoundBubble
+
+    /** Turn camera and microphone on, and say that they are on. */
+    private lateinit var cameraBar: CaptureBar<*>
+    private lateinit var microphoneBar: CaptureBar<*>
     private lateinit var overlay: View
     private lateinit var overlayText: TextView
     private lateinit var actionBtn: Button
@@ -120,6 +134,8 @@ class DeckActivity : Activity() {
     private var conn: DeckConnection? = null
     private var destroyed = false
     private var stopSpeakerListening: (() -> Unit)? = null
+    private var stopWebcamListening: (() -> Unit)? = null
+    private var stopMicrophoneListening: (() -> Unit)? = null
     private var paused = true
 
     /** Bumped by every connect(); callbacks of an older connection compare against it and drop. */
@@ -139,6 +155,16 @@ class DeckActivity : Activity() {
 
     /** An `alerts` message arrived on the current connection. */
     private var alertsThisConnection = false
+
+    /** What runs on the computer; kept over a lost connection until the next one tells. */
+    private var plugins = RunningPlugins()
+
+    /** Camera and microphone, if asked for while another app or a dialog was in front. */
+    private val whenResumed = LinkedHashSet<CaptureControl<*>>()
+
+    /** A permission dialog of [turnOn] is open; Android refuses a second one. */
+    private var asking = false
+    private val noPlugins = Runnable { showPlugins(RunningPlugins()) }
     private val askWithDefaults = Runnable {
         if (!destroyed) Reminders.maybeRequestPermission(this, Alerts())
     }
@@ -227,8 +253,12 @@ class DeckActivity : Activity() {
                 // Pairing with a different agent: its reminders must not keep firing meanwhile.
                 val reminders = ReminderStore.of(this@DeckActivity)
                 if (reminders.agentId() != agentId) Reminders.forget(this@DeckActivity)
-                // The speaker still plays the computer it was paired with; it is one tap away again.
-                runOnUiThread { Speaker.stop() }
+                // These are still with the computer it was paired with; they are one tap away again.
+                runOnUiThread {
+                    Speaker.stop()
+                    Webcam.stop()
+                    Microphone.stop()
+                }
             }
         }
 
@@ -326,6 +356,20 @@ class DeckActivity : Activity() {
             if (!paused) Reminders.requestPermission(this@DeckActivity)
         }
 
+        override fun onPlugins(m: Plugins) = runOnUiThread {
+            if (!current()) return@runOnUiThread
+            handler.removeCallbacks(noPlugins)
+            showPlugins(RunningPlugins(m.ids.toSet()))
+        }
+
+        override fun onPluginMessage(m: PluginMessage) = runOnUiThread {
+            if (!current() || !PluginData.isStart(m.data)) return@runOnUiThread
+            when (m.plugin) {
+                RunningPlugins.WEBCAM -> turnOn(Webcam)
+                RunningPlugins.MICROPHONE -> turnOn(Microphone)
+            }
+        }
+
         override fun onAlerts(m: Alerts) = runOnUiThread {
             if (!current()) return@runOnUiThread
             alertsThisConnection = true
@@ -391,6 +435,9 @@ class DeckActivity : Activity() {
         paused = false
         handler.removeCallbacks(clockTick)
         handler.post(clockTick)
+        val waiting = whenResumed.toList()
+        whenResumed.clear()
+        waiting.forEach(::turnOn)
         if (terminal) return
         if (live) {
             if (welcomed) {
@@ -412,6 +459,26 @@ class DeckActivity : Activity() {
         // Cheap stuck-key guard: a finger can be lifted while we are backgrounded.
         factory.decks.cancelAll()
         super.onPause()
+    }
+
+    override fun onStop() {
+        super.onStop()
+        if (isChangingConfigurations) return
+        Webcam.onHidden(this)
+        Microphone.onHidden(this)
+    }
+
+    /** Now, or as soon as this is in front and no permission dialog is open. */
+    private fun turnOn(control: CaptureControl<*>) {
+        if (paused || asking) whenResumed += control else asking = control.request(this)
+    }
+
+    override fun onRequestPermissionsResult(code: Int, permissions: Array<out String>, results: IntArray) {
+        super.onRequestPermissionsResult(code, permissions, results)
+        val control = listOf(Webcam, Microphone).find { it.requestCode == code } ?: return
+        asking = false
+        whenResumed -= control // answered: do not ask again right away
+        control.onPermissions(this, permissions, results)
     }
 
     private fun buildUi(restoreSlide: String?) {
@@ -482,7 +549,19 @@ class DeckActivity : Activity() {
         bubble = SoundBubble(this) { actions.toggleSpeaker() }
         root.addView(bubble, FrameLayout.LayoutParams(bubble.sizePx, bubble.sizePx))
         bubble.show(data.speaker)
-        root.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> bubble.settle() }
+        cameraBar = CameraBar(this) { turnOn(Webcam) }.also { stopWebcamListening = Webcam.listen(it::show) }
+        microphoneBar = CaptureBar(
+            this, R.drawable.ic_microphone, "Use this phone as a microphone", "Turn the microphone off",
+            "microphonePlace", BubblePlace(BubblePlace.Edge.LEFT, 0.5f), Microphone,
+        ) { turnOn(Microphone) }.also { stopMicrophoneListening = Microphone.listen(it::show) }
+        for (bar in listOf(cameraBar, microphoneBar)) {
+            root.addView(bar, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        }
+        root.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+            bubble.float.settle()
+            cameraBar.float.settle()
+            microphoneBar.float.settle()
+        }
         setContentView(root)
     }
 
@@ -495,6 +574,17 @@ class DeckActivity : Activity() {
         }
         pager.setSlides(next.map { it.id }, placeholder, pageViews::getValue)
         syncSubscription()
+    }
+
+    /** Hides what belongs to a plugin that does not run on the computer. */
+    private fun showPlugins(next: RunningPlugins) {
+        if (next == plugins) return
+        plugins = next
+        data.speakerAvailable = next.phoneAudio
+        data.changed(PanelData.Kind.SPEAKER)
+        bubble.available = next.phoneAudio
+        cameraBar.available = next.webcam
+        microphoneBar.available = next.microphone
     }
 
     private fun showWeather(m: Weather?) {
@@ -530,6 +620,7 @@ class DeckActivity : Activity() {
         welcomed = false
         subscribed = Subscriptions.NONE
         pairSaved = false
+        whenResumed.clear()
         data.clear() // the previous session's numbers must not flash
         latency.text = ""
         if (policy.failures() == 0) overlay.visibility = View.GONE
@@ -582,6 +673,8 @@ class DeckActivity : Activity() {
         data.changed(PanelData.Kind.STATUS)
         batteryMonitor.onWelcomed()
         alertsThisConnection = false
+        handler.removeCallbacks(noPlugins)
+        handler.postDelayed(noPlugins, PLUGINS_WAIT_MS) // it may be too old to tell
         icons.activate() // the encrypted session is up: icon requests may go out
         subscribed = Subscriptions.NONE // a fresh session starts unsubscribed
         deckPage = "" // and on the home page
@@ -619,6 +712,7 @@ class DeckActivity : Activity() {
             code == "unknownDevice" || code == "authFailed" -> {
                 // This phone is no longer paired: stop reminders from the old agent's data.
                 Reminders.forget(this)
+                showPlugins(RunningPlugins())
                 val name = store.load()?.agentName ?: getString(R.string.unnamed_agent)
                 showTerminal(getString(R.string.no_longer_paired, name), Action.PairAgain)
             }
@@ -683,6 +777,8 @@ class DeckActivity : Activity() {
         factory.decks.cancelAll()
         unregisterReceiver(batteryReceiver)
         stopSpeakerListening?.invoke()
+        stopWebcamListening?.invoke()
+        stopMicrophoneListening?.invoke()
         conn?.close()
         super.onDestroy()
     }
@@ -718,6 +814,7 @@ class DeckActivity : Activity() {
         private const val OVERLAY_BG = 0xE607080C.toInt() // DashTheme.BG at 90 %
         private const val PING_MS = 2000L
         private const val ALERTS_WAIT_MS = 2000L
+        private const val PLUGINS_WAIT_MS = 2000L
         private const val ICON_CAP_PX = 256
         private const val UI_PREFS = "deckstudio_ui"
         private const val KEY_SLIDE = "slide"

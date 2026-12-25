@@ -19,6 +19,8 @@
     <string name="scan_qr">Scan QR to pair</string>
     <string name="paste_link_hint">Paste pairing link (deckstudio://pair?…)</string>
     <string name="pair_with_link">Pair with link</string>
+    <string name="foreign_letter_link">\"%1$s\" cannot be in a pairing link. If you typed it, your keyboard changed it: paste the link or use an English keyboard</string>
+    <string name="foreign_letter_host">\"%1$s\" cannot be in an address. If you typed it, your keyboard changed it: use an English keyboard</string>
     <string name="invalid_pairing_link">Not a valid DeckStudio pairing link</string>
     <string name="paired_agent">Paired computer: %1$s</string>
     <string name="unnamed_agent">DeckStudio agent</string>

@@ -1,25 +1,23 @@
-package io.github.rickymta.deckstudio.speaker
+package io.github.rickymta.deckstudio.net
 
-import io.github.rickymta.deckstudio.net.AgentDiscovery
-import io.github.rickymta.deckstudio.net.FoundService
-import io.github.rickymta.deckstudio.net.ReconnectPolicy
-import io.github.rickymta.deckstudio.net.Scheduler
 import java.util.Random
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Test
 
-class SpeakerLogicTest {
+class LinkLogicTest {
+    private enum class Problem { DISCONNECTED, GAVE_UP }
+
     private var now = 0L
     private var pending: Runnable? = null
     private var search: ((FoundService?) -> Unit)? = null
     private var candidate: Pair<String, Int>? = null
     private var dials = 0
     private var hangUps = 0
-    private val shown = ArrayList<SpeakerStatus>()
+    private val shown = ArrayList<Pair<LinkState, Problem?>>()
 
-    private val logic = SpeakerLogic(
+    private val logic = LinkLogic(
         ReconnectPolicy(Random(1)),
         object : Scheduler {
             override fun post(delayMs: Long, action: Runnable) { pending = action }
@@ -34,10 +32,12 @@ class SpeakerLogicTest {
         clock = { now },
         dial = { dials++ },
         hangUp = { hangUps++ },
-        onStatus = { shown += it },
+        gaveUp = Problem.GAVE_UP,
+        giveUpMs = GIVE_UP_MS,
+        onStatus = { state, problem -> shown += state to problem },
     )
 
-    private val state get() = logic.status.state
+    private val state get() = logic.state
 
     @Test fun turnsOnAndOff() {
         logic.start()
@@ -47,21 +47,30 @@ class SpeakerLogicTest {
         logic.stop()
         assertEquals(1, hangUps)
         assertEquals(
-            listOf(SpeakerState.CONNECTING, SpeakerState.ON, SpeakerState.OFF),
-            shown.map { it.state },
+            listOf(LinkState.CONNECTING, LinkState.ON, LinkState.OFF),
+            shown.map { it.first },
         )
-        assertNull(logic.status.problem)
+        assertNull(shown.last().second)
     }
 
     @Test fun aLostConnectionIsDialedAgain() {
         logic.start()
         logic.onStreaming()
         logic.onClosed()
-        assertEquals(SpeakerState.RECONNECTING, state)
+        assertEquals(LinkState.RECONNECTING, state)
         pending!!.run()
         assertEquals(2, dials)
         logic.onStreaming()
-        assertEquals(SpeakerState.ON, state)
+        assertEquals(LinkState.ON, state)
+    }
+
+    @Test fun aStartWhileWaitingDialsAtOnce() {
+        logic.start()
+        logic.onClosed()
+        logic.start()
+        assertNull(pending)
+        assertEquals(2, dials)
+        assertEquals(LinkState.RECONNECTING, state)
     }
 
     @Test fun offCancelsAPendingReconnect() {
@@ -74,7 +83,7 @@ class SpeakerLogicTest {
         logic.onClosed()
         logic.onStreaming()
         assertEquals(1, dials)
-        assertEquals(SpeakerState.OFF, state)
+        assertEquals(LinkState.OFF, state)
     }
 
     @Test fun aComputerWithANewAddressIsSearched() {
@@ -90,25 +99,29 @@ class SpeakerLogicTest {
     @Test fun aProblemStopsForGood() {
         logic.start()
         logic.onStreaming()
-        logic.stop(SpeakerProblem.DISCONNECTED)
+        logic.stop(Problem.DISCONNECTED)
         logic.onClosed()
         assertNull(pending)
-        assertEquals(SpeakerStatus(SpeakerState.OFF, SpeakerProblem.DISCONNECTED), logic.status)
+        assertEquals(LinkState.OFF to Problem.DISCONNECTED, shown.last())
         logic.start() // the next tap forgets it
-        assertEquals(SpeakerStatus(SpeakerState.CONNECTING), logic.status)
+        assertEquals(LinkState.CONNECTING to null, shown.last())
     }
 
     @Test fun tenMinutesWithoutTheComputerTurnItOff() {
         logic.start()
-        now = SpeakerLogic.GIVE_UP_MS * 3
+        now = GIVE_UP_MS * 3
         logic.onStreaming()
-        now += SpeakerLogic.GIVE_UP_MS * 3 // a long session does not count
+        now += GIVE_UP_MS * 3 // a long session does not count
         logic.onClosed()
-        now += SpeakerLogic.GIVE_UP_MS - 1
+        now += GIVE_UP_MS - 1
         logic.onClosed()
-        assertEquals(SpeakerState.RECONNECTING, state)
+        assertEquals(LinkState.RECONNECTING, state)
         now += 1
         logic.onClosed()
-        assertEquals(SpeakerStatus(SpeakerState.OFF, SpeakerProblem.GAVE_UP), logic.status)
+        assertEquals(LinkState.OFF to Problem.GAVE_UP, shown.last())
+    }
+
+    private companion object {
+        const val GIVE_UP_MS = 10 * 60_000L
     }
 }

@@ -1,7 +1,7 @@
-package io.github.rickymta.deckstudio.speaker
+package io.github.rickymta.deckstudio.ui
 
 /**
- * Where the sound bubble rests: at one edge of the screen, [along] of the way down or to the right
+ * Where a floating button rests: at one edge of the screen, [along] of the way down or to the right
  * (0 to 1), so it finds the same spot again on a screen of another size.
  */
 data class BubblePlace(val edge: Edge, val along: Float) {
@@ -22,28 +22,26 @@ data class BubblePlace(val edge: Edge, val along: Float) {
     override fun toString() = "${edge.name[0]}$along"
 
     companion object {
-        val DEFAULT = BubblePlace(Edge.RIGHT, 0.5f)
-
-        /** Where a bubble let go at [left], [top] comes to rest: the nearest edge. */
-        fun near(left: Float, top: Float, width: Int, height: Int, size: Int, margin: Int): BubblePlace {
+        /** Where something of [w] x [h] let go at [left], [top] comes to rest: the nearest edge. */
+        fun near(left: Float, top: Float, width: Int, height: Int, w: Int, h: Int, margin: Int): BubblePlace {
             val edge = listOf(
                 Edge.LEFT to left,
-                Edge.RIGHT to width - size - left,
+                Edge.RIGHT to width - w - left,
                 Edge.TOP to top,
-                Edge.BOTTOM to height - size - top,
+                Edge.BOTTOM to height - h - top,
             ).minByOrNull { it.second }!!.first
             val along = if (edge == Edge.LEFT || edge == Edge.RIGHT) {
-                (top - margin) / room(height, size, margin)
+                (top - margin) / room(height, h, margin)
             } else {
-                (left - margin) / room(width, size, margin)
+                (left - margin) / room(width, w, margin)
             }
             return BubblePlace(edge, along.coerceIn(0f, 1f))
         }
 
         /** Reads what [toString] wrote. */
-        fun parse(s: String?): BubblePlace {
-            val edge = Edge.entries.find { it.name[0] == s?.firstOrNull() } ?: return DEFAULT
-            val along = s!!.drop(1).toFloatOrNull()?.takeIf { it in 0f..1f } ?: return DEFAULT
+        fun parse(s: String?, default: BubblePlace): BubblePlace {
+            val edge = Edge.entries.find { it.name[0] == s?.firstOrNull() } ?: return default
+            val along = s!!.drop(1).toFloatOrNull()?.takeIf { it in 0f..1f } ?: return default
             return BubblePlace(edge, along)
         }
 

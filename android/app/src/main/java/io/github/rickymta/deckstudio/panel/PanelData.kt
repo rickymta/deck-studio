@@ -35,8 +35,12 @@ class PanelData {
     /** SystemClock.elapsedRealtime() when [media] arrived. */
     var mediaReceivedAt: Long = 0
 
+    // SPEAKER
     /** This phone as the speaker of the computer; it has a connection of its own. */
     var speaker: SpeakerStatus = SpeakerStatus.OFF
+
+    /** False when the plugin for it does not run on the computer. */
+    var speakerAvailable = true
 
     private class Listener(val kinds: Set<Kind>, val onChange: () -> Unit)
 
