@@ -15,9 +15,13 @@ $version = (Get-Content -Raw (Join-Path $root 'package.json') | ConvertFrom-Json
 
 # id -> các crate cần build, các file trong thư mục build của chúng.
 $plugins = @{
-    webcam = @{
+    webcam     = @{
         Crates = 'deckstudio-webcam', 'deckstudio-webcam-source'
         Files  = 'deckstudio-webcam.exe', 'deckstudio_webcam_source.dll'
+    }
+    microphone = @{
+        Crates = 'deckstudio-microphone'
+        Files  = 'deckstudio-microphone.exe'
     }
 }
 

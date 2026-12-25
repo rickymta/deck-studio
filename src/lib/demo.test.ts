@@ -82,6 +82,25 @@ describe('demo', () => {
     expect(webcam()).toMatchObject({ installed: false, enabled: false })
   })
 
+  it('runs the microphone', () => {
+    const demo = createDemo(vi.fn())
+    const state = () => (demo('plugins') as Plugin[]).find((p) => p.id === 'microphone')!.state
+    const call = (method: string, params: object) =>
+      demo('plugin_call', { id: 'microphone', method, params })
+    demo('install_plugin', { id: 'microphone' })
+    expect(state()).toMatchObject({ output: { virtual: true }, source: null, level: 0 })
+
+    call('start', { deviceId: 'demo-phone-1' })
+    expect(state()).toMatchObject({ source: { deviceId: 'demo-phone-1', name: 'Pixel 8' } })
+    expect((state() as { level: number }).level).toBeGreaterThan(0)
+    call('settings', { output: 'speakers', gain: 150, muted: true, noiseSuppression: false })
+    expect(state()).toMatchObject({ output: { id: 'speakers' }, settings: { gain: 150 } })
+    call('settings', { output: null, gain: 100, muted: false, noiseSuppression: true })
+    expect(state()).toMatchObject({ output: { virtual: true } })
+    call('stop', {})
+    expect(state()).toMatchObject({ source: null, level: 0 })
+  })
+
   it('turns a part of the app off and on', () => {
     const demo = createDemo(vi.fn())
     const obs = () => (demo('plugins') as Plugin[]).find((p) => p.id === 'obs')!

@@ -28,6 +28,11 @@ const webcam = (patch: Partial<Plugin>): Plugin => ({
   builtIn: false,
   ...patch,
 })
+const microphone = (patch: Partial<Plugin>): Plugin => ({
+  ...builtIn('microphone', 'Microphone'),
+  builtIn: false,
+  ...patch,
+})
 const labels = (plugins: Plugin[] | null) => visibleSections(plugins).map((s) => s.label)
 
 describe('sections', () => {
@@ -59,14 +64,23 @@ describe('sections', () => {
     expect(section?.description).not.toMatch(/to-do/)
   })
 
-  it('show the webcam while it runs or comes back, not when it is off or has given up', () => {
-    const shown = (patch: Partial<Plugin>) => labels([webcam(patch)]).includes('Webcam')
+  it.each([
+    ['Webcam', webcam],
+    ['Microphone', microphone],
+  ])('show %s while it runs or comes back, not when it is off or has given up', (name, plugin) => {
+    const shown = (patch: Partial<Plugin>) => labels([plugin(patch)]).includes(name)
     expect(shown({ status: 'running' })).toBe(true)
     expect(shown({ status: 'starting' })).toBe(true)
     expect(shown({ status: 'off', enabled: false })).toBe(false)
     expect(shown({ status: 'installing' })).toBe(false)
     expect(shown({ status: 'failed' })).toBe(false)
-    expect(labels(null)).not.toContain('Webcam')
+    expect(labels(null)).not.toContain(name)
+  })
+
+  it('show the webcam and the microphone apart from each other', () => {
+    const off = { enabled: false, status: 'off' } as const
+    expect(labels([webcam({}), microphone(off)])).not.toContain('Microphone')
+    expect(labels([webcam(off), microphone({})])).not.toContain('Webcam')
   })
 })
 

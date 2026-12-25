@@ -665,6 +665,7 @@ pub fn run() {
             plugins_cmd::install_plugin,
             plugins_cmd::uninstall_plugin,
             plugins_cmd::enable_plugin,
+            plugins_cmd::open_link,
             dashboard_cmd::search_places,
             dashboard_cmd::set_place,
             dashboard_cmd::get_place,

@@ -55,7 +55,7 @@ const fn built_in(id: &'static str, name: &'static str, description: &'static st
 }
 
 /// Every plugin, in the order of the page.
-const KNOWN: [Known; 7] = [
+const KNOWN: [Known; 8] = [
     Known {
         id: "webcam",
         name: "Webcam",
@@ -64,6 +64,15 @@ const KNOWN: [Known; 7] = [
         built_in: false,
         targets: &["x86_64-pc-windows-msvc"],
         windows_build: 22000,
+    },
+    Known {
+        id: "microphone",
+        name: "Microphone",
+        description: "Use a phone as a microphone in Zoom, Teams and other apps. \
+                      Needs the VB-CABLE driver.",
+        built_in: false,
+        targets: &["x86_64-pc-windows-msvc"],
+        windows_build: 0,
     },
     built_in(
         PHONE_AUDIO,

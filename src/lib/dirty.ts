@@ -1,5 +1,13 @@
 export type SectionId =
-  'pages' | 'buttons' | 'planner' | 'devices' | 'audio' | 'webcam' | 'plugins' | 'general'
+  | 'pages'
+  | 'buttons'
+  | 'planner'
+  | 'devices'
+  | 'audio'
+  | 'webcam'
+  | 'microphone'
+  | 'plugins'
+  | 'general'
 
 /** What a section offers to the top bar; without `save`/`revert` it shows no buttons. */
 export interface SectionActions {
@@ -42,6 +50,11 @@ export const SECTIONS: Section[] = [
     id: 'webcam',
     label: 'Webcam',
     description: 'Use the camera of a phone as the webcam of this computer.',
+  },
+  {
+    id: 'microphone',
+    label: 'Microphone',
+    description: 'Use a phone as the microphone of this computer.',
   },
   {
     id: 'plugins',

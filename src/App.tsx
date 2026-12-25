@@ -10,6 +10,7 @@ import GeneralSection from './components/sections/GeneralSection'
 import PhoneAudioSection from './components/sections/PhoneAudioSection'
 import PlannerSection from './components/sections/PlannerSection'
 import PluginsSection from './components/sections/PluginsSection'
+import MicrophonePage from './components/sections/MicrophonePage'
 import WebcamPage from './components/sections/WebcamPage'
 import AppShell from './components/shell/AppShell'
 import type { DeckTarget } from './lib/deck'
@@ -34,6 +35,7 @@ export default function App() {
   const { plugins, failure: pluginFailure } = usePlugins()
   const off = useMemo(() => offPlugins(plugins), [plugins])
   const webcam = plugins?.find((p) => p.id === 'webcam')
+  const microphone = plugins?.find((p) => p.id === 'microphone')
 
   const sections = visibleSections(plugins)
   const has = (id: SectionId) => sections.some((s) => s.id === id)
@@ -124,6 +126,7 @@ export default function App() {
         devices: false,
         audio: false,
         webcam: false,
+        microphone: false,
         plugins: false,
         general: false,
       }}
@@ -169,6 +172,11 @@ export default function App() {
       {has('webcam') && webcam && (
         <div hidden={section !== 'webcam'}>
           <WebcamPage plugin={webcam} devices={devices} />
+        </div>
+      )}
+      {has('microphone') && microphone && (
+        <div hidden={section !== 'microphone'}>
+          <MicrophonePage plugin={microphone} devices={devices} />
         </div>
       )}
       <div hidden={section !== 'plugins'}>

@@ -79,7 +79,7 @@ Tên file dạng `DeckStudio_<version>_<nền-tảng>.<đuôi>`:
 | Windows x64   | `DeckStudio_<v>_windows-x64.msi`, `DeckStudio_<v>_windows-x64-setup.exe` |
 | Linux x64     | `DeckStudio_<v>_linux-x64.deb`, `.rpm`, `.AppImage`                  |
 | Android       | `DeckStudio_<v>_android.apk`                                         |
-| Plugin        | `deckstudio-plugin-<id>_<v>_<target>.zip` (app tự tải; hiện có `webcam` cho Windows x64) |
+| Plugin        | `deckstudio-plugin-<id>_<v>_<target>.zip` (app tự tải; hiện có `webcam` và `microphone` cho Windows x64) |
 | Kiểm tra      | `SHA256SUMS.txt`                                                     |
 
 ## Plugin

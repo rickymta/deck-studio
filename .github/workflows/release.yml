@@ -131,7 +131,7 @@ jobs:
             gh release create "$TAG" --draft --verify-tag --title "DeckStudio $TAG" "${notes_args[@]}" "${flags[@]}"
           fi
 
-  # Các plugin tải về (hiện chỉ webcam, chỉ Windows x64). App chỉ cài file có đúng mã SHA-256 nhúng lúc
+  # Các plugin tải về (webcam và microphone, chỉ Windows x64). App chỉ cài file có đúng mã SHA-256 nhúng lúc
   # build, nên job này phải xong trước job build và danh sách mã đi thẳng sang đó qua output.
   plugins:
     name: Build plugins

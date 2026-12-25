@@ -112,7 +112,7 @@ fn wait_running(plugins: &Plugins) {
 }
 
 #[test]
-fn a_new_computer_has_the_built_in_ones_on_and_no_webcam() {
+fn a_new_computer_has_the_built_in_ones_on_and_no_downloads() {
     let rig = Rig::new();
     let plugins = Plugins::new(rig.config(VERSION, ""));
     let list = plugins.list();
@@ -121,6 +121,7 @@ fn a_new_computer_has_the_built_in_ones_on_and_no_webcam() {
         ids,
         [
             "webcam",
+            "microphone",
             "phone-audio",
             "obs",
             "hardware",
@@ -129,30 +130,32 @@ fn a_new_computer_has_the_built_in_ones_on_and_no_webcam() {
             "planner"
         ]
     );
-    for p in &list[1..] {
+    for p in &list[2..] {
         assert!(
             p.built_in && p.supported && p.installed && p.enabled,
             "{p:?}"
         );
         assert_eq!(p.status, Status::Running);
     }
-    let webcam = serde_json::to_value(&list[0]).unwrap();
-    assert_eq!(
-        webcam,
-        json!({
-            "id": "webcam",
-            "name": "Webcam",
-            "description": webcam["description"],
-            "builtIn": false,
-            "supported": true,
-            "installed": false,
-            "enabled": false,
-            "status": "off",
-            "error": null,
-            "state": null,
-        })
-    );
-    assert_eq!(*plugins.ids().borrow(), ids[1..]);
+    for (info, name) in list.iter().zip(["Webcam", "Microphone"]) {
+        let json = serde_json::to_value(info).unwrap();
+        assert_eq!(
+            json,
+            json!({
+                "id": info.id,
+                "name": name,
+                "description": json["description"],
+                "builtIn": false,
+                "supported": true,
+                "installed": false,
+                "enabled": false,
+                "status": "off",
+                "error": null,
+                "state": null,
+            })
+        );
+    }
+    assert_eq!(*plugins.ids().borrow(), ids[2..]);
 }
 
 #[test]
@@ -519,6 +522,21 @@ fn it_is_offered_only_where_it_works() {
     };
     assert!(!supported(on(19045)), "Windows 10");
     assert!(supported(on(22000)));
+}
+
+#[test]
+fn the_microphone_works_on_windows_10_but_only_on_windows() {
+    let rig = Rig::new();
+    let on = |target, build| {
+        let config = Config {
+            release: Release::new(VERSION, target, ""),
+            windows_build: build,
+            ..rig.config(VERSION, "")
+        };
+        info(&Plugins::new(config), "microphone").supported
+    };
+    assert!(on("x86_64-pc-windows-msvc", Some(19045)));
+    assert!(!on("aarch64-apple-darwin", None));
 }
 
 #[test]

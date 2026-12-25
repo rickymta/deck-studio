@@ -643,15 +643,22 @@ const builtIn = (id: string, name: string, description: string): Plugin => ({
   ...{ status: 'running', error: null, state: null },
 })
 
+const download = (id: string, name: string, description: string): Plugin => ({
+  ...builtIn(id, name, description),
+  ...{ builtIn: false, installed: false, enabled: false, status: 'off' },
+})
+
 const samplePlugins = (): Plugin[] => [
-  {
-    ...builtIn(
-      'webcam',
-      'Webcam',
-      'Use the camera of a phone as a webcam in Zoom, Teams and other apps. Needs Windows 11.',
-    ),
-    ...{ builtIn: false, installed: false, enabled: false, status: 'off' },
-  },
+  download(
+    'webcam',
+    'Webcam',
+    'Use the camera of a phone as a webcam in Zoom, Teams and other apps. Needs Windows 11.',
+  ),
+  download(
+    'microphone',
+    'Microphone',
+    'Use a phone as a microphone in Zoom, Teams and other apps. Needs the VB-CABLE driver.',
+  ),
   builtIn(
     'phone-audio',
     'Phone audio',
@@ -668,7 +675,8 @@ const samplePlugins = (): Plugin[] => [
   builtIn('planner', 'Planner', 'To-dos and their reminders on the computer and on phones.'),
 ]
 
-/** The `state` of the webcam plugin; see protocol/PLUGINS.md. */
+// The first `state` of the downloaded plugins; see protocol/PLUGINS.md.
+
 const WEBCAM_READY = {
   camera: 'ready',
   error: null,
@@ -683,6 +691,20 @@ const WEBCAM_READY = {
     mirror: false,
   } as object,
 }
+
+const CABLE = { id: 'cable', name: 'CABLE Input (VB-Audio Virtual Cable)', virtual: true }
+const MICROPHONE_READY = {
+  outputs: [CABLE, { id: 'speakers', name: 'Speakers (Realtek Audio)', virtual: false }],
+  output: CABLE,
+  error: null,
+  source: null as null | object,
+  level: 0,
+  settings: { output: null, gain: 100, muted: false, noiseSuppression: true } as {
+    output: string | null
+  },
+}
+
+const READY: Record<string, object> = { webcam: WEBCAM_READY, microphone: MICROPHONE_READY }
 
 // ---------------------------------------------------------------- commands
 
@@ -748,7 +770,7 @@ export function createDemo(emit: Emit): (cmd: string, args?: unknown) => unknown
   const changePlugin = (id: string, patch: Partial<Plugin>) => {
     const plugin = Object.assign(pluginOf(id), patch)
     plugin.status = plugin.enabled ? 'running' : 'off'
-    if (id === 'webcam' && !patch.state) plugin.state = plugin.enabled ? WEBCAM_READY : null
+    if (id in READY && !patch.state) plugin.state = plugin.enabled ? READY[id] : null
     emit('plugins-changed', null)
     if (id === 'obs') emit('obs-status', obsStatus())
     return null
@@ -843,16 +865,21 @@ export function createDemo(emit: Emit): (cmd: string, args?: unknown) => unknown
       changePlugin(id, { installed: false, enabled: false }),
     enable_plugin: ({ id, on }: { id: string; on: boolean }) => changePlugin(id, { enabled: on }),
     plugin_call: ({ id, method, params }: { id: string; method: string; params: object }) => {
-      const state = pluginOf(id).state as typeof WEBCAM_READY | null
+      const state = pluginOf(id).state
       if (!state) throw `${pluginOf(id).name} is not running`
-      if (method === 'settings') return changePlugin(id, { state: { ...state, settings: params } })
-      const phone = devices.find((d) => 'deviceId' in params && d.deviceId === params.deviceId)
-      const source = phone && {
-        ...{ deviceId: phone.deviceId, name: phone.name },
-        ...{ width: 1280, height: 720, fps: 30 },
+      const change = (patch: object) => changePlugin(id, { state: { ...state, ...patch } })
+      const found = devices.find((d) => 'deviceId' in params && d.deviceId === params.deviceId)
+      const phone = found && { deviceId: found.deviceId, name: found.name }
+      if (id === 'microphone') {
+        if (method !== 'settings') return change({ source: phone ?? null, level: phone ? 42 : 0 })
+        const wanted = (params as typeof MICROPHONE_READY.settings).output ?? CABLE.id
+        const output = MICROPHONE_READY.outputs.find((o) => o.id === wanted) ?? null
+        return change({ settings: params, output })
       }
-      return changePlugin(id, { state: { ...state, source: source ?? null } })
+      if (method === 'settings') return change({ settings: params })
+      return change({ source: phone ? { ...phone, width: 1280, height: 720, fps: 30 } : null })
     },
+    open_link: unavailable,
 
     search_places: ({ query }: { query: string }) =>
       PLACES.filter((p) => p.name.toLowerCase().startsWith(query.trim().toLowerCase())),

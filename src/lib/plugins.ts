@@ -38,6 +38,9 @@ export const enablePlugin = (id: string, on: boolean) => invoke<void>('enable_pl
 export const pluginCall = <T = unknown>(id: string, method: string, params: object = {}) =>
   invoke<T>('plugin_call', { id, method, params })
 
+/** Opens a page a plugin needs in the browser; the agent refuses all but the ones it knows. */
+export const openLink = (url: string) => invoke<void>('open_link', { url })
+
 /** The plugins, kept up to date; null until they are known. */
 export function usePlugins(): { plugins: Plugin[] | null; failure: string | null } {
   const [plugins, setPlugins] = useState<Plugin[] | null>(null)
@@ -91,7 +94,8 @@ export function offPlugins(plugins: Plugin[] | null): OffPlugins {
 /** The sidebar. Until the plugins are known, all parts of the app are there. */
 export function visibleSections(plugins: Plugin[] | null): Section[] {
   const off = offPlugins(plugins)
-  const webcam = plugins?.find((p) => p.id === 'webcam')
+  const works = (id: string) =>
+    plugins?.some((p) => p.id === id && ['starting', 'running'].includes(p.status))
   return SECTIONS.flatMap((section) => {
     switch (section.id) {
       case 'audio':
@@ -102,7 +106,8 @@ export function visibleSections(plugins: Plugin[] | null): Section[] {
         if (off.has('weather')) return []
         return [{ ...section, label: 'Weather', description: 'The city your phone shows.' }]
       case 'webcam':
-        return webcam && ['starting', 'running'].includes(webcam.status) ? [section] : []
+      case 'microphone':
+        return works(section.id) ? [section] : []
       default:
         return [section]
     }

@@ -4,6 +4,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
+use deckstudio_core::launcher::{Launcher, SystemLauncher};
 use deckstudio_core::obs::ObsClient;
 use deckstudio_core::plugins::process::Timing;
 use deckstudio_core::plugins::{Config, Fetch, OBS, PluginInfo, Plugins, Release};
@@ -202,12 +203,50 @@ pub async fn enable_plugin(agent: State<'_, Agent>, id: String, on: bool) -> Res
     blocking(move || state.enable_plugin(&id, on)).await
 }
 
+/// Pages that a plugin may send the user to: the driver of the virtual microphone.
+const LINKS: [&str; 1] = ["https://vb-audio.com/Cable/"];
+
+fn open_known(launcher: &dyn Launcher, url: &str) -> Result<(), String> {
+    if !LINKS.contains(&url) {
+        return Err("DeckStudio does not open this page.".to_owned());
+    }
+    launcher
+        .open_url(url)
+        .map_err(|_| "Cannot open the browser.".to_owned())
+}
+
+/// Opens one of [`LINKS`] in the browser of the user.
+#[tauri::command]
+pub fn open_link(url: String) -> Result<(), String> {
+    open_known(&SystemLauncher, &url)
+}
+
 #[cfg(test)]
 mod tests {
     use std::io::{Read, Write};
     use std::net::TcpListener;
 
+    use deckstudio_core::launcher::{LaunchCall, RecordingLauncher};
+
     use super::*;
+
+    #[test]
+    fn only_the_pages_plugins_need_are_opened() {
+        let launcher = RecordingLauncher::default();
+        for url in [
+            "https://example.com/",
+            "https://vb-audio.com/Cable/../x",
+            "https://vb-audio.com.example.com/Cable/",
+            "calc.exe",
+            "",
+        ] {
+            assert!(open_known(&launcher, url).is_err(), "{url}");
+        }
+        open_known(&launcher, "https://vb-audio.com/Cable/").unwrap();
+        let opened = LaunchCall::Url("https://vb-audio.com/Cable/".to_owned());
+        assert_eq!(launcher.calls(), [opened]);
+        assert!(open_known(&RecordingLauncher::failing("no"), LINKS[0]).is_err());
+    }
 
     /// Answers one request with `answer` and then waits; returns the URL and the request.
     fn serve(answer: &'static [u8]) -> (String, std::thread::JoinHandle<String>) {

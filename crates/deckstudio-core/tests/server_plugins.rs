@@ -527,9 +527,16 @@ async fn phone_audio_can_be_off() {
 #[tokio::test]
 async fn what_was_off_before_the_start_is_off() {
     let h = start().await;
-    assert_eq!(h.plugins.list()[2].status, Status::Running);
+    let obs = || {
+        h.plugins
+            .list()
+            .into_iter()
+            .find(|p| p.id == "obs")
+            .unwrap()
+    };
+    assert_eq!(obs().status, Status::Running);
     h.switch("obs", false).await;
-    assert_eq!(h.plugins.list()[2].status, Status::Off);
+    assert_eq!(obs().status, Status::Off);
     let deck = h.state.deck();
     assert_eq!(deck.visible().pages[0].buttons.len(), 2);
     assert_eq!(deck.get().pages[0].buttons.len(), 3);
