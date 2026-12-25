@@ -121,7 +121,7 @@ class SoundBubble(context: Context, private val onTap: () -> Unit) : ImageView(c
 
     private companion object {
         const val SIZE_DP = 52
-        const val PADDING_DP = 15
+        const val PADDING_DP = 13
         const val MARGIN_DP = 8
         const val SNAP_MS = 180L
         const val KEY_PLACE = "place"
