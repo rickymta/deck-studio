@@ -35,5 +35,6 @@ class AgentAddressTest {
     @Test fun wsUrlIsBuiltFromParts() {
         assertEquals("http://10.0.2.2:8787/ws", AgentAddress.wsUrl("10.0.2.2", 8787))
         assertEquals("http://[fe80::1]:8787/ws", AgentAddress.wsUrl("fe80::1", 8787))
+        assertEquals("http://10.0.2.2:8787/audio", AgentAddress.wsUrl("10.0.2.2", 8787, "audio"))
     }
 }

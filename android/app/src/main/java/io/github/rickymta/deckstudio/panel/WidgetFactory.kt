@@ -15,6 +15,7 @@ import io.github.rickymta.deckstudio.panel.widgets.MetricWidget
 import io.github.rickymta.deckstudio.panel.widgets.NoteWidget
 import io.github.rickymta.deckstudio.panel.widgets.PlaceholderWidget
 import io.github.rickymta.deckstudio.panel.widgets.ProcessesWidget
+import io.github.rickymta.deckstudio.panel.widgets.SpeakerWidget
 import io.github.rickymta.deckstudio.panel.widgets.TodoWidget
 import io.github.rickymta.deckstudio.panel.widgets.WeatherWidget
 import io.github.rickymta.deckstudio.panel.widgets.WorldClockWidget
@@ -30,6 +31,7 @@ class WidgetFactory(val data: PanelData, val actions: Actions, val icons: IconCa
         /** False when it could not be sent: the to-do then stays as it is. */
         fun todoSet(id: String, done: Boolean): Boolean
         fun mediaCmd(cmd: String)
+        fun toggleSpeaker()
         fun press(id: String, page: String?)
         fun release(id: String, page: String?)
         fun cancel(id: String, page: String?)
@@ -57,6 +59,7 @@ class WidgetFactory(val data: PanelData, val actions: Actions, val icons: IconCa
         "memory" -> MemoryWidget(context, def, data)
         "processes" -> ProcessesWidget(context, def, data)
         "media" -> MediaWidget(context, def, data, actions, icons)
+        "speaker" -> SpeakerWidget(context, def, data, actions)
         "deck" -> DeckWidget(context, actions, icons).also { decks.add(it, def.options.string("page")) }
         else -> PlaceholderWidget(context, def, data)
     }

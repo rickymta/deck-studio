@@ -15,6 +15,7 @@ import io.github.rickymta.deckstudio.protocol.Procs
 import io.github.rickymta.deckstudio.protocol.Paired
 import io.github.rickymta.deckstudio.protocol.Protocol
 import io.github.rickymta.deckstudio.protocol.Screen
+import io.github.rickymta.deckstudio.protocol.SpeakerFormat
 import io.github.rickymta.deckstudio.protocol.Welcome
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
@@ -88,6 +89,9 @@ class DeckConnectionTest {
         override fun onStats(m: Stats) { events.add("stats:${m.cpu.name}:${m.gpu}") }
         override fun onAgenda(m: Agenda) { events.add("agenda:${m.todos.size}") }
         override fun onState(m: io.github.rickymta.deckstudio.protocol.State) { events.add("state:${m.buttons.size}") }
+        override fun onSpeaker(m: SpeakerFormat) { events.add("speaker:${m.sampleRate}:${m.channels}:${m.frameMs}") }
+        override fun onSpeakerStop() { events.add("speakerStop") }
+        override fun onAudio(message: ByteArray) { events.add("audio:${message.toList()}") }
         override fun onIcon(m: io.github.rickymta.deckstudio.protocol.Icon) { events.add("icon:${m.hash}:${m.png}") }
     }
 
@@ -451,6 +455,48 @@ class DeckConnectionTest {
         assertFalse(conn!!.ping())
         assertFalse(conn!!.battery(18, false))
         assertNull(agentSaw.poll(300, TimeUnit.MILLISECONDS))
+    }
+
+    @Test fun soundAndItsMessagesReachTheListener() {
+        afterAuth = { ws ->
+            ws.send(sealS2c(Protocol.encodeServer(Welcome("PC", "0.2.0", agentId))))
+            ws.send(sealS2c("""{"type":"speaker","sampleRate":48000,"channels":2,"frameMs":10}"""))
+            ws.send(s2c!!.seal(byteArrayOf(1, 5, 0, -5, -1)).toByteString())
+            ws.send(sealS2c("""{"type":"speakerStop"}"""))
+        }
+        startPaired()
+        assertEquals("welcome:PC", nextEvent())
+        assertEquals("speaker:48000:2:10", nextEvent())
+        assertEquals("audio:[1, 5, 0, -5, -1]", nextEvent())
+        assertEquals("speakerStop", nextEvent())
+    }
+
+    @Test fun soundBeforeTheWelcomeIsAViolation() {
+        afterAuth = { ws -> ws.send(s2c!!.seal(byteArrayOf(1, 5, 0)).toByteString()) }
+        startPaired()
+        assertEquals("closed:protocol violation", nextEvent())
+        assertNoMoreEvents()
+    }
+
+    @Test fun anAgentWithoutTheAddressIsToldApart() {
+        val old = MockWebServer()
+        old.enqueue(MockResponse().setResponseCode(404))
+        conn = DeckConnection(
+            OkHttpClient(), old.url("/audio").toString(), deviceId, "0.2.0", Screen(1, 1),
+            Credentials.Paired(token), listener, { 0L },
+        )
+        conn!!.connect()
+        assertEquals("closed:${DeckConnection.NO_ENDPOINT}", nextEvent())
+        old.shutdown()
+    }
+
+    @Test fun abortReportsClosedOnceAtOnce() {
+        startPaired()
+        assertEquals("welcome:DESKTOP-DEV", nextEvent())
+        assertEquals("layout:0", nextEvent())
+        conn!!.abort()
+        assertTrue(nextEvent().startsWith("closed:"))
+        assertNoMoreEvents()
     }
 
     @Test fun serverCloseReportsClosedOnce() {

@@ -30,6 +30,8 @@ import io.github.rickymta.deckstudio.protocol.Release
 import io.github.rickymta.deckstudio.protocol.Screen
 import io.github.rickymta.deckstudio.protocol.SetLevel
 import io.github.rickymta.deckstudio.protocol.Slides
+import io.github.rickymta.deckstudio.protocol.SpeakerFormat
+import io.github.rickymta.deckstudio.protocol.SpeakerStop
 import io.github.rickymta.deckstudio.protocol.State
 import io.github.rickymta.deckstudio.protocol.Stats
 import io.github.rickymta.deckstudio.protocol.StatsHistory
@@ -98,6 +100,13 @@ class DeckConnection(
         fun onPanel(m: Panel) {}
         fun onProcs(m: Procs) {}
         fun onMedia(m: Media) {}
+
+        // `/audio` only.
+        fun onSpeaker(m: SpeakerFormat) {}
+        fun onSpeakerStop() {}
+
+        /** A sound message as decrypted: [Protocol.AUDIO_FRAME], then the PCM. */
+        fun onAudio(message: ByteArray) {}
     }
 
     private enum class Stage { AWAIT_PAIRED, AWAIT_CHALLENGE, AWAIT_WELCOME, READY, CLOSED }
@@ -151,6 +160,11 @@ class DeckConnection(
 
     fun close() {
         socket?.close(1000, "bye")
+    }
+
+    /** Drops a connection that no longer answers; [Listener.onClosed] follows at once. */
+    fun abort() {
+        socket?.cancel()
     }
 
     private fun sendEncrypted(m: ClientMessage): Boolean {
@@ -255,6 +269,9 @@ class DeckConnection(
                 return violation(webSocket)
             }
             val plain = cipher.open(bytes.toByteArray()) ?: return violation(webSocket)
+            if (stage == Stage.READY && plain.isNotEmpty() && plain[0] == Protocol.AUDIO_FRAME) {
+                return listener.onAudio(plain)
+            }
             val msg = Protocol.decodeServer(String(plain, Charsets.UTF_8))
             if (stage == Stage.AWAIT_WELCOME) {
                 // The first encrypted frame must be the welcome.
@@ -280,6 +297,8 @@ class DeckConnection(
                 is Panel -> listener.onPanel(msg)
                 is Procs -> listener.onProcs(msg)
                 is Media -> listener.onMedia(msg)
+                is SpeakerFormat -> listener.onSpeaker(msg)
+                is SpeakerStop -> listener.onSpeakerStop()
                 else -> Unit
             }
         }
@@ -296,12 +315,15 @@ class DeckConnection(
         }
 
         override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
-            reportClosed(t.message ?: "connection failed")
+            reportClosed(if (response?.code == 404) NO_ENDPOINT else t.message ?: "connection failed")
         }
     }
 
-    private companion object {
-        const val NONCE_LEN = 16
-        val REJECTIONS = setOf("pairingFailed", "unknownDevice", "authFailed", "unsupportedProtocol")
+    companion object {
+        /** [Listener.onClosed] reason: the agent is too old to know this address. */
+        const val NO_ENDPOINT = "no such endpoint"
+
+        private const val NONCE_LEN = 16
+        private val REJECTIONS = setOf("pairingFailed", "unknownDevice", "authFailed", "unsupportedProtocol")
     }
 }

@@ -362,8 +362,21 @@ data class Media(
     val art: String? = null,
 ) : ServerMessage
 
+/** `/audio` only: the format of the sound frames that follow. */
+@Serializable
+@SerialName("speaker")
+data class SpeakerFormat(val sampleRate: Int, val channels: Int, val frameMs: Int) : ServerMessage
+
+/** `/audio` only: the user disconnected this phone on the computer; it must not come back by itself. */
+@Serializable
+@SerialName("speakerStop")
+data object SpeakerStop : ServerMessage
+
 object Protocol {
     const val VERSION = 2
+
+    /** First byte of a decrypted `/audio` message that is sound (16-bit little-endian PCM) and not JSON. */
+    const val AUDIO_FRAME: Byte = 1
 
     val json: Json = Json {
         classDiscriminator = "type"

@@ -63,6 +63,7 @@ import io.github.rickymta.deckstudio.protocol.Welcome
 import io.github.rickymta.deckstudio.slides.DashTheme
 import io.github.rickymta.deckstudio.slides.SlidePager
 import io.github.rickymta.deckstudio.slides.StatsBuffer
+import io.github.rickymta.deckstudio.speaker.Speaker
 import io.github.rickymta.deckstudio.ui.IconCache
 import java.util.concurrent.TimeUnit
 import okhttp3.OkHttpClient
@@ -114,6 +115,7 @@ class DeckActivity : Activity() {
     private lateinit var session: AgentSession
     private var conn: DeckConnection? = null
     private var destroyed = false
+    private var stopSpeakerListening: (() -> Unit)? = null
     private var paused = true
 
     /** Bumped by every connect(); callbacks of an older connection compare against it and drop. */
@@ -170,6 +172,8 @@ class DeckActivity : Activity() {
             conn?.mediaCmd(cmd)
         }
 
+        override fun toggleSpeaker() = Speaker.toggle(this@DeckActivity)
+
         override fun press(id: String, page: String?) {
             conn?.press(id, page)
         }
@@ -215,6 +219,8 @@ class DeckActivity : Activity() {
                 // Pairing with a different agent: its reminders must not keep firing meanwhile.
                 val reminders = ReminderStore.of(this@DeckActivity)
                 if (reminders.agentId() != agentId) Reminders.forget(this@DeckActivity)
+                // The speaker still plays the computer it was paired with; it is one tap away again.
+                runOnUiThread { Speaker.stop() }
             }
         }
 
@@ -352,6 +358,10 @@ class DeckActivity : Activity() {
             null
         }
         session = AgentSession(store, pending)
+        stopSpeakerListening = Speaker.listen {
+            data.speaker = it
+            data.changed(PanelData.Kind.SPEAKER)
+        }
         buildUi(savedInstanceState?.getString(STATE_SLIDE)
             ?: getSharedPreferences(UI_PREFS, MODE_PRIVATE).getString(KEY_SLIDE, null))
     }
@@ -652,6 +662,7 @@ class DeckActivity : Activity() {
         loop.cancel()
         factory.decks.cancelAll()
         unregisterReceiver(batteryReceiver)
+        stopSpeakerListening?.invoke()
         conn?.close()
         super.onDestroy()
     }

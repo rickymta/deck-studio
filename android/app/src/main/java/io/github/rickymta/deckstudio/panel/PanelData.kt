@@ -6,13 +6,14 @@ import io.github.rickymta.deckstudio.protocol.Stats
 import io.github.rickymta.deckstudio.protocol.Todo
 import io.github.rickymta.deckstudio.protocol.Weather
 import io.github.rickymta.deckstudio.slides.StatsBuffer
+import io.github.rickymta.deckstudio.speaker.SpeakerStatus
 
 /**
  * Everything the widgets show, held once for all pages. The activity writes a field and then calls
  * [changed]; widgets read the fields when they draw. Main thread only.
  */
 class PanelData {
-    enum class Kind { STATUS, STATS, WEATHER, TODOS, PROCS, MEDIA, CLOCK }
+    enum class Kind { STATUS, STATS, WEATHER, TODOS, PROCS, MEDIA, SPEAKER, CLOCK }
 
     // STATUS
     var agentName: String? = null
@@ -34,6 +35,9 @@ class PanelData {
     /** SystemClock.elapsedRealtime() when [media] arrived. */
     var mediaReceivedAt: Long = 0
 
+    /** This phone as the speaker of the computer; it has a connection of its own. */
+    var speaker: SpeakerStatus = SpeakerStatus.OFF
+
     private class Listener(val kinds: Set<Kind>, val onChange: () -> Unit)
 
     private val listeners = ArrayList<Listener>()
@@ -49,7 +53,7 @@ class PanelData {
         for (l in listeners.toList()) if (kind in l.kinds) l.onChange()
     }
 
-    /** A new connection starts: nothing of the previous session may show. The battery is the phone's own and stays. */
+    /** A new connection starts: nothing of the previous session may show. The battery and the speaker are the phone's own and stay. */
     fun clear() {
         agentName = null
         latencyMs = null

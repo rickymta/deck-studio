@@ -42,8 +42,8 @@ object AgentAddress {
     }
 
     /** WebSocket endpoint URL; throws [IllegalArgumentException] for an invalid host or port. */
-    fun wsUrl(host: String, port: Int): String =
-        HttpUrl.Builder().scheme("http").host(host).port(port).addPathSegment("ws").build().toString()
+    fun wsUrl(host: String, port: Int, path: String = "ws"): String =
+        HttpUrl.Builder().scheme("http").host(host).port(port).addPathSegment(path).build().toString()
 
     private fun parsePort(s: String): Int? = s.toIntOrNull()?.takeIf { it in 1..65535 }
 }
