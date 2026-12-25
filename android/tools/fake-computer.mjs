@@ -8,7 +8,7 @@
 //            curl "127.0.0.1:<port>/do?cmd=settings&width=640&facing=front"
 //            curl "127.0.0.1:<port>/do?cmd=plugins&ids=obs,webcam"      ids=none: like DeckStudio 0.0.5
 //            curl "127.0.0.1:<port>/do?cmd=stall&ms=3000"               stops reading for a while
-//            curl "127.0.0.1:<port>/do?cmd=drop"                        ends the camera's connection
+//            curl "127.0.0.1:<port>/do?cmd=drop"                        ends the camera's connection; dropdeck: the other one
 import crypto from 'node:crypto'
 import fs from 'node:fs'
 import http from 'node:http'
@@ -244,6 +244,7 @@ const server = http.createServer((q, r) => {
       break
     }
     case 'drop': camera?.ws.raw.destroy(); break
+    case 'dropdeck': for (const d of decks) d.ws.raw.destroy(); break
     case 'revoke':
       state.tokens = {}
       save()

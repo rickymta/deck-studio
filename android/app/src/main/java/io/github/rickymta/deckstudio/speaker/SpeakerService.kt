@@ -60,8 +60,9 @@ class SpeakerService : LinkService(
                 return stop(SpeakerProblem.PLAYER)
             }
             player?.close()
+            val c = conn
             player = PcmPlayer(m.sampleRate, m.channels, m.frameMs) {
-                onMain { stop(SpeakerProblem.PLAYER) }
+                onMain { if (c === conn) stop(SpeakerProblem.PLAYER) }
             }.also {
                 it.gain = gain
                 it.start()

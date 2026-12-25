@@ -685,6 +685,7 @@ class DeckActivity : Activity() {
             code == "unknownDevice" || code == "authFailed" -> {
                 // This phone is no longer paired: stop reminders from the old agent's data.
                 Reminders.forget(this)
+                showPlugins(RunningPlugins())
                 val name = store.load()?.agentName ?: getString(R.string.unnamed_agent)
                 showTerminal(getString(R.string.no_longer_paired, name), Action.PairAgain)
             }
