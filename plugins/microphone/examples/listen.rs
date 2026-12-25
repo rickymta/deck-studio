@@ -134,13 +134,19 @@ mod windows {
             let end = (part * 10).min(seconds);
             let ready = Duration::from_secs(end as u64) + Duration::from_millis(500);
             thread::sleep(ready.saturating_sub(start.elapsed()));
-            let seconds: Vec<String> = cable.lock().unwrap()[..]
-                .chunks(1000)
-                .take(end)
-                .skip((part - 1) * 10)
-                .map(|s| format!("{:.0}", decibels(s.iter().copied().fold(0.0, f32::max))))
-                .collect();
-            println!("{end:>4} s, loudest (dB): {}", seconds.join(" "));
+            let loudest = |of: &Loudness| {
+                let seconds: Vec<String> = of.lock().unwrap()[..]
+                    .chunks(1000)
+                    .take(end)
+                    .skip((part - 1) * 10)
+                    .map(|s| format!("{:.0}", decibels(s.iter().copied().fold(0.0, f32::max))))
+                    .collect();
+                seconds.join(" ")
+            };
+            println!("{end:>4} s, loudest (dB): {}", loudest(&cable));
+            if let Some((_, reference)) = &reference {
+                println!("          reference: {}", loudest(reference));
+            }
         }
 
         let cable = std::mem::take(&mut *cable.lock().unwrap());
