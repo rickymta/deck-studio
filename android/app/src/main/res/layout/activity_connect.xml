@@ -31,7 +31,7 @@
                 android:layout_height="wrap_content"
                 android:hint="@string/paste_link_hint"
                 android:importantForAutofill="no"
-                android:inputType="textUri"
+                android:inputType="textVisiblePassword|textNoSuggestions"
                 android:singleLine="true" />
 
             <Button
@@ -93,7 +93,7 @@
                     android:layout_height="wrap_content"
                     android:hint="@string/host_hint"
                     android:importantForAutofill="no"
-                    android:inputType="textUri"
+                    android:inputType="textVisiblePassword|textNoSuggestions"
                     android:singleLine="true" />
 
                 <EditText

@@ -4,6 +4,7 @@ import android.Manifest
 import android.app.Activity
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Typeface
 import android.os.Build
 import android.os.Bundle
 import android.view.View
@@ -14,6 +15,7 @@ import android.widget.Toast
 import io.github.rickymta.deckstudio.pairing.AgentStore
 import io.github.rickymta.deckstudio.pairing.PairingUri
 import io.github.rickymta.deckstudio.pairing.PrefsAgentStore
+import io.github.rickymta.deckstudio.pairing.TypedText
 import io.github.rickymta.deckstudio.webcam.Webcam
 
 class ConnectActivity : Activity() {
@@ -27,8 +29,12 @@ class ConnectActivity : Activity() {
         val link = findViewById<EditText>(R.id.link)
         findViewById<Button>(R.id.scan).setOnClickListener { startScan() }
         findViewById<Button>(R.id.pair_link).setOnClickListener {
-            val uri = PairingUri.parse(link.text.toString())
-            if (uri == null) link.error = getString(R.string.invalid_pairing_link) else startPairing(link.text.toString().trim())
+            val text = link.text.toString()
+            when {
+                hasForeignLetter(link, R.string.foreign_letter_link) -> Unit
+                PairingUri.parse(text) == null -> link.error = getString(R.string.invalid_pairing_link)
+                else -> startPairing(text.trim())
+            }
         }
         findViewById<Button>(R.id.connect).setOnClickListener {
             startActivity(Intent(this, DeckActivity::class.java))
@@ -40,6 +46,9 @@ class ConnectActivity : Activity() {
         }
         val host = findViewById<EditText>(R.id.host)
         val port = findViewById<EditText>(R.id.port)
+        // Their input type is the one for visible passwords, so that keyboards take every key as it is
+        // (Vietnamese ones write "â" for "aa" otherwise, also in fields for links). It has another font.
+        for (field in listOf(link, host)) field.typeface = Typeface.DEFAULT
         findViewById<Button>(R.id.edit_address).setOnClickListener {
             store.load()?.let {
                 host.setText(it.host)
@@ -48,6 +57,7 @@ class ConnectActivity : Activity() {
             findViewById<View>(R.id.edit_box).visibility = View.VISIBLE
         }
         findViewById<Button>(R.id.save_address).setOnClickListener {
+            if (hasForeignLetter(host, R.string.foreign_letter_host)) return@setOnClickListener
             when (val parsed = AgentAddress.parse(host.text.toString(), port.text.toString())) {
                 is AgentAddress.Result.Ok -> {
                     store.updateAddress(parsed.host, parsed.port)
@@ -58,6 +68,14 @@ class ConnectActivity : Activity() {
                 AgentAddress.Result.BadPort -> port.error = getString(R.string.error_port)
             }
         }
+    }
+
+    /** Shows [message] at [field] if a letter in it cannot be right. */
+    private fun hasForeignLetter(field: EditText, message: Int): Boolean {
+        val letter = TypedText.foreignLetter(field.text.toString()) ?: return false
+        field.requestFocus() // the text of an error only shows at the field in use
+        field.error = getString(message, letter)
+        return true
     }
 
     override fun onResume() {
