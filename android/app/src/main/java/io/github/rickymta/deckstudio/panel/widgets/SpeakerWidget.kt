@@ -7,12 +7,12 @@ import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RectF
 import android.view.MotionEvent
+import io.github.rickymta.deckstudio.net.LinkState
 import io.github.rickymta.deckstudio.panel.PanelData
 import io.github.rickymta.deckstudio.panel.WidgetFactory
 import io.github.rickymta.deckstudio.panel.WidgetView
 import io.github.rickymta.deckstudio.protocol.WidgetDef
 import io.github.rickymta.deckstudio.slides.DashTheme
-import io.github.rickymta.deckstudio.speaker.SpeakerState
 import io.github.rickymta.deckstudio.speaker.SpeakerStatus
 import kotlin.math.min
 
@@ -28,6 +28,7 @@ class SpeakerWidget(
 
     private val small = def.h < 2
     private var shown: SpeakerStatus = SpeakerStatus.OFF
+    private var available = true
     private var down = false
 
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -49,8 +50,9 @@ class SpeakerWidget(
     private var status = ""
 
     override fun refresh(): Boolean {
-        if (data.speaker == shown) return false
+        if (data.speaker == shown && data.speakerAvailable == available) return false
         shown = data.speaker
+        available = data.speakerAvailable
         return true
     }
 
@@ -71,20 +73,23 @@ class SpeakerWidget(
         val textH = u(textSize) * LINE
         titleY = cy - textH / 2
         textY = cy + titleH / 2
-        status = fit(shown.text, textSize, room)
+        status = fit(if (off()) "Turned off on the computer" else shown.text, textSize, room)
     }
+
+    /** Nothing to turn on; what still plays can be stopped. */
+    private fun off() = !available && shown.state == LinkState.OFF
 
     override fun onDraw(canvas: Canvas) {
         if (!small) {
             drawCard(canvas)
             label(canvas, "Speaker", DashTheme.MEDIA)
         }
-        val on = shown.state != SpeakerState.OFF
-        val playing = shown.state == SpeakerState.ON
+        val on = shown.state != LinkState.OFF
+        val playing = shown.state == LinkState.ON
         dot(canvas, cx, cy, radius, if (on) DashTheme.MEDIA else DashTheme.LINE)
         drawIcon(canvas, if (on) DashTheme.BG else DashTheme.TEXT, waves = playing || !on)
         text(canvas, if (on) "On" else "Off", textX, baseline(titleY, titleSize), titleSize, DashTheme.TEXT, bold = true)
-        val warn = !on && shown.problem != null
+        val warn = !on && shown.problem != null && !off()
         text(canvas, status, textX, baseline(textY, textSize), textSize, if (warn) DashTheme.WARN else DashTheme.MUTED)
     }
 
@@ -111,7 +116,7 @@ class SpeakerWidget(
             MotionEvent.ACTION_POINTER_DOWN, MotionEvent.ACTION_CANCEL -> down = false
             MotionEvent.ACTION_UP -> {
                 val inside = event.x >= 0 && event.x < width && event.y >= 0 && event.y < height
-                if (down && inside) actions.toggleSpeaker()
+                if (down && inside && !off()) actions.toggleSpeaker()
                 down = false
             }
         }

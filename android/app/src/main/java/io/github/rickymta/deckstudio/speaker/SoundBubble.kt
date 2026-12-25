@@ -9,6 +9,7 @@ import android.view.ViewConfiguration
 import android.widget.ImageView
 import android.widget.Toast
 import io.github.rickymta.deckstudio.R
+import io.github.rickymta.deckstudio.net.LinkState
 import io.github.rickymta.deckstudio.slides.DashTheme
 import kotlin.math.hypot
 
@@ -24,6 +25,13 @@ class SoundBubble(context: Context, private val onTap: () -> Unit) : ImageView(c
     private val prefs = context.getSharedPreferences("deckstudio_bubble", Context.MODE_PRIVATE)
     private var place = BubblePlace.parse(prefs.getString(KEY_PLACE, null))
     private var shown: SpeakerStatus? = null
+
+    /** False when the computer does not run the plugin for it: hidden, except to stop what still plays. */
+    var available = true
+        set(value) {
+            field = value
+            showOrHide()
+        }
 
     // The running touch.
     private var downX = 0f
@@ -46,9 +54,9 @@ class SoundBubble(context: Context, private val onTap: () -> Unit) : ImageView(c
         val before = shown
         if (s == before) return
         shown = s
-        val on = s.state != SpeakerState.OFF
+        val on = s.state != LinkState.OFF
         if (on && !prefs.getBoolean(KEY_USED, false)) prefs.edit().putBoolean(KEY_USED, true).apply()
-        visibility = if (on || prefs.getBoolean(KEY_USED, false)) View.VISIBLE else View.GONE
+        showOrHide()
         setImageResource(if (on) R.drawable.ic_pause else R.drawable.ic_play)
         setColorFilter(if (on) DashTheme.BG else DashTheme.MEDIA)
         background = GradientDrawable().apply {
@@ -60,6 +68,11 @@ class SoundBubble(context: Context, private val onTap: () -> Unit) : ImageView(c
         contentDescription = s.button
         // Why it stopped by itself; the bubble has no room for words.
         if (before != null && s.problem != null) Toast.makeText(context, s.problem.text, Toast.LENGTH_LONG).show()
+    }
+
+    private fun showOrHide() {
+        val on = shown.let { it != null && it.state != LinkState.OFF }
+        visibility = if (on || (available && prefs.getBoolean(KEY_USED, false))) View.VISIBLE else View.GONE
     }
 
     private val fade = Runnable { animate().alpha(FADED).setDuration(FADE_MS).start() }
