@@ -171,6 +171,15 @@ pub enum ServerMessage {
     SpeakerStart {},
     /// `/audio` only: the user disconnected this speaker on the computer; do not come back.
     SpeakerStop {},
+    /// The plugins that run on the computer, after `welcome` and whenever that changes.
+    Plugins {
+        ids: Vec<String>,
+    },
+    /// Something a plugin has for this phone; the agent does not look at `data`.
+    PluginMessage {
+        plugin: String,
+        data: serde_json::Value,
+    },
     Error {
         code: ErrorCode,
         message: String,

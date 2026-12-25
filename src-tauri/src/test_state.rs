@@ -16,6 +16,8 @@ use deckstudio_core::live::LiveHub;
 use deckstudio_core::pairing::PairingManager;
 use deckstudio_core::panel::panel_from_slides;
 use deckstudio_core::panel_store::PanelStore;
+use deckstudio_core::plugins::process::Timing;
+use deckstudio_core::plugins::{Config, Fetch, Plugins, Release};
 use deckstudio_core::server::AgentState;
 use deckstudio_sound::{AudioOut, Playing, SoundError, SoundPlayer, SoundStore};
 
@@ -25,6 +27,26 @@ impl AudioOut for Silent {
     fn play(&self, _path: &Path, _volume: f32) -> Result<Box<dyn Playing>, SoundError> {
         Err(SoundError::Decode("no sound in tests".into()))
     }
+}
+
+struct Offline;
+
+impl Fetch for Offline {
+    fn fetch(&self, _file: &str) -> Result<Vec<u8>, String> {
+        Err("no network in tests".into())
+    }
+}
+
+/// Like [`agent_state`], with plugins that can be turned off. The settings are in `dir`.
+pub fn with_plugins(dir: &Path) -> AgentState {
+    agent_state(dir).with_plugins(Plugins::new(Config {
+        dir: dir.to_owned(),
+        release: Release::new("0.0.0-test", "test", ""),
+        local: None,
+        fetch: Arc::new(Offline),
+        windows_build: None,
+        timing: Timing::default(),
+    }))
 }
 
 /// Keeps its icons and sounds in `dir`; no phone is connected and nothing listens.

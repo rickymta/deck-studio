@@ -15,6 +15,7 @@ aes-gcm.workspace = true
 axum.workspace = true
 base64.workspace = true
 deckstudio-audio.workspace = true
+deckstudio-plugin.workspace = true
 deckstudio-sound.workspace = true
 futures-util.workspace = true
 hkdf.workspace = true
@@ -31,6 +32,7 @@ tokio.workspace = true
 tokio-tungstenite.workspace = true
 tokio-util.workspace = true
 tracing.workspace = true
+zip.workspace = true
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["test-util"] }

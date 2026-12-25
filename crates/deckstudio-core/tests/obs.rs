@@ -520,6 +520,26 @@ async fn settings_change_reconnects() {
 }
 
 #[tokio::test]
+async fn turned_off_it_disconnects_and_leaves_the_settings_alone() {
+    let r = Rig::start(None, None, Watched::default()).await;
+    r.connected().await;
+    r.client.set_on(false);
+    r.status_is(|s| *s == ObsStatus::Disabled).await;
+    r.until(|s| !s.obs.connected).await;
+    assert!(r.settings.get().enabled);
+
+    // Neither new settings nor a new password bring it back.
+    r.settings.save(r.settings.get()).unwrap();
+    r.client.reconnect();
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert_eq!(r.fake.connections(), 1);
+
+    r.client.set_on(true);
+    r.connected().await;
+    assert_eq!(r.fake.connections(), 2);
+}
+
+#[tokio::test]
 async fn unreachable_server_reports_status_and_keeps_trying() {
     let port = {
         let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();

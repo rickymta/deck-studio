@@ -1,0 +1,7 @@
+{
+  "type": "pluginMessage",
+  "plugin": "webcam",
+  "data": {
+    "type": "start"
+  }
+}

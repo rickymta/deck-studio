@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import {
-  ACTION_TYPES,
   defaultAction,
   type ActionDef,
   type BrightnessOp,
@@ -27,6 +26,7 @@ import {
   type CommandOutput,
 } from '../../lib/deckApi'
 import { obsLists, type ObsLists } from '../../lib/obsApi'
+import { offeredActions, type OffPlugins } from '../../lib/plugins'
 import Alert from '../Alert'
 import HotkeyRecorder from './HotkeyRecorder'
 import Button from '../ui/Button'
@@ -616,6 +616,7 @@ export default function ActionForm({
   onAllowCommand,
   saved,
   deck,
+  off,
   onChange,
   onPatchAction,
   focusField,
@@ -627,6 +628,7 @@ export default function ActionForm({
   onAllowCommand: (buttonId: string) => Promise<void>
   action: ActionDef
   deck: DeckConfig
+  off: OffPlugins
   /** Applies to the newest action of this button, for results that arrive after an await. */
   onPatchAction: (f: (a: ActionDef) => ActionDef) => void
   onChange: (a: ActionDef, coalesce?: string) => void
@@ -686,7 +688,7 @@ export default function ActionForm({
         onChange={(e) => onChange(defaultAction(e.target.value as ActionDef['type'], deck))}
         className={`mt-1 ${field}`}
       >
-        {ACTION_TYPES.map((t) => (
+        {offeredActions(off, action.type).map((t) => (
           <option key={t.type} value={t.type}>
             {t.label}
           </option>

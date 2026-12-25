@@ -3,6 +3,7 @@
 
 import type { Todo, WeatherMessage } from './dashboard'
 import type { DeckConfig } from './deck'
+import type { OffPlugins } from './plugins'
 
 export interface CpuStats {
   name: string
@@ -88,6 +89,8 @@ export interface PreviewPayload {
 export interface PreviewData extends PreviewPayload {
   deck: DeckConfig | null
   now: number
+  /** Parts of the app that are off: the buttons that belong to them are dimmed. */
+  off?: OffPlugins
 }
 
 /** Where a track is at `now`: a playing one has moved on since it was read. */

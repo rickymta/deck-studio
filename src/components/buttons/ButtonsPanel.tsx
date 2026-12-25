@@ -37,6 +37,7 @@ import {
   pickFile,
   saveDeck,
 } from '../../lib/deckApi'
+import { buttonOff, type OffPlugins } from '../../lib/plugins'
 import Alert from '../Alert'
 import AudioStatus from './AudioStatus'
 import GridEditor from './GridEditor'
@@ -49,10 +50,13 @@ import Button from '../ui/Button'
 export default function ButtonsPanel({
   onDirtyChange,
   target = null,
+  off,
 }: {
   onDirtyChange?: (dirty: boolean) => void
   /** The page and slot to open; every new object opens it again. */
   target?: DeckTarget | null
+  /** Parts of the app that are off, whose buttons phones do not get. */
+  off: OffPlugins
 }) {
   const [deck, setDeck] = useState<DeckConfig | null>(null)
   const [baseline, setBaseline] = useState('')
@@ -392,7 +396,7 @@ export default function ButtonsPanel({
   return (
     <div>
       <div className="mb-4 space-y-2 rounded-card border border-line bg-card p-4">
-        <ObsSettings />
+        {!off.has('obs') && <ObsSettings />}
         <AudioStatus />
       </div>
       <div className="flex flex-wrap items-center gap-2">
@@ -479,6 +483,7 @@ export default function ButtonsPanel({
         />
         <GridEditor
           page={page}
+          off={off}
           selectedSlot={slot}
           onSelect={setSlot}
           onMove={(from, to, copy) => {
@@ -502,6 +507,7 @@ export default function ButtonsPanel({
           busy={allowing || saving}
           button={selected}
           deck={deck}
+          off={off}
           slotCount={page.rows * page.cols}
           reservedSlot0={page.parent !== null}
           slot={slot}
@@ -518,7 +524,10 @@ export default function ButtonsPanel({
         />
       </div>
       <div className="mt-4">
-        <PresetLibrary presets={presets} onPlace={(p) => void placePreset(p, null)} />
+        <PresetLibrary
+          presets={presets.filter((p) => !buttonOff(p.action, off))}
+          onPlace={(p) => void placePreset(p, null)}
+        />
       </div>
     </div>
   )

@@ -42,6 +42,11 @@ Notes on the agent:
   build next to the installed one (give it its own `DECKSTUDIO_PORT` too). The General section shows the folder in use.
   An OBS password in the OS secret store (macOS, Windows) is not a file: both agents share it.
 - Idle timeout is 6 s: clients must send an app-level ping regularly or the connection is dropped.
+- **Plugins** in the desktop window lists the parts of the app that can be turned off (phone audio, OBS, hardware monitor,
+  now playing, weather, planner) and the ones to download. A release downloads a plugin from its own GitHub release and
+  checks its SHA-256; a development build takes the release file from the folder in `DECKSTUDIO_PLUGINS_DIR` instead (see
+  "Plugin" in [docs/release.md](docs/release.md)). What is off is kept in `plugins.json`, downloaded plugins in
+  `plugins/`, both in the config folder. How plugins talk to the app: [protocol/PLUGINS.md](protocol/PLUGINS.md).
 - macOS needs the Accessibility permission to simulate input. Without it the status window shows the
   error and the server does not start.
 - On Windows, the first run triggers a Windows Firewall prompt: allow **Private** networks.

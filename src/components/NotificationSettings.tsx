@@ -54,7 +54,8 @@ function NumberField({
   )
 }
 
-export default function NotificationSettings() {
+/** The reminders of to-dos, or the warnings about the battery of a phone. */
+export default function NotificationSettings({ about }: { about: 'todos' | 'battery' }) {
   // The draft is what the fields show; it is saved only while it is valid as a whole.
   const [draft, setDraft] = useState<AlertSettings | null>(null)
   const [failure, setFailure] = useState<string | null>(null)
@@ -100,7 +101,7 @@ export default function NotificationSettings() {
   const invalid = alerts ? validateAlerts(alerts) : null
   const shown = invalid ?? failure
 
-  const body = alerts && (
+  const todos = alerts && (
     <div className="space-y-3 text-sm">
       <Toggle
         label="Due-date reminders"
@@ -134,6 +135,10 @@ export default function NotificationSettings() {
           className={inputClass}
         />
       </label>
+    </div>
+  )
+  const battery = alerts && (
+    <div className="max-w-md space-y-3 text-sm">
       <Toggle
         label="Low phone battery"
         checked={alerts.batteryAlerts}
@@ -155,11 +160,11 @@ export default function NotificationSettings() {
   )
 
   return (
-    <Card title="Notifications">
+    <Card title={about === 'todos' ? 'Reminders' : 'Battery warnings'}>
       <Alert message={shown} />
       <Alert message={loadError} />
       <Alert message={liveError} />
-      {body}
+      {about === 'todos' ? todos : battery}
     </Card>
   )
 }

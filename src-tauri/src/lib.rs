@@ -45,6 +45,7 @@ mod obs_cmd;
 mod pairing_cmd;
 mod panel_cmd;
 mod phone_audio_cmd;
+mod plugins_cmd;
 mod sampler;
 mod secret_store;
 #[cfg(test)]
@@ -96,7 +97,7 @@ struct Agent {
     speaker_error: Option<String>,
     port: u16,
     error: Option<String>,
-    /// One HTTP client for every Open-Meteo request (`None` if TLS setup failed).
+    /// One HTTP client for every request (`None` if TLS setup failed).
     http: Option<reqwest::Client>,
     /// Process readings of the page editor's preview.
     processes: Arc<Mutex<SystemProcesses>>,
@@ -133,6 +134,13 @@ fn begin_shutdown(app: &tauri::AppHandle) {
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
         let agent = app.state::<Agent>();
+        // Takes at most as long as a plugin may need to end (3 s).
+        let plugins = agent.state.as_ref().and_then(|s| s.plugins().cloned());
+        let plugins = tauri::async_runtime::spawn_blocking(move || {
+            if let Some(plugins) = plugins {
+                plugins.shutdown();
+            }
+        });
         let deadline = tokio::time::Instant::now() + SHUTDOWN_WAIT;
         if let Some(state) = &agent.state {
             while state.connected() > 0 && tokio::time::Instant::now() < deadline {
@@ -140,6 +148,7 @@ fn begin_shutdown(app: &tauri::AppHandle) {
             }
         }
         tokio::time::sleep(SHUTDOWN_SETTLE).await;
+        let _ = plugins.await;
         agent.exit_ready.store(true, Ordering::SeqCst);
         app.exit(0);
     });
@@ -213,7 +222,11 @@ struct Started {
 }
 
 /// Starts the server. Failures are returned as the message shown in the UI.
-fn start_server(port: u16, app_handle: &tauri::AppHandle) -> Result<Started, String> {
+fn start_server(
+    port: u16,
+    app_handle: &tauri::AppHandle,
+    http: Option<reqwest::Client>,
+) -> Result<Started, String> {
     let config_dir =
         config_dir().ok_or_else(|| "Cannot find the user configuration folder".to_owned())?;
     let devices =
@@ -335,7 +348,8 @@ fn start_server(port: u16, app_handle: &tauri::AppHandle) -> Result<Started, Str
     )
     .with_actions(actions.clone())?
     .with_apk(apk_file(app_handle))
-    .with_speaker(speaker);
+    .with_speaker(speaker)
+    .with_plugins(plugins_cmd::load(config_dir, http));
     let serving = state.clone();
     tauri::async_runtime::spawn(async move {
         if let Err(e) = serve(listener, serving).await {
@@ -537,9 +551,15 @@ pub fn run() {
         .setup(|app| {
             size_main_window(app.handle());
             let port = port_from_env();
-            let mut http = None;
+            let http = match deckstudio_weather::build_client() {
+                Ok(client) => Some(client),
+                Err(e) => {
+                    tracing::error!("weather and downloads disabled, no HTTP client: {e}");
+                    None
+                }
+            };
             let (state, deck_api, obs, speaker_error, advertiser, error) =
-                match start_server(port, app.handle()) {
+                match start_server(port, app.handle(), http.clone()) {
                     Ok(Started {
                         state,
                         icons,
@@ -560,16 +580,15 @@ pub fn run() {
                             }
                             None => tracing::error!("alerts disabled, no configuration folder"),
                         }
-                        match deckstudio_weather::build_client() {
-                            Ok(client) => {
-                                weather_task::spawn(
-                                    app.handle().clone(),
-                                    state.clone(),
-                                    client.clone(),
-                                );
-                                http = Some(client);
-                            }
-                            Err(e) => tracing::error!("weather disabled, no HTTP client: {e}"),
+                        if let Some(client) = http.clone() {
+                            weather_task::spawn(app.handle().clone(), state.clone(), client);
+                        }
+                        if let Some(plugins) = state.plugins() {
+                            plugins_cmd::spawn(
+                                app.handle().clone(),
+                                plugins.clone(),
+                                obs.client.clone(),
+                            );
                         }
                         (
                             Some(state),
@@ -640,6 +659,13 @@ pub fn run() {
             phone_audio_cmd::tab_browsers,
             phone_audio_cmd::open_tab_page,
             phone_audio_cmd::stop_tab,
+            plugins_cmd::plugins,
+            plugins_cmd::plugins_problem,
+            plugins_cmd::plugin_call,
+            plugins_cmd::install_plugin,
+            plugins_cmd::uninstall_plugin,
+            plugins_cmd::enable_plugin,
+            plugins_cmd::open_link,
             dashboard_cmd::search_places,
             dashboard_cmd::set_place,
             dashboard_cmd::get_place,

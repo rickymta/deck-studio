@@ -3,8 +3,9 @@ name: Release
 # Phát hành khi đẩy tag vX.Y.Z (hoặc vX.Y.Z-beta.1) nằm trên nhánh main. Chạy lại cho tag đã có:
 # Actions > Release > Run workflow.
 # Luồng: prepare (kiểm tag + version, tag phải nằm trên main) -> test (toàn bộ CI) -> draft (tạo release
-#        DRAFT) -> android (APK, upload vào draft) -> build (desktop 4 nền tảng, kèm APK, upload vào draft) -> publish (SHA256SUMS.txt,
-#        chuyển draft thành published). Test lỗi thì không build, không tạo release; build lỗi thì
+#        DRAFT) -> android (APK, upload vào draft) và plugins (zip của từng plugin, upload vào draft)
+#        -> build (desktop 4 nền tảng, kèm APK và mã SHA-256 của các plugin, upload vào draft)
+#        -> publish (SHA256SUMS.txt, chuyển draft thành published). Test lỗi thì không build, không tạo release; build lỗi thì
 #        release giữ nguyên DRAFT.
 on:
   push:
@@ -130,10 +131,57 @@ jobs:
             gh release create "$TAG" --draft --verify-tag --title "DeckStudio $TAG" "${notes_args[@]}" "${flags[@]}"
           fi
 
-  # Chờ job android: APK được đóng gói vào bộ cài để điện thoại tải thẳng từ máy tính.
+  # Các plugin tải về (webcam và microphone, chỉ Windows x64). App chỉ cài file có đúng mã SHA-256 nhúng lúc
+  # build, nên job này phải xong trước job build và danh sách mã đi thẳng sang đó qua output.
+  plugins:
+    name: Build plugins
+    needs: [prepare, draft]
+    runs-on: windows-latest
+    timeout-minutes: 60
+    outputs:
+      sums: ${{ steps.sums.outputs.sums }}
+    defaults:
+      run:
+        shell: bash
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ needs.prepare.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: refs/tags/${{ needs.prepare.outputs.tag }}
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: release-plugins
+
+      - name: Build and zip
+        shell: pwsh
+        run: scripts/pack-plugins.ps1 -Out plugin-files
+
+      # Định dạng của sha256sum: src-tauri/build.rs đọc lại và từ chối dòng sai dạng.
+      - name: List the hashes
+        id: sums
+        working-directory: plugin-files
+        run: |
+          {
+            echo 'sums<<END_OF_SUMS'
+            sha256sum deckstudio-plugin-*.zip
+            echo END_OF_SUMS
+          } | tee -a "$GITHUB_OUTPUT"
+
+      - name: Upload plugins
+        run: gh release upload "$TAG" plugin-files/*.zip --clobber
+
+  # Chờ job android: APK được đóng gói vào bộ cài để điện thoại tải thẳng từ máy tính. Chờ job plugins:
+  # mã SHA-256 của các plugin được nhúng vào app.
   build:
     name: Build (${{ matrix.label }})
-    needs: [prepare, draft, android]
+    needs: [prepare, draft, android, plugins]
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 90
     strategy:
@@ -226,6 +274,14 @@ jobs:
         run: |
           gh release download "$TAG" --pattern "DeckStudio_${VERSION}_android.apk" --output src-tauri/deckstudio.apk --clobber
           echo '{"bundle":{"resources":["deckstudio.apk"]}}' > src-tauri/tauri.apk.conf.json
+
+      - name: Get the hashes of the plugins to embed
+        env:
+          SUMS: ${{ needs.plugins.outputs.sums }}
+        run: |
+          [ -n "$SUMS" ] || { echo "::error::Job plugins không trả về mã SHA-256 nào."; exit 1; }
+          printf '%s\n' "$SUMS" > "$RUNNER_TEMP/plugin-sums.txt"
+          echo "DECKSTUDIO_PLUGIN_SUMS=$RUNNER_TEMP/plugin-sums.txt" >> "$GITHUB_ENV"
 
       - name: Build bundles
         env:
@@ -358,7 +414,7 @@ jobs:
 
   publish:
     name: Publish release
-    needs: [prepare, draft, build, android]
+    needs: [prepare, draft, build, android, plugins]
     runs-on: ubuntu-latest
     env:
       GH_TOKEN: ${{ github.token }}
@@ -367,9 +423,13 @@ jobs:
       PRERELEASE: ${{ needs.prepare.outputs.prerelease }}
     steps:
       - name: Generate SHA256SUMS.txt
+        env:
+          PLUGIN_SUMS: ${{ needs.plugins.outputs.sums }}
         run: |
           mkdir assets && cd assets
           gh release download "$TAG" --pattern '*' --skip-existing
+          # App đã nhúng các mã này: plugin trên release mà khác thì không ai cài được.
+          printf '%s\n' "$PLUGIN_SUMS" | sha256sum --check --strict
           rm -f SHA256SUMS.txt
           [ -n "$(ls)" ] || { echo "::error::Release không có asset nào."; exit 1; }
           sha256sum * | tee SHA256SUMS.txt

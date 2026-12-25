@@ -219,9 +219,10 @@ impl Dispatcher {
         self
     }
 
-    /// Points the session at `home` when its page no longer exists; returns the deck snapshot.
+    /// Points the session at `home` when its page no longer exists; returns the deck snapshot
+    /// (without what belongs to a plugin that is off).
     pub fn sync_page(&self, s: &mut DeviceSession) -> DeckConfig {
-        let deck = self.deck.get();
+        let deck = self.deck.visible();
         if deck.page(&s.page_id).is_none() {
             s.page_id.clone_from(&deck.home);
         }

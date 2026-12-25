@@ -1,15 +1,16 @@
-import { SECTIONS, type SectionId } from '../../lib/dirty'
+import type { Section, SectionId } from '../../lib/dirty'
 
 interface Props {
+  sections: Section[]
   section: SectionId
   onSection: (section: SectionId) => void
   dirty: Record<SectionId, boolean>
 }
 
-export default function Sidebar({ section, onSection, dirty }: Props) {
+export default function Sidebar({ sections, section, onSection, dirty }: Props) {
   return (
     <nav aria-label="Sections" className="w-50 shrink-0 space-y-1 border-r border-line p-3">
-      {SECTIONS.map(({ id, label }) => (
+      {sections.map(({ id, label }) => (
         <button
           key={id}
           type="button"

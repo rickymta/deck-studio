@@ -1,5 +1,6 @@
 import { deckPageOf } from '../../lib/deck'
 import type { Widget } from '../../lib/panel'
+import { buttonOff } from '../../lib/plugins'
 import type { PreviewData } from '../../lib/preview'
 import FaceThumb from '../buttons/FaceThumb'
 import { text } from './options'
@@ -32,7 +33,7 @@ export default function DeckWidget({ widget, data }: { widget: Widget; data: Pre
             <div key={slot} data-slot={slot} className="[container-type:size]">
               {button ? (
                 <div
-                  className="flex h-full flex-col items-center justify-center gap-[6cqh] overflow-hidden rounded-[min(22cqmin,20px)] px-[5cqw]"
+                  className={`flex h-full flex-col items-center justify-center gap-[6cqh] overflow-hidden rounded-[min(22cqmin,20px)] px-[5cqw] ${data.off && buttonOff(button.action, data.off) ? 'opacity-25' : ''}`}
                   style={{ backgroundColor: button.bg, color: button.fg }}
                 >
                   {/* FaceThumb has a pixel size; here the picture follows the button instead. */}

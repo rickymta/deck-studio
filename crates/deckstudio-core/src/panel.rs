@@ -1,7 +1,7 @@
 //! Panel model: pages of widgets on a fixed grid (`panel.json`), their
 //! validation, the widget catalog and the page templates.
 
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::{Map, Value};
@@ -9,6 +9,7 @@ use thiserror::Error;
 
 use crate::dashboard::{SlideSetting, is_valid_date, is_valid_hhmm};
 use crate::deck::{DEV_PAGE, DeckConfig, OFFICE_PAGE};
+use crate::plugins;
 use crate::protocol::{PanelMessage, PanelPageView, SlideId};
 
 pub const GRID_COLS: u8 = 12;
@@ -264,14 +265,18 @@ pub struct WidgetSpec {
     pub h: u8,
     pub min_w: u8,
     pub min_h: u8,
+    /// Id of the plugin it belongs to; phones do not get it while that is off.
+    pub plugin: Option<&'static str>,
 }
 
+#[allow(clippy::too_many_arguments)]
 const fn spec(
     r#type: &'static str,
     name: &'static str,
     group: &'static str,
     (w, h): (u8, u8),
     (min_w, min_h): (u8, u8),
+    plugin: Option<&'static str>,
     description: &'static str,
 ) -> WidgetSpec {
     WidgetSpec {
@@ -283,40 +288,41 @@ const fn spec(
         h,
         min_w,
         min_h,
+        plugin,
     }
 }
 
 #[rustfmt::skip]
 const CATALOG: [WidgetSpec; 15] = [
-    spec("clock", "Clock", "Time", (6, 3), (3, 2),
+    spec("clock", "Clock", "Time", (6, 3), (3, 2), None,
         "Large time with the date and an optional status line."),
-    spec("worldClock", "World clocks", "Time", (4, 2), (2, 1),
+    spec("worldClock", "World clocks", "Time", (4, 2), (2, 1), None,
         "The time in up to four time zones."),
-    spec("countdown", "Countdown", "Time", (3, 2), (2, 1),
+    spec("countdown", "Countdown", "Time", (3, 2), (2, 1), None,
         "Time left until a date you choose."),
-    spec("calendar", "Calendar", "Time", (4, 4), (3, 3),
+    spec("calendar", "Calendar", "Time", (4, 4), (3, 3), None,
         "Month view marking today and the days with to-dos."),
-    spec("weather", "Weather", "Weather", (4, 2), (3, 1),
+    spec("weather", "Weather", "Weather", (4, 2), (3, 1), Some(plugins::WEATHER),
         "Current conditions, with a five-day forecast when there is room."),
-    spec("todo", "To-do", "Personal", (4, 4), (3, 2),
+    spec("todo", "To-do", "Personal", (4, 4), (3, 2), Some(plugins::PLANNER),
         "Your to-do list; tap an item to tick it off."),
-    spec("note", "Note", "Personal", (3, 2), (2, 1),
+    spec("note", "Note", "Personal", (3, 2), (2, 1), None,
         "A short note written on the computer."),
-    spec("battery", "Phone battery", "Personal", (2, 1), (2, 1),
+    spec("battery", "Phone battery", "Personal", (2, 1), (2, 1), None,
         "The phone's battery level and charging state."),
-    spec("metric", "Metric tile", "Computer", (3, 2), (2, 1),
+    spec("metric", "Metric tile", "Computer", (3, 2), (2, 1), Some(plugins::HARDWARE),
         "One computer reading as a big number with a small chart."),
-    spec("chart", "Chart", "Computer", (6, 3), (3, 2),
+    spec("chart", "Chart", "Computer", (6, 3), (3, 2), Some(plugins::HARDWARE),
         "A one-hour chart of CPU, GPU or network activity."),
-    spec("memory", "Memory & disks", "Computer", (6, 3), (3, 2),
+    spec("memory", "Memory & disks", "Computer", (6, 3), (3, 2), Some(plugins::HARDWARE),
         "Usage bars for RAM, video memory and disks."),
-    spec("processes", "Top processes", "Computer", (4, 3), (3, 2),
+    spec("processes", "Top processes", "Computer", (4, 3), (3, 2), Some(plugins::HARDWARE),
         "The processes using the most CPU or memory."),
-    spec("media", "Now playing", "Media", (6, 3), (4, 2),
+    spec("media", "Now playing", "Media", (6, 3), (4, 2), Some(plugins::MEDIA),
         "The current track with playback controls."),
-    spec("speaker", "Speaker", "Media", (3, 2), (2, 1),
+    spec("speaker", "Speaker", "Media", (3, 2), (2, 1), Some(plugins::PHONE_AUDIO),
         "Plays this computer's sound on the phone; tap to turn on or off."),
-    spec("deck", "Button grid", "Controls", (12, 6), (2, 1),
+    spec("deck", "Button grid", "Controls", (12, 6), (2, 1), None,
         "One page of your buttons."),
 ];
 
@@ -630,6 +636,31 @@ pub enum PanelError {
 }
 
 impl PanelConfig {
+    /// A copy without the widgets of the plugins in `off`. A page that has nothing left goes too,
+    /// but not the last one that phones show.
+    pub fn without(&self, off: &BTreeSet<&'static str>) -> Self {
+        let is_off = |w: &Widget| w.kind.spec().plugin.is_some_and(|p| off.contains(p));
+        let mut pages: Vec<PanelPage> = Vec::with_capacity(self.pages.len());
+        let mut emptied = None;
+        for page in &self.pages {
+            let mut page = page.clone();
+            let before = page.widgets.len();
+            page.widgets.retain(|w| !is_off(w));
+            if page.widgets.is_empty() && before > 0 {
+                emptied = emptied.or(page.enabled.then_some(page));
+            } else {
+                pages.push(page);
+            }
+        }
+        if !pages.iter().any(|page| page.enabled) {
+            pages.extend(emptied);
+        }
+        Self {
+            version: self.version,
+            pages,
+        }
+    }
+
     /// What a phone is sent: the enabled pages only, in file order.
     pub fn to_message(&self) -> PanelMessage {
         PanelMessage {

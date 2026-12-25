@@ -143,7 +143,17 @@ describe('widgets', () => {
 
   it('groups the catalog in order and filters by name or description', () => {
     const spec = (type: WidgetType, name: string, group: string, description: string) =>
-      ({ type, name, group, description, w: 2, h: 1, minW: 2, minH: 1 }) satisfies WidgetSpec
+      ({
+        type,
+        name,
+        group,
+        description,
+        w: 2,
+        h: 1,
+        minW: 2,
+        minH: 1,
+        plugin: null,
+      }) satisfies WidgetSpec
     const specs = [
       spec('clock', 'Clock', 'Time', 'Large time'),
       spec('note', 'Note', 'Personal', 'Written on the computer'),

@@ -5,6 +5,8 @@ import {
   type DeckConfig,
   type FocusField,
 } from '../../lib/deck'
+import { buttonOff, type OffPlugins } from '../../lib/plugins'
+import OffNote from '../OffNote'
 import ActionForm from './ActionForm'
 import FacePicker from './FacePicker'
 import StateEditor from './StateEditor'
@@ -14,6 +16,7 @@ import { inputClass } from '../ui/Field'
 export default function Inspector({
   button,
   deck,
+  off,
   slot,
   slotCount,
   reservedSlot0,
@@ -34,6 +37,7 @@ export default function Inspector({
   busy?: boolean
   button: ButtonDef | null
   deck: DeckConfig
+  off: OffPlugins
   slot: number | null
   slotCount: number
   reservedSlot0: boolean
@@ -52,6 +56,7 @@ export default function Inspector({
     )
   }
   const input = `w-full ${inputClass}`
+  const missing = buttonOff(button.action, off)
   return (
     <aside
       aria-label="Button properties"
@@ -59,6 +64,7 @@ export default function Inspector({
       inert={busy}
       className="space-y-4 rounded-card border border-line bg-card p-4"
     >
+      {missing && <OffNote what="button" plugin={missing} />}
       <label className="block text-sm">
         <span className="text-xs uppercase tracking-wide text-muted">Label</span>
         <input
@@ -134,6 +140,7 @@ export default function Inspector({
         saved={saved}
         onAllowCommand={onAllowCommand}
         deck={deck}
+        off={off}
         focusField={focusField}
         onPatchAction={(f) => onChange((b) => ({ action: f(b.action) }))}
         onChange={(action, key) => onChange((b) => changeAction(b, action), key)}

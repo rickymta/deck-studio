@@ -2,6 +2,7 @@ import { useState } from 'react'
 import type { DeckConfig } from '../../lib/deck'
 import { GRID, type Widget, type WidgetSpec } from '../../lib/panel'
 import Alert from '../Alert'
+import OffNote from '../OffNote'
 import Button from '../ui/Button'
 import Card from '../ui/Card'
 import Field, { inputClass } from '../ui/Field'
@@ -50,6 +51,8 @@ interface Props {
   widget: Widget
   spec: WidgetSpec
   notice: string | null
+  /** The plugin that takes it away from phones, if one does. */
+  off: string | null
   deck: DeckConfig | null
   /** Opens the buttons of a button grid in the button editor. */
   onEditButtons: () => void
@@ -65,6 +68,7 @@ export default function WidgetInspector({
   widget,
   spec,
   notice,
+  off,
   deck,
   onEditButtons,
   onOptions,
@@ -77,6 +81,7 @@ export default function WidgetInspector({
   return (
     <Card title={spec.name} description={spec.description}>
       <div className="space-y-3">
+        {off && <OffNote what="widget" plugin={off} />}
         <OptionsForm widget={widget} deck={deck} onChange={onOptions} />
         {widget.type === 'deck' && (
           <Button variant="primary" onClick={onEditButtons}>

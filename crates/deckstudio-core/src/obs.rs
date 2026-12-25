@@ -18,6 +18,7 @@
 
 use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use base64::Engine;
@@ -191,6 +192,7 @@ pub struct ObsClient {
     tx: mpsc::Sender<Req>,
     status: watch::Receiver<ObsStatus>,
     reconnect: Arc<Notify>,
+    on: Arc<AtomicBool>,
     timing: ObsTiming,
     task: JoinHandle<()>,
 }
@@ -222,6 +224,7 @@ impl ObsClient {
         let (tx, rx) = mpsc::channel(REQUEST_QUEUE);
         let (status_tx, status) = watch::channel(ObsStatus::Disabled);
         let reconnect = Arc::new(Notify::new());
+        let on = Arc::new(AtomicBool::new(true));
         let runner = Runner {
             settings_rx: settings.subscribe(),
             settings,
@@ -232,15 +235,24 @@ impl ObsClient {
             status: status_tx,
             rx,
             reconnect: reconnect.clone(),
+            on: on.clone(),
         };
         let task = tokio::spawn(runner.run());
         Arc::new(Self {
             tx,
             status,
             reconnect,
+            on,
             timing,
             task,
         })
+    }
+
+    /// Off, it behaves as if OBS was disabled in the settings, which stay as they are.
+    pub fn set_on(&self, on: bool) {
+        if self.on.swap(on, Ordering::SeqCst) != on {
+            self.reconnect();
+        }
     }
 
     pub fn status(&self) -> watch::Receiver<ObsStatus> {
@@ -337,6 +349,7 @@ struct Runner {
     status: watch::Sender<ObsStatus>,
     rx: mpsc::Receiver<Req>,
     reconnect: Arc<Notify>,
+    on: Arc<AtomicBool>,
 }
 
 async fn reconfigured(settings_rx: &mut broadcast::Receiver<()>, reconnect: &Notify) {
@@ -388,7 +401,7 @@ impl Runner {
         let mut attempt: u32 = 0;
         loop {
             let cfg = self.settings.get();
-            if !cfg.enabled {
+            if !cfg.enabled || !self.on.load(Ordering::SeqCst) {
                 self.clear_hub();
                 self.set_status(ObsStatus::Disabled);
                 attempt = 0;

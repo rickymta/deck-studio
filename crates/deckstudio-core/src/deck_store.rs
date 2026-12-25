@@ -1,6 +1,7 @@
 //! Persistent store for the deck (`deck.json`): validated, atomic writes and a
 //! change notification for live sessions.
 
+use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::sync::{Mutex, MutexGuard};
 
@@ -24,6 +25,8 @@ pub enum DeckSaveError {
 pub struct DeckStore {
     path: Option<PathBuf>,
     inner: Mutex<DeckConfig>,
+    /// Built-in plugins that are off.
+    off: Mutex<BTreeSet<&'static str>>,
     events: broadcast::Sender<()>,
 }
 
@@ -61,6 +64,7 @@ impl DeckStore {
         Self {
             path,
             inner: Mutex::new(deck),
+            off: Mutex::default(),
             events: broadcast::channel(EVENT_CAPACITY).0,
         }
     }
@@ -69,8 +73,31 @@ impl DeckStore {
         self.inner.lock().unwrap_or_else(|p| p.into_inner())
     }
 
+    /// What the user made.
     pub fn get(&self) -> DeckConfig {
         self.lock().clone()
+    }
+
+    /// What phones may use of it: nothing that belongs to a plugin that is off.
+    pub fn visible(&self) -> DeckConfig {
+        self.lock().without(&self.off())
+    }
+
+    fn off(&self) -> MutexGuard<'_, BTreeSet<&'static str>> {
+        self.off.lock().unwrap_or_else(|p| p.into_inner())
+    }
+
+    /// Sets the plugins that are off; tells subscribers if that is a change. Nothing is written.
+    pub fn set_off(&self, off: &BTreeSet<&'static str>) {
+        let changed = {
+            let mut now = self.off();
+            let changed = *now != *off;
+            now.clone_from(off);
+            changed
+        };
+        if changed {
+            let _ = self.events.send(()); // no receivers is fine
+        }
     }
 
     /// Validates, writes atomically, swaps in, then notifies subscribers.

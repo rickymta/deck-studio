@@ -65,7 +65,7 @@ pub(super) async fn socket(
 fn hub(state: &AgentState, peer: SocketAddr) -> Option<&Arc<SpeakerHub>> {
     state
         .speaker()
-        .filter(|_| peer.ip().to_canonical().is_loopback())
+        .filter(|hub| hub.is_on() && peer.ip().to_canonical().is_loopback())
 }
 
 async fn receive(mut ws: WebSocket, state: AgentState, hub: Arc<SpeakerHub>) {
@@ -75,6 +75,10 @@ async fn receive(mut ws: WebSocket, state: AgentState, hub: Arc<SpeakerHub>) {
         return close(&mut ws, CLOSE_BAD_KEY).await;
     }
     let mut feed = hub.share_tab();
+    // Checked after sharing: turning it off before that found no tab to stop.
+    if !hub.is_on() {
+        return close(&mut ws, CLOSE_DISCONNECTED).await;
+    }
     let mut samples = Vec::new();
     let mut told = None;
     loop {

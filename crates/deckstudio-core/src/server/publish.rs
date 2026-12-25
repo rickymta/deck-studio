@@ -4,6 +4,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use super::AgentState;
+use crate::history::History;
 use crate::protocol::{MediaMessage, ProcsMessage, StatsPoint, StatsSnapshot, WeatherMessage};
 use crate::push::Mailbox;
 
@@ -53,6 +54,13 @@ impl AgentState {
 
     pub fn latest_stats(&self) -> Option<StatsSnapshot> {
         lock(&self.latest_stats).clone()
+    }
+
+    /// Forgets the readings of the hardware: nobody takes them any more.
+    pub fn clear_stats(&self) {
+        *lock(&self.latest_stats) = None;
+        *lock(&self.history) = History::new();
+        self.hub.update_monitor(None);
     }
 
     /// Number of live sessions that currently have `subscribe procs=true`.

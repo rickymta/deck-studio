@@ -56,6 +56,8 @@ pub enum JoinError {
     Full,
     #[error("the agent is shutting down")]
     Closed,
+    #[error("the plugin is turned off")]
+    Off,
     /// The user disconnected this phone and it does not know yet.
     #[error("this phone was disconnected on the computer")]
     SentAway,
@@ -89,6 +91,8 @@ struct Inner {
     /// Stops the running capture; `None` while nobody listens.
     capture: Option<Arc<AtomicBool>>,
     closed: bool,
+    /// The user turned the plugin off.
+    off: bool,
     /// Phones the user sent away that have not been told yet, and since when.
     sent_away: HashMap<String, Instant>,
 }
@@ -136,6 +140,9 @@ impl SpeakerHub {
         let mut inner = lock(&self.inner);
         if inner.closed {
             return Err(JoinError::Closed);
+        }
+        if inner.off {
+            return Err(JoinError::Off);
         }
         match &kind {
             ListenerKind::Phone { device_id } => {
@@ -264,6 +271,19 @@ impl SpeakerHub {
     pub fn shutdown(&self) {
         lock(&self.inner).closed = true;
         self.drop_where(|_| true);
+    }
+
+    /// Turning it off ends everything until it is on again; the settings stay.
+    pub fn set_on(&self, on: bool) {
+        lock(&self.inner).off = !on;
+        if !on {
+            self.stop_tab();
+            self.drop_where(|_| true);
+        }
+    }
+
+    pub fn is_on(&self) -> bool {
+        !lock(&self.inner).off
     }
 
     fn drop_browsers(&self) {

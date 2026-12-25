@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type MouseEvent, type PointerEvent } from 
 import { keyEdit } from '../../lib/pagesEdit'
 import { placementError, type PanelPage, type Rect, type WidgetSpec } from '../../lib/panel'
 import { dragRect, emptyCells, gridBox, isDrag } from '../../lib/phoneFrame'
+import { widgetOff, type OffPlugins } from '../../lib/plugins'
 import type { PreviewData } from '../../lib/preview'
 import { WidgetPreview } from '../widgets'
 import PhoneFrame from '../widgets/PhoneFrame'
@@ -10,6 +11,7 @@ interface Props {
   page: PanelPage
   specs: WidgetSpec[]
   data: PreviewData
+  off: OffPlugins
   position: { index: number; count: number }
   /** False while the section is hidden: the keyboard then belongs to another one. */
   active: boolean
@@ -51,6 +53,7 @@ export default function PhoneCanvas({
   page,
   specs,
   data,
+  off,
   position,
   active,
   selected,
@@ -169,6 +172,7 @@ export default function PhoneCanvas({
         {page.widgets.map((widget) => {
           const name = specOf(widget.id)?.name ?? widget.type
           const isSelected = widget.id === selected
+          const missing = widgetOff(specOf(widget.id), off)
           return (
             <div
               key={widget.id}
@@ -176,12 +180,26 @@ export default function PhoneCanvas({
               className={`group absolute ${drag?.target && drag.id === widget.id ? 'opacity-40' : ''}`}
               style={gridBox(widget)}
             >
-              <div aria-hidden inert className="pointer-events-none h-full w-full">
+              <div
+                aria-hidden
+                inert
+                className={`pointer-events-none h-full w-full ${missing ? 'opacity-25' : ''}`}
+              >
                 <WidgetPreview widget={widget} data={data} />
               </div>
+              {missing && (
+                <span
+                  aria-hidden
+                  className="pointer-events-none absolute inset-0 grid place-items-center p-1 text-center text-xs text-text"
+                >
+                  <span className="max-w-full rounded-md bg-bg/80 px-2 py-0.5">
+                    {missing} is off
+                  </span>
+                </span>
+              )}
               <button
                 type="button"
-                aria-label={name}
+                aria-label={missing ? `${name} (${missing} is off)` : name}
                 aria-pressed={isSelected}
                 onPointerDown={(e) => press(e, widget.id, 'move')}
                 // A pointer selects on press; this is Enter and Space.

@@ -9,6 +9,7 @@ import type { ButtonDef, DeckConfig, Preset } from './deck'
 import type { AudioStatus, ObsLists, ObsSettings, ObsStatus } from './obsApi'
 import type { DeviceView } from './pairing'
 import type { PhoneAudio, TabBrowser } from './phoneAudio'
+import type { Plugin } from './plugins'
 import type { ServerInfo } from './serverInfo'
 
 export const isTauri = typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window
@@ -34,7 +35,8 @@ const spec = (
   [w, h]: Size,
   [minW, minH]: Size,
   description: string,
-) => ({ type, name, group, description, w, h, minW, minH })
+  plugin: string | null = null,
+) => ({ type, name, group, description, w, h, minW, minH, plugin })
 
 // prettier-ignore
 const CATALOG = [
@@ -47,25 +49,25 @@ const CATALOG = [
   spec('calendar', 'Calendar', 'Time', [4, 4], [3, 3],
     'Month view marking today and the days with to-dos.'),
   spec('weather', 'Weather', 'Weather', [4, 2], [3, 1],
-    'Current conditions, with a five-day forecast when there is room.'),
+    'Current conditions, with a five-day forecast when there is room.', 'weather'),
   spec('todo', 'To-do', 'Personal', [4, 4], [3, 2],
-    'Your to-do list; tap an item to tick it off.'),
+    'Your to-do list; tap an item to tick it off.', 'planner'),
   spec('note', 'Note', 'Personal', [3, 2], [2, 1],
     'A short note written on the computer.'),
   spec('battery', 'Phone battery', 'Personal', [2, 1], [2, 1],
     "The phone's battery level and charging state."),
   spec('metric', 'Metric tile', 'Computer', [3, 2], [2, 1],
-    'One computer reading as a big number with a small chart.'),
+    'One computer reading as a big number with a small chart.', 'hardware'),
   spec('chart', 'Chart', 'Computer', [6, 3], [3, 2],
-    'A one-hour chart of CPU, GPU or network activity.'),
+    'A one-hour chart of CPU, GPU or network activity.', 'hardware'),
   spec('memory', 'Memory & disks', 'Computer', [6, 3], [3, 2],
-    'Usage bars for RAM, video memory and disks.'),
+    'Usage bars for RAM, video memory and disks.', 'hardware'),
   spec('processes', 'Top processes', 'Computer', [4, 3], [3, 2],
-    'The processes using the most CPU or memory.'),
+    'The processes using the most CPU or memory.', 'hardware'),
   spec('media', 'Now playing', 'Media', [6, 3], [4, 2],
-    'The current track with playback controls.'),
+    'The current track with playback controls.', 'media'),
   spec('speaker', 'Speaker', 'Media', [3, 2], [2, 1],
-    "Plays this computer's sound on the phone; tap to turn on or off."),
+    "Plays this computer's sound on the phone; tap to turn on or off.", 'phone-audio'),
   spec('deck', 'Button grid', 'Controls', [12, 6], [2, 1],
     'One page of your buttons.'),
 ]
@@ -632,6 +634,78 @@ const sampleTodos = (now: number): Todo[] => [
   { id: 'todo-3', title: 'Buy coffee', note: '', due: null, done: true, order: 2 },
 ]
 
+// ---------------------------------------------------------------- plugins
+// Copy of `KNOWN` in crates/deckstudio-core/src/plugins.rs.
+
+const builtIn = (id: string, name: string, description: string): Plugin => ({
+  ...{ id, name, description },
+  ...{ builtIn: true, supported: true, installed: true, enabled: true },
+  ...{ status: 'running', error: null, state: null },
+})
+
+const download = (id: string, name: string, description: string): Plugin => ({
+  ...builtIn(id, name, description),
+  ...{ builtIn: false, installed: false, enabled: false, status: 'off' },
+})
+
+const samplePlugins = (): Plugin[] => [
+  download(
+    'webcam',
+    'Webcam',
+    'Use the camera of a phone as a webcam in Zoom, Teams and other apps. Needs Windows 11.',
+  ),
+  download(
+    'microphone',
+    'Microphone',
+    'Use a phone as a microphone in Zoom, Teams and other apps. Needs the VB-CABLE driver.',
+  ),
+  builtIn(
+    'phone-audio',
+    'Phone audio',
+    'Play the sound of this computer, or of one browser tab, on phones and in browsers.',
+  ),
+  builtIn('obs', 'OBS', 'Buttons that switch scenes, record, stream and mute in OBS Studio.'),
+  builtIn(
+    'hardware',
+    'Hardware monitor',
+    'Widgets and buttons with processor, memory, graphics, disk and network readings.',
+  ),
+  builtIn('media', 'Now playing', 'The widget with the song that is playing and its controls.'),
+  builtIn('weather', 'Weather', 'The weather widget and its forecast.'),
+  builtIn('planner', 'Planner', 'To-dos and their reminders on the computer and on phones.'),
+]
+
+// The first `state` of the downloaded plugins; see protocol/PLUGINS.md.
+
+const WEBCAM_READY = {
+  camera: 'ready',
+  error: null,
+  source: null as null | object,
+  inUse: false,
+  settings: {
+    width: 1280,
+    height: 720,
+    fps: 30,
+    bitrate: 4_000_000,
+    facing: 'back',
+    mirror: false,
+  } as object,
+}
+
+const CABLE = { id: 'cable', name: 'CABLE Input (VB-Audio Virtual Cable)', virtual: true }
+const MICROPHONE_READY = {
+  outputs: [CABLE, { id: 'speakers', name: 'Speakers (Realtek Audio)', virtual: false }],
+  output: CABLE,
+  error: null,
+  source: null as null | object,
+  level: 0,
+  settings: { output: null, gain: 100, muted: false, noiseSuppression: true } as {
+    output: string | null
+  },
+}
+
+const READY: Record<string, object> = { webcam: WEBCAM_READY, microphone: MICROPHONE_READY }
+
 // ---------------------------------------------------------------- commands
 
 type TodoInput = Pick<Todo, 'title' | 'note' | 'due' | 'dueTime'>
@@ -687,6 +761,20 @@ export function createDemo(emit: Emit): (cmd: string, args?: unknown) => unknown
     settingsError: null,
   }
   let autostart = true
+  const plugins = samplePlugins()
+  const pluginOf = (id: string): Plugin => {
+    const plugin = plugins.find((p) => p.id === id)
+    if (!plugin) throw `unknown plugin ${id}`
+    return plugin
+  }
+  const changePlugin = (id: string, patch: Partial<Plugin>) => {
+    const plugin = Object.assign(pluginOf(id), patch)
+    plugin.status = plugin.enabled ? 'running' : 'off'
+    if (id in READY && !patch.state) plugin.state = plugin.enabled ? READY[id] : null
+    emit('plugins-changed', null)
+    if (id === 'obs') emit('obs-status', obsStatus())
+    return null
+  }
   const phoneAudio: PhoneAudio = {
     supported: true,
     error: null,
@@ -699,7 +787,9 @@ export function createDemo(emit: Emit): (cmd: string, args?: unknown) => unknown
     tabShared: false,
   }
 
-  const obsStatus = (): ObsStatus => ({ state: obs.enabled ? 'connected' : 'disabled' })
+  const obsStatus = (): ObsStatus => ({
+    state: obs.enabled && pluginOf('obs').enabled ? 'connected' : 'disabled',
+  })
   const agendaChanged = () => emit('dashboard-changed', { kind: 'agenda' })
   const editTodo = (id: string, patch: Partial<Todo>): Todo => {
     const next = todos.find((t) => t.id === id)
@@ -767,6 +857,30 @@ export function createDemo(emit: Emit): (cmd: string, args?: unknown) => unknown
       return null
     },
 
+    plugins: () => plugins,
+    plugins_problem: () => null,
+    install_plugin: ({ id }: { id: string }) =>
+      changePlugin(id, { installed: true, enabled: true }),
+    uninstall_plugin: ({ id }: { id: string }) =>
+      changePlugin(id, { installed: false, enabled: false }),
+    enable_plugin: ({ id, on }: { id: string; on: boolean }) => changePlugin(id, { enabled: on }),
+    plugin_call: ({ id, method, params }: { id: string; method: string; params: object }) => {
+      const state = pluginOf(id).state
+      if (!state) throw `${pluginOf(id).name} is not running`
+      const change = (patch: object) => changePlugin(id, { state: { ...state, ...patch } })
+      const found = devices.find((d) => 'deviceId' in params && d.deviceId === params.deviceId)
+      const phone = found && { deviceId: found.deviceId, name: found.name }
+      if (id === 'microphone') {
+        if (method !== 'settings') return change({ source: phone ?? null, level: phone ? 42 : 0 })
+        const wanted = (params as typeof MICROPHONE_READY.settings).output ?? CABLE.id
+        const output = MICROPHONE_READY.outputs.find((o) => o.id === wanted) ?? null
+        return change({ settings: params, output })
+      }
+      if (method === 'settings') return change({ settings: params })
+      return change({ source: phone ? { ...phone, width: 1280, height: 720, fps: 30 } : null })
+    },
+    open_link: unavailable,
+
     search_places: ({ query }: { query: string }) =>
       PLACES.filter((p) => p.name.toLowerCase().startsWith(query.trim().toLowerCase())),
     get_place: () => place,
@@ -806,6 +920,7 @@ export function createDemo(emit: Emit): (cmd: string, args?: unknown) => unknown
     get_alerts: () => alerts,
     set_alerts: (args: { alerts: AlertSettings }) => {
       alerts = args.alerts
+      emit('dashboard-changed', { kind: 'alerts' })
       return null
     },
 

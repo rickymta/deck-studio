@@ -4,6 +4,11 @@ import type { Todo } from './dashboard'
 import { validateDeck, type DeckConfig } from './deck'
 import { createDemo } from './demo'
 import type { DeviceView } from './pairing'
+import type { Plugin } from './plugins'
+
+interface WebcamState {
+  settings: object
+}
 
 const sources = import.meta.glob<string>(['../**/*.{ts,tsx}', '!../**/*.test.ts', '!./demo.ts'], {
   query: '?raw',
@@ -50,6 +55,59 @@ describe('demo', () => {
   it('rejects what needs the real computer', () => {
     const demo = createDemo(vi.fn())
     expect(() => demo('start_pairing')).toThrow('Not available in demo')
+  })
+
+  it('installs, turns off and removes the webcam', () => {
+    const emit = vi.fn()
+    const demo = createDemo(emit)
+    const webcam = () => (demo('plugins') as Plugin[]).find((p) => p.id === 'webcam')!
+    const call = (method: string, params: object) =>
+      demo('plugin_call', { id: 'webcam', method, params })
+    expect(webcam()).toMatchObject({ installed: false, enabled: false, status: 'off' })
+    expect(() => call('stop', {})).toThrow('not running')
+    demo('install_plugin', { id: 'webcam' })
+    expect(emit).toHaveBeenCalledWith('plugins-changed', null)
+    expect(webcam()).toMatchObject({ installed: true, enabled: true, status: 'running' })
+
+    call('start', { deviceId: 'demo-phone-1' })
+    expect(webcam().state).toMatchObject({ source: { deviceId: 'demo-phone-1', name: 'Pixel 8' } })
+    call('settings', { ...(webcam().state as WebcamState).settings, mirror: true })
+    expect(webcam().state).toMatchObject({ settings: { mirror: true } })
+    call('stop', {})
+    expect(webcam().state).toMatchObject({ source: null })
+
+    demo('enable_plugin', { id: 'webcam', on: false })
+    expect(webcam()).toMatchObject({ installed: true, enabled: false, status: 'off', state: null })
+    demo('uninstall_plugin', { id: 'webcam' })
+    expect(webcam()).toMatchObject({ installed: false, enabled: false })
+  })
+
+  it('runs the microphone', () => {
+    const demo = createDemo(vi.fn())
+    const state = () => (demo('plugins') as Plugin[]).find((p) => p.id === 'microphone')!.state
+    const call = (method: string, params: object) =>
+      demo('plugin_call', { id: 'microphone', method, params })
+    demo('install_plugin', { id: 'microphone' })
+    expect(state()).toMatchObject({ output: { virtual: true }, source: null, level: 0 })
+
+    call('start', { deviceId: 'demo-phone-1' })
+    expect(state()).toMatchObject({ source: { deviceId: 'demo-phone-1', name: 'Pixel 8' } })
+    expect((state() as { level: number }).level).toBeGreaterThan(0)
+    call('settings', { output: 'speakers', gain: 150, muted: true, noiseSuppression: false })
+    expect(state()).toMatchObject({ output: { id: 'speakers' }, settings: { gain: 150 } })
+    call('settings', { output: null, gain: 100, muted: false, noiseSuppression: true })
+    expect(state()).toMatchObject({ output: { virtual: true } })
+    call('stop', {})
+    expect(state()).toMatchObject({ source: null, level: 0 })
+  })
+
+  it('turns a part of the app off and on', () => {
+    const demo = createDemo(vi.fn())
+    const obs = () => (demo('plugins') as Plugin[]).find((p) => p.id === 'obs')!
+    expect(obs()).toMatchObject({ builtIn: true, enabled: true, status: 'running' })
+    demo('enable_plugin', { id: 'obs', on: false })
+    expect(obs()).toMatchObject({ enabled: false, status: 'off' })
+    expect(demo('obs_status')).toMatchObject({ state: 'disabled' })
   })
 
   it('has a deck that passes validation', () => {

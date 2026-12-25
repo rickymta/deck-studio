@@ -30,6 +30,7 @@ local-ip-address.workspace = true
 qrcode.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+thiserror.workspace = true
 tokio.workspace = true
 tauri = { version = "2", features = ["tray-icon"] }
 tauri-plugin-autostart = "~2.7.0"
