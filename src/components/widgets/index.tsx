@@ -11,6 +11,7 @@ import MemoryWidget from './MemoryWidget'
 import MetricWidget from './MetricWidget'
 import NoteWidget from './NoteWidget'
 import ProcessesWidget from './ProcessesWidget'
+import SpeakerWidget from './SpeakerWidget'
 import TodoWidget from './TodoWidget'
 import WeatherWidget from './WeatherWidget'
 import WidgetCard, { WidgetEmpty } from './WidgetCard'
@@ -45,6 +46,8 @@ export function WidgetPreview({ widget, data }: { widget: Widget; data: PreviewD
       return <ProcessesWidget widget={widget} data={data} />
     case 'media':
       return <MediaWidget widget={widget} data={data} />
+    case 'speaker':
+      return <SpeakerWidget widget={widget} />
     case 'deck':
       return <DeckWidget widget={widget} data={data} />
     default:

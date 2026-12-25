@@ -18,6 +18,7 @@ export type WidgetType =
   | 'memory'
   | 'processes'
   | 'media'
+  | 'speaker'
   | 'deck'
 
 export interface Rect {

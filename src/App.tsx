@@ -7,6 +7,7 @@ import ButtonsPanel from './components/buttons/ButtonsPanel'
 import PagesSection from './components/pages/PagesSection'
 import DevicesSection from './components/sections/DevicesSection'
 import GeneralSection from './components/sections/GeneralSection'
+import PhoneAudioSection from './components/sections/PhoneAudioSection'
 import PlannerSection from './components/sections/PlannerSection'
 import AppShell from './components/shell/AppShell'
 import type { DeckTarget } from './lib/deck'
@@ -109,6 +110,7 @@ export default function App() {
         buttons: buttonsDirty,
         planner: false,
         devices: false,
+        audio: false,
         general: false,
       }}
     >
@@ -141,6 +143,9 @@ export default function App() {
           now={now}
           onChanged={refreshDevices}
         />
+      </div>
+      <div hidden={section !== 'audio'}>
+        <PhoneAudioSection active={section === 'audio'} />
       </div>
       <div hidden={section !== 'general'}>
         <GeneralSection

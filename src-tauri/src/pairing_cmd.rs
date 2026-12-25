@@ -94,19 +94,27 @@ pub struct AppDownload {
     pub qr_svg: String,
 }
 
-/// The links for `addrs`, or `None` when there is no LAN address.
-pub fn app_download_view(addrs: &[Ipv4Addr], port: u16) -> Result<Option<AppDownload>, String> {
+/// `path` on this computer at every LAN address, the likeliest first.
+pub fn lan_urls(addrs: &[Ipv4Addr], port: u16, path: &str) -> Vec<String> {
     let Some(best) = pick_pairing_host(addrs) else {
-        return Ok(None);
+        return Vec::new();
     };
     // Link-local addresses belong to adapters without a network, so they are no alternative.
     let others = addrs.iter().filter(|ip| {
         **ip != best && !ip.is_loopback() && !ip.is_link_local() && is_lan_peer(IpAddr::V4(**ip))
     });
-    let urls: Vec<String> = std::iter::once(&best)
+    std::iter::once(&best)
         .chain(others)
-        .map(|ip| format!("http://{ip}:{port}{APP_PATH}"))
-        .collect();
+        .map(|ip| format!("http://{ip}:{port}{path}"))
+        .collect()
+}
+
+/// The links for `addrs`, or `None` when there is no LAN address.
+pub fn app_download_view(addrs: &[Ipv4Addr], port: u16) -> Result<Option<AppDownload>, String> {
+    let urls = lan_urls(addrs, port, APP_PATH);
+    if urls.is_empty() {
+        return Ok(None);
+    }
     Ok(Some(AppDownload {
         qr_svg: qr_svg(&urls[0])?,
         urls,

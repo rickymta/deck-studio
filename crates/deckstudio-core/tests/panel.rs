@@ -54,7 +54,7 @@ fn at(w: &Widget) -> Rect {
 }
 
 #[test]
-fn catalog_has_the_14_types_with_spec_sizes() {
+fn catalog_has_the_15_types_with_spec_sizes() {
     let c = catalog();
     assert_eq!(
         c.iter().map(|s| s.r#type).collect::<Vec<_>>(),
@@ -72,6 +72,7 @@ fn catalog_has_the_14_types_with_spec_sizes() {
             "memory",
             "processes",
             "media",
+            "speaker",
             "deck"
         ]
     );
@@ -92,6 +93,7 @@ fn catalog_has_the_14_types_with_spec_sizes() {
             (6, 3, 3, 2),
             (4, 3, 3, 2),
             (6, 3, 4, 2),
+            (3, 2, 2, 1),
             (12, 6, 2, 1),
         ]
     );
@@ -289,6 +291,7 @@ fn every_option_has_its_default_and_wire_name() {
         ("memory", json!({})),
         ("processes", json!({"sort":"cpu"})),
         ("media", json!({})),
+        ("speaker", json!({})),
         ("deck", json!({})),
     ];
     for (kind, options) in defaults {

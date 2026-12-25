@@ -1,4 +1,4 @@
-export type SectionId = 'pages' | 'buttons' | 'planner' | 'devices' | 'general'
+export type SectionId = 'pages' | 'buttons' | 'planner' | 'devices' | 'audio' | 'general'
 
 /** What a section offers to the top bar; without `save`/`revert` it shows no buttons. */
 export interface SectionActions {
@@ -25,6 +25,11 @@ export const SECTIONS: { id: SectionId; label: string; description: string }[] =
     id: 'devices',
     label: 'Devices',
     description: 'Pair phones with this computer and manage the ones already paired.',
+  },
+  {
+    id: 'audio',
+    label: 'Phone audio',
+    description: 'Hear this computer on your phone, or in a browser on your network.',
   },
   { id: 'general', label: 'General', description: 'Startup, network and app information.' },
 ]

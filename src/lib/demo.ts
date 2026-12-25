@@ -8,6 +8,7 @@ import type { AlertSettings, PlaceView, SavedPlace, Todo, WeatherMessage } from 
 import type { ButtonDef, DeckConfig, Preset } from './deck'
 import type { AudioStatus, ObsLists, ObsSettings, ObsStatus } from './obsApi'
 import type { DeviceView } from './pairing'
+import type { PhoneAudio } from './phoneAudio'
 import type { ServerInfo } from './serverInfo'
 
 export const isTauri = typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window
@@ -16,6 +17,10 @@ const MINUTE = 60_000
 const HOUR = 60 * MINUTE
 const DAY = 24 * HOUR
 const PORT = 8787
+const DEMO_LINK: PhoneAudio['browser'] = {
+  urls: [`http://192.168.1.24:${PORT}/listen#k=demo`],
+  qrSvg: null,
+}
 
 // ---------------------------------------------------------------- pages
 // Copies of `CATALOG` and `templates()` in crates/deckstudio-core/src/panel.rs.
@@ -59,6 +64,8 @@ const CATALOG = [
     'The processes using the most CPU or memory.'),
   spec('media', 'Now playing', 'Media', [6, 3], [4, 2],
     'The current track with playback controls.'),
+  spec('speaker', 'Speaker', 'Media', [3, 2], [2, 1],
+    "Plays this computer's sound on the phone; tap to turn on or off."),
   spec('deck', 'Button grid', 'Controls', [12, 6], [2, 1],
     'One page of your buttons.'),
 ]
@@ -680,6 +687,16 @@ export function createDemo(emit: Emit): (cmd: string, args?: unknown) => unknown
     settingsError: null,
   }
   let autostart = true
+  const phoneAudio: PhoneAudio = {
+    supported: true,
+    error: null,
+    listeners: [
+      { kind: 'phone', id: 1, deviceId: 'demo-phone-1', name: devices[0].name, volume: 80 },
+      { kind: 'browser', id: 2, ip: '192.168.1.31' },
+    ],
+    browser: null,
+    tabShared: false,
+  }
 
   const obsStatus = (): ObsStatus => ({ state: obs.enabled ? 'connected' : 'disabled' })
   const agendaChanged = () => emit('dashboard-changed', { kind: 'agenda' })
@@ -710,6 +727,30 @@ export function createDemo(emit: Emit): (cmd: string, args?: unknown) => unknown
       devices = devices.filter((d) => d.deviceId !== deviceId)
       if (known) emit('devices-changed', { kind: 'revoked', deviceId })
       return known
+    },
+
+    phone_audio: () => phoneAudio,
+    set_speaker_volume: ({ deviceId, pct }: { deviceId: string; pct: number }) => {
+      for (const l of phoneAudio.listeners) {
+        if (l.kind === 'phone' && l.deviceId === deviceId) l.volume = pct
+      }
+      return null
+    },
+    disconnect_listener: ({ id }: { id: number }) => {
+      const left = phoneAudio.listeners.filter((l) => l.id !== id)
+      const known = left.length < phoneAudio.listeners.length
+      phoneAudio.listeners = left
+      return known
+    },
+    set_browser_listening: ({ on }: { on: boolean }) => {
+      phoneAudio.browser = on ? DEMO_LINK : null
+      return null
+    },
+    new_browser_link: () => null,
+    open_tab_page: unavailable,
+    stop_tab: () => {
+      phoneAudio.tabShared = false
+      return null
     },
 
     search_places: ({ query }: { query: string }) =>

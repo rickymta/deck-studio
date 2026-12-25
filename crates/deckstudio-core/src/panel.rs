@@ -125,6 +125,8 @@ pub enum WidgetKind {
         sort: ProcSort,
     },
     Media {},
+    /// Turns the phone into the computer's speaker.
+    Speaker {},
     Deck {
         /// The page of the deck this grid starts on; empty means its home page. A page that does
         /// not exist (any more) is allowed and shows the home page.
@@ -285,7 +287,7 @@ const fn spec(
 }
 
 #[rustfmt::skip]
-const CATALOG: [WidgetSpec; 14] = [
+const CATALOG: [WidgetSpec; 15] = [
     spec("clock", "Clock", "Time", (6, 3), (3, 2),
         "Large time with the date and an optional status line."),
     spec("worldClock", "World clocks", "Time", (4, 2), (2, 1),
@@ -312,6 +314,8 @@ const CATALOG: [WidgetSpec; 14] = [
         "The processes using the most CPU or memory."),
     spec("media", "Now playing", "Media", (6, 3), (4, 2),
         "The current track with playback controls."),
+    spec("speaker", "Speaker", "Media", (3, 2), (2, 1),
+        "Plays this computer's sound on the phone; tap to turn on or off."),
     spec("deck", "Button grid", "Controls", (12, 6), (2, 1),
         "One page of your buttons."),
 ];
@@ -346,6 +350,7 @@ impl WidgetKind {
             Self::Memory {} => "memory",
             Self::Processes { .. } => "processes",
             Self::Media {} => "media",
+            Self::Speaker {} => "speaker",
             Self::Deck { .. } => "deck",
         }
     }

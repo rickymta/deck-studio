@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use deckstudio_audio::{AudioControl, SystemAudio};
+use deckstudio_audio::{AudioControl, SystemAudio, SystemLoopback};
 use deckstudio_core::audio_watch::SystemAudioWatcher;
 use deckstudio_core::dashboard::DashboardStore;
 use deckstudio_core::deck_store::DeckStore;
@@ -24,6 +24,8 @@ use deckstudio_core::panel::first_run_panel;
 use deckstudio_core::panel_store::PanelStore;
 use deckstudio_core::runner::{BrightnessControl, ProcessRunner, SystemBrightness, SystemPower};
 use deckstudio_core::server::{AgentState, bind, serve};
+use deckstudio_core::speaker::SpeakerHub;
+use deckstudio_core::speaker_store::SpeakerStore;
 use deckstudio_core::timers::{SystemClock, Timers};
 use deckstudio_input::EnigoBackend;
 use deckstudio_media::SystemMedia;
@@ -41,6 +43,7 @@ mod media_task;
 mod obs_cmd;
 mod pairing_cmd;
 mod panel_cmd;
+mod phone_audio_cmd;
 mod sampler;
 mod secret_store;
 #[cfg(test)]
@@ -88,6 +91,8 @@ struct Agent {
     deck_api: Option<Arc<DeckApi>>,
     /// OBS client, settings, password store and live hub; `None` when the agent failed to start.
     obs: Option<ObsParts>,
+    /// Why `phone-audio.json` could not be read (its settings are then not kept), if so.
+    speaker_error: Option<String>,
     port: u16,
     error: Option<String>,
     /// One HTTP client for every Open-Meteo request (`None` if TLS setup failed).
@@ -202,6 +207,7 @@ struct Started {
     icons: Arc<IconStore>,
     deck_api: Arc<DeckApi>,
     obs: ObsParts,
+    speaker_error: Option<String>,
     advertiser: Option<Advertiser>,
 }
 
@@ -297,6 +303,17 @@ fn start_server(port: u16, app_handle: &tauri::AppHandle) -> Result<Started, Str
         brightness,
         timers,
     };
+    // A corrupt phone-audio.json does not stop the agent either; the file is left untouched.
+    let (speaker_store, speaker_error) =
+        match SpeakerStore::load(config_dir.join("phone-audio.json")) {
+            Ok(store) => (store, None),
+            Err(e) => {
+                let message = phone_audio_load_message(&e);
+                tracing::error!("{message}");
+                (SpeakerStore::in_memory(), Some(message))
+            }
+        };
+    let speaker = SpeakerHub::new(Arc::new(SystemLoopback), speaker_store);
     let name = gethostname::gethostname().to_string_lossy().into_owned();
     let state = AgentState::new(
         deck.clone(),
@@ -316,7 +333,8 @@ fn start_server(port: u16, app_handle: &tauri::AppHandle) -> Result<Started, Str
         env!("CARGO_PKG_VERSION").to_string(),
     )
     .with_actions(actions.clone())?
-    .with_apk(apk_file(app_handle));
+    .with_apk(apk_file(app_handle))
+    .with_speaker(speaker);
     let serving = state.clone();
     tauri::async_runtime::spawn(async move {
         if let Err(e) = serve(listener, serving).await {
@@ -346,6 +364,7 @@ fn start_server(port: u16, app_handle: &tauri::AppHandle) -> Result<Started, Str
             hub,
             audio: audio_control,
         },
+        speaker_error,
         advertiser,
     })
 }
@@ -366,6 +385,18 @@ fn obs_load_message(e: &StoreError) -> String {
     match e {
         StoreError::Corrupt { path, reason } => format!(
             "obs.json is corrupt: {reason} — fix or delete the file at {}",
+            path.display()
+        ),
+        other => other.to_string(),
+    }
+}
+
+/// The message shown in the UI when `phone-audio.json` cannot be opened.
+fn phone_audio_load_message(e: &StoreError) -> String {
+    match e {
+        StoreError::Corrupt { path, reason } => format!(
+            "phone-audio.json is corrupt: {reason} — fix or delete the file at {}. Until then, \
+             changes here are lost when DeckStudio closes.",
             path.display()
         ),
         other => other.to_string(),
@@ -506,50 +537,60 @@ pub fn run() {
             size_main_window(app.handle());
             let port = port_from_env();
             let mut http = None;
-            let (state, deck_api, obs, advertiser, error) = match start_server(port, app.handle()) {
-                Ok(Started {
-                    state,
-                    icons,
-                    deck_api,
-                    obs,
-                    advertiser,
-                }) => {
-                    forward_events(app.handle().clone(), &state);
-                    forward_deck_events(app.handle().clone(), &state);
-                    forward_dashboard_events(app.handle().clone(), &state);
-                    obs_cmd::spawn_forwarders(app.handle().clone(), &obs);
-                    sampler::spawn(state.clone());
-                    media_task::spawn(state.clone(), icons, Box::new(SystemMedia::new()));
-                    match config_dir() {
-                        Some(dir) => {
-                            alerts_task::spawn(app.handle().clone(), state.clone(), dir);
+            let (state, deck_api, obs, speaker_error, advertiser, error) =
+                match start_server(port, app.handle()) {
+                    Ok(Started {
+                        state,
+                        icons,
+                        deck_api,
+                        obs,
+                        speaker_error,
+                        advertiser,
+                    }) => {
+                        forward_events(app.handle().clone(), &state);
+                        forward_deck_events(app.handle().clone(), &state);
+                        forward_dashboard_events(app.handle().clone(), &state);
+                        obs_cmd::spawn_forwarders(app.handle().clone(), &obs);
+                        sampler::spawn(state.clone());
+                        media_task::spawn(state.clone(), icons, Box::new(SystemMedia::new()));
+                        match config_dir() {
+                            Some(dir) => {
+                                alerts_task::spawn(app.handle().clone(), state.clone(), dir);
+                            }
+                            None => tracing::error!("alerts disabled, no configuration folder"),
                         }
-                        None => tracing::error!("alerts disabled, no configuration folder"),
-                    }
-                    match deckstudio_weather::build_client() {
-                        Ok(client) => {
-                            weather_task::spawn(
-                                app.handle().clone(),
-                                state.clone(),
-                                client.clone(),
-                            );
-                            http = Some(client);
+                        match deckstudio_weather::build_client() {
+                            Ok(client) => {
+                                weather_task::spawn(
+                                    app.handle().clone(),
+                                    state.clone(),
+                                    client.clone(),
+                                );
+                                http = Some(client);
+                            }
+                            Err(e) => tracing::error!("weather disabled, no HTTP client: {e}"),
                         }
-                        Err(e) => tracing::error!("weather disabled, no HTTP client: {e}"),
+                        (
+                            Some(state),
+                            Some(deck_api),
+                            Some(obs),
+                            speaker_error,
+                            advertiser,
+                            None,
+                        )
                     }
-                    (Some(state), Some(deck_api), Some(obs), advertiser, None)
-                }
-                Err(message) => {
-                    tracing::error!("{message}");
-                    eprintln!("deckstudio: {message}");
-                    (None, None, None, None, Some(message))
-                }
-            };
+                    Err(message) => {
+                        tracing::error!("{message}");
+                        eprintln!("deckstudio: {message}");
+                        (None, None, None, None, None, Some(message))
+                    }
+                };
             tray::setup(app.handle(), state.as_ref())?;
             app.manage(Agent {
                 state,
                 deck_api,
                 obs,
+                speaker_error,
                 port,
                 error,
                 http,
@@ -589,6 +630,13 @@ pub fn run() {
             pairing_cmd::cancel_pairing,
             pairing_cmd::list_devices,
             pairing_cmd::revoke_device,
+            phone_audio_cmd::phone_audio,
+            phone_audio_cmd::set_speaker_volume,
+            phone_audio_cmd::disconnect_listener,
+            phone_audio_cmd::set_browser_listening,
+            phone_audio_cmd::new_browser_link,
+            phone_audio_cmd::open_tab_page,
+            phone_audio_cmd::stop_tab,
             dashboard_cmd::search_places,
             dashboard_cmd::set_place,
             dashboard_cmd::get_place,
