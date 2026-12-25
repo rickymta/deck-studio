@@ -4,6 +4,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
+use windows::Win32::System::Threading::AvSetMmThreadCharacteristicsW;
+use windows::core::w;
+
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{BufferSize, DeviceDirection, ErrorKind, StreamConfig};
 
@@ -65,11 +68,15 @@ impl Outputs for WindowsOutputs {
             asked: AtomicU64::new(0),
             error: Mutex::new(None),
         });
+        let mut urgent = false;
         let (asked, broken) = (health.clone(), health.clone());
         let stream = device
             .build_output_stream(
                 config,
                 move |block: &mut [f32], _| {
+                    if !std::mem::replace(&mut urgent, true) {
+                        hurry();
+                    }
                     asked.asked();
                     feed.fill(&playback, block);
                 },
@@ -82,6 +89,16 @@ impl Outputs for WindowsOutputs {
             _stream: stream,
             health,
         })
+    }
+}
+
+#[allow(unsafe_code)]
+pub(crate) fn hurry() {
+    let mut task = 0;
+    // SAFETY: a constant string and a live out pointer. It ends with the thread, so the handle
+    // is not needed.
+    if let Err(e) = unsafe { AvSetMmThreadCharacteristicsW(w!("Pro Audio"), &mut task) } {
+        eprintln!("sound may stutter when the computer is busy: {e}");
     }
 }
 

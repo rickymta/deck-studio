@@ -14,6 +14,12 @@ pub mod voice;
 #[cfg(windows)]
 pub mod win;
 
+/// Makes this thread one that handles sound: other programs that are busy do not hold it up.
+pub fn hurry() {
+    #[cfg(windows)]
+    win::hurry();
+}
+
 /// Samples per second from the phone; one channel.
 pub const RATE: u32 = 48_000;
 /// Samples in a millisecond.

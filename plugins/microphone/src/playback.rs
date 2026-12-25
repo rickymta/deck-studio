@@ -42,10 +42,12 @@ impl Feed {
 
     /// Fills a block of the device, whose channels are interleaved.
     pub fn fill(&mut self, from: &Playback, block: &mut [f32]) {
+        let needed = self.resampler.needs(block.len() / self.channels);
         let mut buffer = from.lock();
         if !std::mem::replace(&mut self.started, true) {
-            buffer.restart();
+            buffer.restart(needed);
         }
+        buffer.play(needed);
         let speed = buffer.speed();
         let mut count = 0;
         for frame in block.chunks_mut(self.channels) {
@@ -96,7 +98,7 @@ mod tests {
         Feed::new(48_000, 1).fill(&playback, &mut block);
         assert!(block.iter().all(|s| *s < 0.501));
         assert!(block[0] < 0.01 && block[959] > 0.499);
-        assert_eq!(playback.lock().len(), 1920 - 960);
+        assert_eq!(playback.lock().len(), 1440);
     }
 
     #[test]

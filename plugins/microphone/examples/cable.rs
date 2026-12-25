@@ -145,6 +145,7 @@ mod windows {
         // By its own clock the phone records a frame every 10 ms, and sends it when it is full.
         let real = |time: f64| start + Duration::from_secs_f64(time / (1.0 + ppm / 1e6));
         let mut shown = start;
+        let mut behind = Duration::ZERO;
         for i in 0..(seconds * 100.0) as u32 {
             let begin = f64::from(i) / 100.0;
             let mut frame = vec![1];
@@ -160,6 +161,7 @@ mod windows {
                 send_at = real(begin - phase + late / 1000.0);
             }
             thread::sleep(send_at.saturating_duration_since(Instant::now()));
+            behind = behind.max(send_at.elapsed());
             write_data(&mut to, 1, &frame).unwrap();
             while let Ok(state) = told.try_recv() {
                 if !state["error"].is_null() {
@@ -174,6 +176,8 @@ mod windows {
         thread::sleep(Duration::from_millis(500));
         write_message(&mut to, &HostMessage::Shutdown {}).unwrap();
         println!("the plugin ended: {}", plugin.wait().unwrap());
+        // More than a few ms is not the fault of the plugin, but of a busy computer.
+        println!("this program itself was at most {behind:.0?} late");
         drop(stream);
         let recorded = std::mem::take(&mut *recorded.lock().unwrap());
         report(&recorded, f64::from(rate), start, seconds, ppm);

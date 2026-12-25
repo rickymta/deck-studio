@@ -9,7 +9,8 @@ use std::collections::VecDeque;
 
 use crate::{MS, RATE};
 
-const START: usize = 40 * MS;
+/// What is left after a block of 10 ms was taken: together the 40 ms it starts with.
+const START: usize = 30 * MS;
 const MOST: usize = 200 * MS;
 /// More than this above the target is dropped: it would only be delay.
 const EXCESS: usize = 100 * MS;
@@ -67,13 +68,21 @@ impl Buffer {
         };
     }
 
-    /// Begins again for an output that was just opened: softly, and with nothing old.
-    pub fn restart(&mut self) {
+    /// Begins again for an output that was just opened, and first takes `count`: softly, and
+    /// with nothing old.
+    pub fn restart(&mut self, count: usize) {
         self.playing = false;
         self.last = 0.0;
-        if self.queue.len() > self.target {
-            self.drop_oldest(self.queue.len() - self.target);
+        let enough = self.enough(count);
+        if self.queue.len() > enough {
+            self.drop_oldest(self.queue.len() - enough);
         }
+    }
+
+    /// What must be there to begin with a block of this length.
+    fn enough(&self, count: usize) -> usize {
+        // More than the excess is never there, however long the blocks of the output are.
+        self.target + count.min(EXCESS)
     }
 
     pub fn push(&mut self, samples: &[f32]) {
@@ -97,14 +106,19 @@ impl Buffer {
         self.average = self.queue.len() as f64;
     }
 
-    /// The next sample; silence while there is too little.
-    pub fn next_sample(&mut self) -> f32 {
-        if !self.playing && self.queue.len() >= self.target {
+    /// To be called before every block that is played, with its length: begins when there is
+    /// enough for it and for later.
+    pub fn play(&mut self, count: usize) {
+        if !self.playing && self.queue.len() >= self.enough(count) {
             self.playing = true;
             self.faded = 0;
-            self.average = self.queue.len() as f64;
+            self.average = self.queue.len().saturating_sub(count) as f64;
             (self.lowest, self.watched) = (usize::MAX, 0);
         }
+    }
+
+    /// The next sample; silence while there is too little.
+    pub fn next_sample(&mut self) -> f32 {
         if self.playing {
             if let Some(sample) = self.queue.pop_front() {
                 self.faded = (self.faded + 1).min(FADE);
@@ -169,18 +183,41 @@ mod tests {
     use super::*;
 
     fn take(buffer: &mut Buffer, count: usize) -> Vec<f32> {
-        let taken = (0..count).map(|_| buffer.next_sample()).collect();
-        buffer.played(count);
+        let mut taken = Vec::new();
+        while taken.len() < count {
+            let block = (count - taken.len()).min(10 * MS);
+            buffer.play(block);
+            taken.extend((0..block).map(|_| buffer.next_sample()));
+            buffer.played(block);
+        }
         taken
     }
 
     #[test]
-    fn waits_for_the_first_40_ms() {
+    fn plays_to_an_output_with_long_blocks() {
         let mut buffer = Buffer::default();
-        buffer.push(&[1.0; START - 1]);
-        assert_eq!(take(&mut buffer, 100), [0.0; 100]);
+        let mut heard = 0;
+        for _ in 0..20 {
+            for _ in 0..15 {
+                buffer.push(&[1.0; 10 * MS]);
+            }
+            buffer.play(150 * MS);
+            let heard_now = (0..150 * MS).filter(|_| buffer.next_sample() > 0.9);
+            heard += heard_now.count();
+            buffer.played(150 * MS);
+        }
+        assert!(heard > 19 * 100 * MS, "{heard}");
+    }
+
+    #[test]
+    fn waits_for_the_first_40_ms() {
+        const BLOCK: usize = 10 * MS;
+        let mut buffer = Buffer::default();
+        buffer.push(&[1.0; 40 * MS - 1]);
+        assert_eq!(take(&mut buffer, BLOCK), [0.0; BLOCK]);
         buffer.push(&[1.0]);
-        let taken = take(&mut buffer, START);
+        let taken = take(&mut buffer, BLOCK);
+        assert_eq!(buffer.speed(), 1.0);
         assert!(taken[0] > 0.0 && taken[0] < 0.01, "fades in: {}", taken[0]);
         assert!(taken[FADE..].iter().all(|s| *s == 1.0));
     }
@@ -188,8 +225,8 @@ mod tests {
     #[test]
     fn ends_and_goes_on_without_a_click() {
         let mut buffer = Buffer::default();
-        buffer.push(&[1.0; START]);
-        let mut all = take(&mut buffer, START + 960);
+        buffer.push(&[1.0; 40 * MS]);
+        let mut all = take(&mut buffer, 40 * MS + 960);
         assert_eq!(*all.last().unwrap(), 0.0);
         buffer.push(&vec![1.0; MOST]);
         all.extend(take(&mut buffer, 960));
@@ -200,14 +237,14 @@ mod tests {
     #[test]
     fn late_sound_makes_it_longer_but_an_outage_does_not() {
         let mut buffer = Buffer::default();
-        buffer.push(&[1.0; START]);
-        take(&mut buffer, START + 60 * MS);
+        buffer.push(&[1.0; 40 * MS]);
+        take(&mut buffer, 100 * MS);
         buffer.push(&[1.0; 10 * MS]);
         assert_eq!(buffer.target(), START + 60 * MS);
 
         let mut buffer = Buffer::default();
-        buffer.push(&[1.0; START]);
-        take(&mut buffer, START + OUTAGE + 1);
+        buffer.push(&[1.0; 40 * MS]);
+        take(&mut buffer, 40 * MS + OUTAGE + 1);
         buffer.push(&[1.0; 10 * MS]);
         assert_eq!(buffer.target(), START);
     }

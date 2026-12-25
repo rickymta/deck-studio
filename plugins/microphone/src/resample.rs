@@ -46,6 +46,11 @@ impl Resampler {
         }
     }
 
+    /// About how many input samples `count` output samples take.
+    pub fn needs(&self, count: usize) -> usize {
+        (count as f64 * self.step).ceil() as usize
+    }
+
     /// One output sample; calls `input` for as many samples as it needs.
     pub fn next_sample(&mut self, speed: f64, mut input: impl FnMut() -> f32) -> f32 {
         self.position += self.step * speed;

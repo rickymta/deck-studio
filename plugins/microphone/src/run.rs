@@ -12,6 +12,7 @@ use deckstudio_plugin::{
 };
 
 use crate::app::{App, Out, TICK};
+use crate::hurry;
 use crate::playback::Playback;
 use crate::player::{self, News, Outputs};
 use crate::settings::Settings;
@@ -60,6 +61,7 @@ pub fn serve(
         });
     });
     thread::spawn(move || {
+        hurry();
         loop {
             let event = match read_frame(&mut input) {
                 Ok(Some(Frame::Message(HostMessage::Shutdown {})) | None) => Event::End,
@@ -75,6 +77,7 @@ pub fn serve(
             }
         }
     });
+    hurry();
     main_loop(&mut app, &incoming, &play, &mut out).map_err(|e| e.to_string())
 }
 
