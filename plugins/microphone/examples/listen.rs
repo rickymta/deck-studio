@@ -95,6 +95,17 @@ mod windows {
         20.0 * level.max(1e-6).log10()
     }
 
+    fn loudest(second: &[f32]) -> f32 {
+        second.iter().copied().fold(0.0, f32::max)
+    }
+
+    /// What is there most of the time, such as a fan: a knock or a word does not change it much.
+    fn steady(second: &[f32]) -> f32 {
+        let mut sorted: Vec<f32> = second.iter().copied().filter(|l| !l.is_nan()).collect();
+        sorted.sort_by(f32::total_cmp);
+        sorted.get(sorted.len() / 2).copied().unwrap_or(0.0)
+    }
+
     /// By how many ms `late` is behind `early`, and how alike they are then (at most 1).
     fn delay(early: &[f32], late: &[f32]) -> Option<(usize, f32)> {
         let count = early.len().min(late.len()).checked_sub(MOST)?;
@@ -134,18 +145,20 @@ mod windows {
             let end = (part * 10).min(seconds);
             let ready = Duration::from_secs(end as u64) + Duration::from_millis(500);
             thread::sleep(ready.saturating_sub(start.elapsed()));
-            let loudest = |of: &Loudness| {
+            let each = |of: &Loudness, level: fn(&[f32]) -> f32| {
                 let seconds: Vec<String> = of.lock().unwrap()[..]
                     .chunks(1000)
                     .take(end)
                     .skip((part - 1) * 10)
-                    .map(|s| format!("{:.0}", decibels(s.iter().copied().fold(0.0, f32::max))))
+                    .map(|s| format!("{:.0}", decibels(level(s))))
                     .collect();
                 seconds.join(" ")
             };
-            println!("{end:>4} s, loudest (dB): {}", loudest(&cable));
+            println!("{end:>4} s, loudest (dB): {}", each(&cable, loudest));
+            println!("             steady: {}", each(&cable, steady));
             if let Some((_, reference)) = &reference {
-                println!("          reference: {}", loudest(reference));
+                println!("          reference: {}", each(reference, loudest));
+                println!("   reference steady: {}", each(reference, steady));
             }
         }
 
