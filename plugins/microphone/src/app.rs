@@ -388,7 +388,13 @@ mod tests {
         }
 
         fn sound(&mut self, stream: u32) {
-            let mut bytes = vec![1; 9];
+            self.sound_of(stream, 1);
+        }
+
+        /// 10 ms of sound, recorded this many ms after the clock of the phone began.
+        fn sound_of(&mut self, stream: u32, ms: u64) {
+            let mut bytes = vec![1];
+            bytes.extend((ms * 1000).to_be_bytes());
             bytes.extend([0, 0x40].repeat(480));
             self.app.data(stream, &bytes, self.now);
         }
@@ -479,6 +485,30 @@ mod tests {
         assert_eq!(state.unwrap()["source"], Value::Null);
         assert!(!t.app.busy());
         assert!(!t.plays());
+    }
+
+    #[test]
+    fn a_pause_of_the_phone_is_not_a_slow_network() {
+        // The phone opens its microphone again, or its sound is 260 ms late.
+        for (after, plays) in [(300, true), (40, false)] {
+            let mut t = test();
+            t.open(1, "a");
+            t.format(1, "pcm16");
+            let mut feed = Feed::new(48_000, 1);
+            let mut block = [0.0; 480];
+            for i in 0..4 {
+                t.sound_of(1, i * 10);
+            }
+            for _ in 0..30 {
+                feed.fill(&t.playback, &mut block);
+            }
+            assert_eq!(block, [0.0; 480]);
+            for i in 0..6 {
+                t.sound_of(1, after + i * 10);
+            }
+            feed.fill(&t.playback, &mut block);
+            assert_eq!(block[479] > 0.1, plays, "{after}");
+        }
     }
 
     #[test]
