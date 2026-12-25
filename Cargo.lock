@@ -1215,6 +1215,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "deckstudio-webcam-source"
+version = "0.0.5"
+dependencies = [
+ "windows 0.101.0",
+ "windows-core 0.101.0",
+]
+
+[[package]]
 name = "deranged"
 version = "0.5.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
