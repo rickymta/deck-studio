@@ -77,6 +77,7 @@ changes, which are kept while you look at another one.
 - **Buttons** — the button deck and OBS.
 - **Planner** — the weather city, the to-do list and the notification settings.
 - **Devices** — pairing QR, paired devices, addresses to type on the phone.
+- **Phone audio** — who hears this computer, and how (see [Phone as a speaker](#phone-as-a-speaker)).
 - **General** — start with the system, port, version, configuration folder.
 
 ## Button editor (wave A)
@@ -240,6 +241,24 @@ System, Deck and Planner pages. The messages are described in [protocol/PROTOCOL
   data is more than 3 h old.
 - Verification: [docs/verification/2026-12-24-widget-pages.md](docs/verification/2026-12-24-widget-pages.md) (the earlier
   slides: [docs/verification/2026-12-21-slides.md](docs/verification/2026-12-21-slides.md)).
+
+## Phone as a speaker
+
+Windows only for now. Add the **Speaker** widget to a page (**Pages**, group Media), then tap it on the phone: the phone
+plays what the computer plays, also with the screen off or another app in front. Tap again, or press Stop in the
+notification, to end it. Several phones can listen at once; the sound is encrypted like everything else the app sends.
+
+The **Phone audio** section shows who is listening, with a volume for each phone and a Disconnect button, and offers:
+
+- **Send one browser tab** — opens a page in your browser where you choose a tab (Chrome or Edge). Phones then play only
+  that tab until you stop it or close the page.
+- **Listen in a browser** — off by default. A link and a QR code let any device on the network listen without the app.
+  Anyone with the link can listen and this sound is **not encrypted**, so use it on your home network only. **New link**
+  makes the old one useless.
+
+Volumes and the browser link are kept in `phone-audio.json` in the configuration folder.
+
+The idea comes from [RustyRelay](https://github.com/Sujalx77/RustyRelay) (MIT); no code was copied.
 
 ## Notifications (due dates and low battery)
 

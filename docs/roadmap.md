@@ -133,6 +133,17 @@ thoại bỏ mũi tên chuyển tháng và màu cuối tuần. Tốc độ mạn
 - Bộ giao diện thay thế, Smart Stack, đổi phông chữ.
 - Đa ngôn ngữ cho giao diện.
 
+## Điện thoại làm loa, micro, webcam (4 đợt)
+
+Ý tưởng lấy từ [RustyRelay](https://github.com/Sujalx77/RustyRelay). Windows trước, macOS/Linux sau.
+
+- [x] **Đợt 1**: điện thoại làm loa (nhiều máy cùng lúc), phát riêng tiếng một tab trình duyệt, nghe qua trình duyệt.
+      Thiết kế: [phone-speaker-design](superpowers/specs/2026-12-25-deckstudio-phone-speaker-design.md).
+      Chưa thử trên điện thoại thật.
+- [ ] **Đợt 2**: USB qua `adb reverse`, tự chuyển khi cắm cáp.
+- [ ] **Đợt 3**: micro điện thoại → máy tính (cần VB-CABLE).
+- [ ] **Đợt 4**: webcam (camera ảo của Windows 11).
+
 ## Giai đoạn 5 — USB và hoàn thiện phía Android
 
 - Agent phát hiện `adb`, tự chạy `adb reverse` cho thiết bị đã ghép nối; điện thoại ưu tiên USB.

@@ -17,6 +17,7 @@ nhà, không qua đám mây. Bốn đợt, mỗi đợt dùng được ngay:
 - Chạm widget **Speaker** trên điện thoại: âm thanh PC phát ra điện thoại; chạm lại thì tắt. Vẫn
   phát khi tắt màn hình hoặc rời app, có thông báo thường trực kèm nút Stop.
 - Nhiều điện thoại và trình duyệt nghe cùng lúc.
+- Chọn một tab trình duyệt trên PC (Chrome/Edge): điện thoại chỉ phát tiếng tab đó.
 - Trình duyệt bất kỳ trong mạng nhà nghe được qua link/QR, khi người dùng đã bật trên PC.
 - Mục **Phone audio** trên PC: ai đang nghe, âm lượng từng điện thoại, ngắt từng máy, bật/tắt và
   đổi link trình duyệt.
@@ -71,7 +72,17 @@ Android 5.0 (API 21) trở lên. Chỉ mạng LAN (`lan_only`). Không thêm th�
 - Mất kết nối: nối lại theo `ReconnectPolicy`; sau 10 phút không được thì tự tắt.
 - Agent cũ chưa có `/audio`: báo "Update DeckStudio on the computer".
 
-### Trình duyệt
+### Tiếng của một tab
+
+- Nút "Choose a tab in the browser" mở `http://127.0.0.1:<port>/tab#k=<mã>` trong trình duyệt mặc định. Người dùng
+  chọn tab trong bảng chọn của trình duyệt (`getDisplayMedia`), trang gửi PCM về agent qua `/tab/ws`.
+- Chỉ nhận từ chính máy này và phải có mã (mới mỗi lần agent chạy): trang web lạ không phát được tiếng ra điện thoại.
+- Trong lúc gửi, mọi máy nghe chỉ nghe tab đó. Dừng hoặc đóng trang thì về lại tiếng cả máy.
+- Trang mới thay trang cũ. Có lựa chọn tắt tiếng tab trên PC.
+- Cách khác đã cân nhắc: tiện ích Chrome (phải cài, phải duyệt), thu theo tiến trình của Windows (mọi tab chung một
+  tiến trình âm thanh nên không tách được).
+
+### Nghe trên trình duyệt
 
 - Mặc định **tắt**. Bật trên PC mới có `GET /listen`; tắt thì 404.
 - Link `http://<ip>:8787/listen#k=<128 bit ngẫu nhiên>`. Mã nằm sau `#` nên không đi vào log hay
