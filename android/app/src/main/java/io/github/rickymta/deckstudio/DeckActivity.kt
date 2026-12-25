@@ -31,6 +31,9 @@ import io.github.rickymta.deckstudio.alerts.BatteryWatch
 import io.github.rickymta.deckstudio.alerts.Notifier
 import io.github.rickymta.deckstudio.alerts.ReminderStore
 import io.github.rickymta.deckstudio.alerts.Reminders
+import io.github.rickymta.deckstudio.capture.CaptureBar
+import io.github.rickymta.deckstudio.capture.CaptureControl
+import io.github.rickymta.deckstudio.microphone.Microphone
 import io.github.rickymta.deckstudio.net.AgentFinder
 import io.github.rickymta.deckstudio.net.Credentials
 import io.github.rickymta.deckstudio.net.DeckConnection
@@ -70,6 +73,7 @@ import io.github.rickymta.deckstudio.slides.StatsBuffer
 import io.github.rickymta.deckstudio.speaker.SoundBubble
 import io.github.rickymta.deckstudio.speaker.Speaker
 import io.github.rickymta.deckstudio.ui.IconCache
+import io.github.rickymta.deckstudio.ui.BubblePlace
 import io.github.rickymta.deckstudio.webcam.CameraBar
 import io.github.rickymta.deckstudio.webcam.Webcam
 import java.util.concurrent.TimeUnit
@@ -119,8 +123,9 @@ class DeckActivity : Activity() {
     /** Pauses the computer's sound on this phone and plays it again, above every page. */
     private lateinit var bubble: SoundBubble
 
-    /** Turns the camera on, and says that it is on. */
-    private lateinit var cameraBar: CameraBar
+    /** Turn camera and microphone on, and say that they are on. */
+    private lateinit var cameraBar: CaptureBar<*>
+    private lateinit var microphoneBar: CaptureBar<*>
     private lateinit var overlay: View
     private lateinit var overlayText: TextView
     private lateinit var actionBtn: Button
@@ -130,6 +135,7 @@ class DeckActivity : Activity() {
     private var destroyed = false
     private var stopSpeakerListening: (() -> Unit)? = null
     private var stopWebcamListening: (() -> Unit)? = null
+    private var stopMicrophoneListening: (() -> Unit)? = null
     private var paused = true
 
     /** Bumped by every connect(); callbacks of an older connection compare against it and drop. */
@@ -153,8 +159,11 @@ class DeckActivity : Activity() {
     /** What runs on the computer; kept over a lost connection until the next one tells. */
     private var plugins = RunningPlugins()
 
-    /** The computer asked for the camera while another app or a dialog was in front. */
-    private var cameraOnResume = false
+    /** Camera and microphone, if asked for while another app or a dialog was in front. */
+    private val whenResumed = LinkedHashSet<CaptureControl<*>>()
+
+    /** A permission dialog of [turnOn] is open; Android refuses a second one. */
+    private var asking = false
     private val noPlugins = Runnable { showPlugins(RunningPlugins()) }
     private val askWithDefaults = Runnable {
         if (!destroyed) Reminders.maybeRequestPermission(this, Alerts())
@@ -244,10 +253,11 @@ class DeckActivity : Activity() {
                 // Pairing with a different agent: its reminders must not keep firing meanwhile.
                 val reminders = ReminderStore.of(this@DeckActivity)
                 if (reminders.agentId() != agentId) Reminders.forget(this@DeckActivity)
-                // Speaker and webcam are still with the computer it was paired with; they are one tap away again.
+                // These are still with the computer it was paired with; they are one tap away again.
                 runOnUiThread {
                     Speaker.stop()
                     Webcam.stop()
+                    Microphone.stop()
                 }
             }
         }
@@ -353,8 +363,11 @@ class DeckActivity : Activity() {
         }
 
         override fun onPluginMessage(m: PluginMessage) = runOnUiThread {
-            if (!current() || m.plugin != RunningPlugins.WEBCAM || !PluginData.isStart(m.data)) return@runOnUiThread
-            if (paused) cameraOnResume = true else Webcam.request(this@DeckActivity)
+            if (!current() || !PluginData.isStart(m.data)) return@runOnUiThread
+            when (m.plugin) {
+                RunningPlugins.WEBCAM -> turnOn(Webcam)
+                RunningPlugins.MICROPHONE -> turnOn(Microphone)
+            }
         }
 
         override fun onAlerts(m: Alerts) = runOnUiThread {
@@ -422,10 +435,9 @@ class DeckActivity : Activity() {
         paused = false
         handler.removeCallbacks(clockTick)
         handler.post(clockTick)
-        if (cameraOnResume) {
-            cameraOnResume = false
-            Webcam.request(this)
-        }
+        val waiting = whenResumed.toList()
+        whenResumed.clear()
+        waiting.forEach(::turnOn)
         if (terminal) return
         if (live) {
             if (welcomed) {
@@ -451,14 +463,22 @@ class DeckActivity : Activity() {
 
     override fun onStop() {
         super.onStop()
-        if (!isChangingConfigurations) Webcam.onHidden(this)
+        if (isChangingConfigurations) return
+        Webcam.onHidden(this)
+        Microphone.onHidden(this)
+    }
+
+    /** Now, or as soon as this is in front and no permission dialog is open. */
+    private fun turnOn(control: CaptureControl<*>) {
+        if (paused || asking) whenResumed += control else asking = control.request(this)
     }
 
     override fun onRequestPermissionsResult(code: Int, permissions: Array<out String>, results: IntArray) {
         super.onRequestPermissionsResult(code, permissions, results)
-        if (code != Webcam.requestCode) return
-        cameraOnResume = false // answered: do not ask again right away
-        Webcam.onPermissions(this, permissions, results)
+        val control = listOf(Webcam, Microphone).find { it.requestCode == code } ?: return
+        asking = false
+        whenResumed -= control // answered: do not ask again right away
+        control.onPermissions(this, permissions, results)
     }
 
     private fun buildUi(restoreSlide: String?) {
@@ -529,12 +549,18 @@ class DeckActivity : Activity() {
         bubble = SoundBubble(this) { actions.toggleSpeaker() }
         root.addView(bubble, FrameLayout.LayoutParams(bubble.sizePx, bubble.sizePx))
         bubble.show(data.speaker)
-        cameraBar = CameraBar(this) { Webcam.request(this) }
-        root.addView(cameraBar, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-        stopWebcamListening = Webcam.listen(cameraBar::show)
+        cameraBar = CameraBar(this) { turnOn(Webcam) }.also { stopWebcamListening = Webcam.listen(it::show) }
+        microphoneBar = CaptureBar(
+            this, R.drawable.ic_microphone, "Use this phone as a microphone", "Turn the microphone off",
+            "microphonePlace", BubblePlace(BubblePlace.Edge.LEFT, 0.5f), Microphone,
+        ) { turnOn(Microphone) }.also { stopMicrophoneListening = Microphone.listen(it::show) }
+        for (bar in listOf(cameraBar, microphoneBar)) {
+            root.addView(bar, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        }
         root.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
             bubble.float.settle()
             cameraBar.float.settle()
+            microphoneBar.float.settle()
         }
         setContentView(root)
     }
@@ -558,6 +584,7 @@ class DeckActivity : Activity() {
         data.changed(PanelData.Kind.SPEAKER)
         bubble.available = next.phoneAudio
         cameraBar.available = next.webcam
+        microphoneBar.available = next.microphone
     }
 
     private fun showWeather(m: Weather?) {
@@ -593,7 +620,7 @@ class DeckActivity : Activity() {
         welcomed = false
         subscribed = Subscriptions.NONE
         pairSaved = false
-        cameraOnResume = false
+        whenResumed.clear()
         data.clear() // the previous session's numbers must not flash
         latency.text = ""
         if (policy.failures() == 0) overlay.visibility = View.GONE
@@ -751,6 +778,7 @@ class DeckActivity : Activity() {
         unregisterReceiver(batteryReceiver)
         stopSpeakerListening?.invoke()
         stopWebcamListening?.invoke()
+        stopMicrophoneListening?.invoke()
         conn?.close()
         super.onDestroy()
     }
