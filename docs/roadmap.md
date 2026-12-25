@@ -139,10 +139,10 @@ thoại bỏ mũi tên chuyển tháng và màu cuối tuần. Tốc độ mạn
 
 - [x] **Đợt 1**: điện thoại làm loa (nhiều máy cùng lúc), phát riêng tiếng một tab trình duyệt, nghe qua trình duyệt.
       Thiết kế: [phone-speaker-design](superpowers/specs/2026-12-25-deckstudio-phone-speaker-design.md).
-      Chưa thử trên điện thoại thật.
+      Đã thử trên điện thoại thật.
 - [ ] **Đợt 2**: USB qua `adb reverse`, tự chuyển khi cắm cáp.
-- [ ] **Đợt 3**: micro điện thoại → máy tính (cần VB-CABLE), làm cùng webcam, dạng plugin tải về.
-- [ ] **Đợt 4**: webcam (camera ảo của Windows 11), làm trước đợt 2 và 3, dạng plugin tải về.
+- [x] **Đợt 3**: micro điện thoại → máy tính (cần VB-CABLE), làm cùng webcam, dạng plugin tải về.
+- [x] **Đợt 4**: webcam (camera ảo của Windows 11), làm trước đợt 2 và 3, dạng plugin tải về.
       Thiết kế: [plugins-design](superpowers/specs/2026-12-25-deckstudio-plugins-design.md).
 
 ## Giai đoạn 5 — USB và hoàn thiện phía Android
