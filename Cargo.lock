@@ -1172,6 +1172,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "deckstudio-microphone"
+version = "0.0.5"
+dependencies = [
+ "cpal",
+ "deckstudio-plugin",
+ "serde",
+ "serde_json",
+ "static_vcruntime",
+ "tempfile",
+]
+
+[[package]]
 name = "deckstudio-plugin"
 version = "0.0.5"
 dependencies = [

@@ -1,0 +1,26 @@
+[package]
+name = "deckstudio-microphone"
+description = "DeckStudio plugin: a phone as the microphone of a Windows computer"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+deckstudio-plugin.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+# The version that `rodio` brings in.
+cpal = "0.18"
+
+[build-dependencies]
+static_vcruntime = "3"
+
+[dev-dependencies]
+tempfile.workspace = true
