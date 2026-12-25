@@ -12,6 +12,7 @@ use deckstudio_core::alerts::{
     BatteryWatch, battery_text_desktop, due_firings, local_minute, prune_fired,
 };
 use deckstudio_core::dashboard::DashboardEvent;
+use deckstudio_core::plugins::PLANNER;
 use deckstudio_core::protocol::{AlertSettings, Todo};
 use deckstudio_core::server::{AgentEvent, AgentState};
 use serde::{Deserialize, Serialize};
@@ -160,6 +161,9 @@ fn local_now() -> i64 {
 }
 
 fn tick_now(engine: &mut ReminderEngine, state: &AgentState, out: &dyn Notify) {
+    if !state.plugin_on(PLANNER) {
+        return;
+    }
     let dashboard = state.dashboard();
     engine.tick(&dashboard.todos(), &dashboard.alerts(), local_now(), out);
 }
@@ -222,6 +226,8 @@ mod tests {
     use super::*;
     use std::sync::Mutex;
 
+    use crate::test_state::with_plugins;
+
     #[derive(Default)]
     struct Rec(Mutex<Vec<(String, String)>>);
     impl Notify for Rec {
@@ -245,6 +251,32 @@ mod tests {
             done: false,
             order: 0,
         }
+    }
+
+    #[test]
+    fn no_reminders_while_the_planner_is_off() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = with_plugins(dir.path());
+        let due = chrono::Local::now().naive_local() - chrono::Duration::minutes(1);
+        let (day, time) = (due.format("%Y-%m-%d"), due.format("%H:%M"));
+        state
+            .dashboard()
+            .add_todo(
+                "Call Anna",
+                "",
+                Some(day.to_string()),
+                Some(time.to_string()),
+            )
+            .unwrap();
+        let mut e = engine(&dir);
+        let out = Rec::default();
+        state.enable_plugin(PLANNER, false).unwrap();
+        tick_now(&mut e, &state, &out);
+        assert_eq!(out.count(), 0);
+        // Not lost: it comes as soon as the planner is back.
+        state.enable_plugin(PLANNER, true).unwrap();
+        tick_now(&mut e, &state, &out);
+        assert_eq!(out.count(), 1);
     }
 
     fn engine(dir: &tempfile::TempDir) -> ReminderEngine {

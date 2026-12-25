@@ -7,6 +7,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use deckstudio_core::history::HISTORY_INTERVAL_MS;
 use deckstudio_core::monitor::MonitorFeed;
+use deckstudio_core::plugins::HARDWARE;
 use deckstudio_core::protocol::{ProcEntry, ProcsMessage, StatsPoint};
 use deckstudio_core::server::AgentState;
 use deckstudio_sensors::{
@@ -91,12 +92,70 @@ fn sleep_until(state: &AgentState, deadline: Instant) -> bool {
     }
 }
 
-fn run(state: &AgentState, mut source: impl SensorSource, mut processes: impl ProcessSource) {
-    let cores = core_count();
+struct Sampler<S, P> {
+    source: S,
+    processes: P,
+    cores: usize,
+    feed: MonitorFeed,
+    /// The plugin was on at the last tick.
+    on: bool,
+}
+
+impl<S: SensorSource, P: ProcessSource> Sampler<S, P> {
+    fn new(state: &AgentState, source: S, processes: P) -> Self {
+        Self {
+            source,
+            processes,
+            cores: core_count(),
+            feed: MonitorFeed::new(state.hub().clone(), MONITOR_GAP_MS),
+            on: true,
+        }
+    }
+
+    /// `ms` counts from the start of the sampler.
+    fn tick(&mut self, state: &AgentState, ms: u64) {
+        let on = state.plugin_on(HARDWARE);
+        if !on {
+            if self.on {
+                state.clear_stats();
+            }
+            self.on = false;
+            return;
+        }
+        self.on = true;
+        let (history, stats, procs, preview) = due_ticks(
+            ms,
+            state.stats_subscribers(),
+            state.procs_subscribers(),
+            state.preview_active(now_ms()),
+        );
+        // The `monitor` buttons need readings whenever a phone is connected.
+        let monitor = state.connected() > 0 && self.feed.due(ms);
+        if procs {
+            state.publish_procs(procs_message(self.processes.sample(), self.cores));
+        }
+        if !history && !stats && !monitor && !preview {
+            return;
+        }
+        let snapshot = self.source.sample(now_ms());
+        state.set_latest_stats(snapshot.clone());
+        if monitor {
+            self.feed.offer(&snapshot, ms);
+        }
+        if history {
+            state.push_history(StatsPoint::from_snapshot(&snapshot));
+        }
+        if stats {
+            state.publish_stats(snapshot);
+        }
+    }
+}
+
+fn run(state: &AgentState, source: impl SensorSource, processes: impl ProcessSource) {
     let start = Instant::now();
     let tick = Duration::from_millis(TICK_MS);
     let mut n: u64 = 0;
-    let mut feed = MonitorFeed::new(state.hub().clone(), MONITOR_GAP_MS);
+    let mut sampler = Sampler::new(state, source, processes);
     loop {
         n += 1;
         let deadline = start + tick * u32::try_from(n).unwrap_or(u32::MAX);
@@ -105,31 +164,7 @@ fn run(state: &AgentState, mut source: impl SensorSource, mut processes: impl Pr
         }
         // After a long suspend (laptop sleep) skip the missed ticks instead of bursting.
         n = n.max(start.elapsed().as_millis() as u64 / TICK_MS);
-        let (history, stats, procs, preview) = due_ticks(
-            n * TICK_MS,
-            state.stats_subscribers(),
-            state.procs_subscribers(),
-            state.preview_active(now_ms()),
-        );
-        // The `monitor` buttons need readings whenever a phone is connected.
-        let monitor = state.connected() > 0 && feed.due(n * TICK_MS);
-        if procs {
-            state.publish_procs(procs_message(processes.sample(), cores));
-        }
-        if !history && !stats && !monitor && !preview {
-            continue;
-        }
-        let snapshot = source.sample(now_ms());
-        state.set_latest_stats(snapshot.clone());
-        if monitor {
-            feed.offer(&snapshot, n * TICK_MS);
-        }
-        if history {
-            state.push_history(StatsPoint::from_snapshot(&snapshot));
-        }
-        if stats {
-            state.publish_stats(snapshot);
-        }
+        sampler.tick(state, n * TICK_MS);
     }
 }
 
@@ -145,7 +180,11 @@ pub fn spawn(state: AgentState) {
 
 #[cfg(test)]
 mod tests {
+    use deckstudio_core::monitor::MonitorReadings;
+    use deckstudio_core::protocol::StatsSnapshot;
+
     use super::*;
+    use crate::test_state::with_plugins;
 
     #[test]
     fn procs_message_is_ranked_and_capped_at_ten_per_list() {
@@ -167,6 +206,57 @@ mod tests {
             }
         );
         assert_eq!(m.by_mem[0].name, "p00");
+    }
+
+    /// Counts how often it is asked.
+    #[derive(Default)]
+    struct Counting(usize);
+
+    impl SensorSource for Counting {
+        fn sample(&mut self, now_ms: u64) -> StatsSnapshot {
+            self.0 += 1;
+            serde_json::from_value(serde_json::json!({
+                "t": now_ms,
+                "cpu": { "name": "cpu", "loadPct": 10.0, "clockMHz": null, "tempC": null,
+                         "powerW": null, "voltageV": null, "coreLoadPct": [] },
+                "gpu": null,
+                "ram": { "usedMB": 1, "totalMB": 2 },
+                "disks": [],
+                "net": { "downBps": 0, "upBps": 0 },
+            }))
+            .unwrap()
+        }
+    }
+
+    impl ProcessSource for Counting {
+        fn sample(&mut self) -> Vec<ProcSample> {
+            Vec::new()
+        }
+    }
+
+    #[test]
+    fn nothing_is_read_while_the_plugin_is_off() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = with_plugins(dir.path());
+        let mut sampler = Sampler::new(&state, Counting::default(), Counting::default());
+        sampler.tick(&state, HISTORY_INTERVAL_MS);
+        assert_eq!(sampler.source.0, 1);
+        assert_eq!(state.history_points().len(), 1);
+        let reading = MonitorReadings::from_stats(&state.latest_stats().unwrap());
+        state.hub().update_monitor(Some(reading));
+
+        state.enable_plugin(HARDWARE, false).unwrap();
+        sampler.tick(&state, 2 * HISTORY_INTERVAL_MS);
+        sampler.tick(&state, 3 * HISTORY_INTERVAL_MS);
+        assert_eq!(sampler.source.0, 1);
+        assert!(state.history_points().is_empty());
+        assert_eq!(state.latest_stats(), None);
+        assert_eq!(state.hub().snapshot().monitor, None);
+
+        state.enable_plugin(HARDWARE, true).unwrap();
+        sampler.tick(&state, 4 * HISTORY_INTERVAL_MS);
+        assert_eq!(sampler.source.0, 2);
+        assert_eq!(state.history_points().len(), 1);
     }
 
     #[test]

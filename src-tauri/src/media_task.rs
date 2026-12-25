@@ -6,6 +6,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use deckstudio_core::icon_store::{IconStore, decode_square};
+use deckstudio_core::plugins::MEDIA;
 use deckstudio_core::protocol::{MediaMessage, MediaTrack};
 use deckstudio_core::server::AgentState;
 use deckstudio_media::{MediaSource, NowPlaying, changed};
@@ -135,7 +136,7 @@ fn step(
     source: &mut dyn MediaSource,
     publisher: &mut Publisher,
 ) {
-    if !state.media_wanted(now_ms()) {
+    if !state.plugin_on(MEDIA) || !state.media_wanted(now_ms()) {
         publisher.forget();
         // A phone that logs in later must not be shown a track from before the pause.
         state.clear_media();
@@ -186,7 +187,7 @@ mod tests {
     use image::{Rgba, RgbaImage};
 
     use super::*;
-    use crate::test_state::agent_state;
+    use crate::test_state::{agent_state, with_plugins};
 
     /// A 40×20 PNG: a 20×20 blue centre between red sides.
     fn cover() -> Vec<u8> {
@@ -381,6 +382,36 @@ mod tests {
         state.touch_preview(now_ms());
         step(&state, &icons, &mut source, &mut publisher);
         assert!(matches!(state.latest_media(), Some(MediaMessage::Track(_))));
+    }
+
+    /// Fails the test when it is read.
+    struct Untouched;
+
+    impl MediaSource for Untouched {
+        fn poll(&mut self) -> Result<Option<NowPlaying>, MediaError> {
+            panic!("read although the plugin is off")
+        }
+    }
+
+    #[test]
+    fn nothing_is_read_while_the_plugin_is_off() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = with_plugins(dir.path());
+        let (_icons_dir, icons) = icons();
+        let mut publisher = Publisher::default();
+        state.touch_preview(now_ms());
+        let mut source = FakeMedia::new([Ok(Some(track(0)))]);
+        step(&state, &icons, &mut source, &mut publisher);
+        assert!(state.latest_media().is_some());
+
+        state.enable_plugin(MEDIA, false).unwrap();
+        step(&state, &icons, &mut Untouched, &mut publisher);
+        assert_eq!(state.latest_media(), None);
+
+        state.enable_plugin(MEDIA, true).unwrap();
+        let mut source = FakeMedia::new([Ok(Some(track(0)))]);
+        step(&state, &icons, &mut source, &mut publisher);
+        assert!(state.latest_media().is_some());
     }
 
     #[test]

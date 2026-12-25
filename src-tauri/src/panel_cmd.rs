@@ -6,6 +6,7 @@
 use std::sync::{Arc, Mutex, PoisonError};
 
 use deckstudio_core::panel::{PageTemplate, PanelConfig, WidgetSpec, catalog, templates};
+use deckstudio_core::plugins::HARDWARE;
 use deckstudio_core::protocol::{
     MediaMessage, ProcsMessage, StatsPoint, StatsSnapshot, Todo, WeatherMessage,
 };
@@ -51,8 +52,10 @@ fn preview_snapshot(
     shown: bool,
     now_ms: u64,
 ) -> PreviewData {
-    let procs = shown.then(|| {
+    if shown {
         state.touch_preview(now_ms);
+    }
+    let procs = (shown && state.plugin_on(HARDWARE)).then(|| {
         let samples = processes
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
@@ -116,7 +119,7 @@ mod tests {
     use deckstudio_sensors::ProcSample;
     use serde_json::{Value, json};
 
-    use crate::test_state::agent_state;
+    use crate::test_state::{agent_state, with_plugins};
 
     /// Counts how often it is asked.
     struct Counting(usize);
@@ -148,6 +151,18 @@ mod tests {
         assert!(state.preview_active(now) && state.media_wanted(now));
         assert_eq!(processes.lock().unwrap().0, 1);
         assert!(shown.procs.is_some());
+    }
+
+    #[test]
+    fn processes_are_not_read_while_the_hardware_monitor_is_off() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = with_plugins(dir.path());
+        state.enable_plugin(HARDWARE, false).unwrap();
+        let processes = Mutex::new(Counting(0));
+        let shown = preview_snapshot(&state, &processes, true, 1_000_000);
+        assert_eq!((processes.lock().unwrap().0, shown.procs), (0, None));
+        // The other widgets of the preview still need their data.
+        assert!(state.preview_active(1_000_000));
     }
 
     fn by<'a>(list: &'a Value, key: &str, value: &str) -> &'a Value {

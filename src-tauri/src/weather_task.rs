@@ -4,10 +4,12 @@
 use std::time::Duration;
 
 use deckstudio_core::dashboard::{DashboardEvent, SavedPlace};
+use deckstudio_core::plugins::WEATHER;
 use deckstudio_core::server::AgentState;
 use deckstudio_weather::{Backoff, fetch_forecast};
 use tauri::{AppHandle, Emitter};
 use tokio::sync::broadcast::error::{RecvError, TryRecvError};
+use tokio::sync::watch;
 use tokio::time::Instant;
 
 use crate::dashboard_cmd::weather_payload;
@@ -29,9 +31,29 @@ fn still_wanted(fetched: &SavedPlace, saved: Option<&SavedPlace>) -> bool {
     saved == Some(fetched)
 }
 
+/// The place to fetch the weather for; none while the plugin is off.
+fn wanted(state: &AgentState) -> Option<SavedPlace> {
+    if !state.plugin_on(WEATHER) {
+        return None;
+    }
+    state.dashboard().place()
+}
+
+/// Waits for the next change of what is on (forever without plugins).
+async fn plugins_changed(ids: &mut Option<watch::Receiver<Vec<String>>>) {
+    let changed = match ids {
+        Some(ids) => ids.changed().await.is_ok(),
+        None => false,
+    };
+    if !changed {
+        std::future::pending().await
+    }
+}
+
 pub fn spawn(app: AppHandle, state: AgentState, client: reqwest::Client) {
     tauri::async_runtime::spawn(async move {
         let mut events = state.dashboard().subscribe();
+        let mut plugins = state.plugins().map(|p| p.ids());
         let mut backoff = Backoff::new();
         // The place whose weather phones currently hold.
         let mut published: Option<SavedPlace> = None;
@@ -47,16 +69,16 @@ pub fn spawn(app: AppHandle, state: AgentState, client: reqwest::Client) {
                     Err(TryRecvError::Closed) => return,
                 }
             }
-            let saved = state.dashboard().place();
+            let saved = wanted(&state);
             if must_clear(published.as_ref(), saved.as_ref()) {
                 state.clear_weather();
                 published = None;
             }
-            let wait = match saved {
+            let wait = match saved.clone() {
                 None => NO_PLACE_WAIT,
                 Some(place) => match fetch_forecast(&client, &place).await {
                     Ok(weather) => {
-                        if still_wanted(&place, state.dashboard().place().as_ref()) {
+                        if still_wanted(&place, wanted(&state).as_ref()) {
                             state.publish_weather(weather);
                             published = Some(place);
                             if let Err(e) = app.emit("dashboard-changed", weather_payload()) {
@@ -85,6 +107,12 @@ pub fn spawn(app: AppHandle, state: AgentState, client: reqwest::Client) {
                             return;
                         }
                     }
+                    () = plugins_changed(&mut plugins) => {
+                        if wanted(&state) != saved {
+                            backoff = Backoff::new();
+                            break;
+                        }
+                    }
                     event = events.recv() => match event {
                         Ok(DashboardEvent::Place) | Err(RecvError::Lagged(_)) => {
                             backoff = Backoff::new();
@@ -102,6 +130,7 @@ pub fn spawn(app: AppHandle, state: AgentState, client: reqwest::Client) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_state::with_plugins;
 
     fn place(name: &str, lat: f64) -> SavedPlace {
         SavedPlace {
@@ -122,6 +151,18 @@ mod tests {
         assert!(must_clear(Some(&hn), None));
         assert!(must_clear(Some(&hn), Some(&place("Huế", 16.0))));
         assert!(must_clear(Some(&hn), Some(&place("Hà Nội", 21.5))));
+    }
+
+    #[test]
+    fn no_place_is_wanted_while_the_plugin_is_off() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = with_plugins(dir.path());
+        let hn = place("Hà Nội", 21.0);
+        state.dashboard().set_place(Some(hn.clone())).unwrap();
+        assert_eq!(wanted(&state), Some(hn.clone()));
+        state.enable_plugin(WEATHER, false).unwrap();
+        assert_eq!(wanted(&state), None);
+        assert_eq!(state.dashboard().place(), Some(hn));
     }
 
     #[test]
