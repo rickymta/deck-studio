@@ -3,7 +3,7 @@
 //! The capture runs only while somebody listens. Every listener reads at its own pace; one
 //! that falls behind skips to the present and never slows the others down.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
@@ -11,6 +11,7 @@ use std::time::Duration;
 use deckstudio_audio::{CHANNELS, LoopbackSource, SAMPLE_RATE};
 use thiserror::Error;
 use tokio::sync::broadcast;
+use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 
 use crate::crypto::{b64e, random_bytes};
@@ -27,6 +28,9 @@ pub const MAX_BROWSERS: usize = 8;
 const BACKLOG: usize = 32;
 /// Pause before a failed capture is tried again.
 const RETRY: Duration = Duration::from_secs(1);
+/// How long a phone that was sent away over a dead connection still learns of it when it comes
+/// back by itself.
+const SENT_AWAY: Duration = Duration::from_secs(20);
 const STOP_CHECK: Duration = Duration::from_millis(50);
 
 /// [`FRAME_MS`] of interleaved 16-bit samples.
@@ -52,6 +56,9 @@ pub enum JoinError {
     Full,
     #[error("the agent is shutting down")]
     Closed,
+    /// The user disconnected this phone and it does not know yet.
+    #[error("this phone was disconnected on the computer")]
+    SentAway,
 }
 
 /// Why a listener was ended from this side.
@@ -82,6 +89,8 @@ struct Inner {
     /// Stops the running capture; `None` while nobody listens.
     capture: Option<Arc<AtomicBool>>,
     closed: bool,
+    /// Phones the user sent away that have not been told yet, and since when.
+    sent_away: HashMap<String, Instant>,
 }
 
 pub struct SpeakerHub {
@@ -129,7 +138,13 @@ impl SpeakerHub {
             return Err(JoinError::Closed);
         }
         match &kind {
-            ListenerKind::Phone { .. } => {
+            ListenerKind::Phone { device_id } => {
+                inner
+                    .sent_away
+                    .retain(|_, since| since.elapsed() < SENT_AWAY);
+                if inner.sent_away.contains_key(device_id) {
+                    return Err(JoinError::SentAway);
+                }
                 for old in inner.listeners.values().filter(|e| e.kind == kind) {
                     old.cancel.cancel();
                 }
@@ -211,17 +226,27 @@ impl SpeakerHub {
 
     /// The user sends this listener away; false when it is already gone.
     pub fn disconnect(&self, id: u64) -> bool {
-        let inner = lock(&self.inner);
+        let mut inner = lock(&self.inner);
+        let inner = &mut *inner;
         let Some(entry) = inner.listeners.get(&id) else {
             return false;
         };
+        if let ListenerKind::Phone { device_id } = &entry.kind {
+            inner.sent_away.insert(device_id.clone(), Instant::now());
+        }
         entry.asked.store(true, Ordering::SeqCst);
         entry.cancel.cancel();
         true
     }
 
+    /// The phone knows that it was sent away: from now on it only comes back when its user wants.
+    pub fn told_to_stay_away(&self, device_id: &str) {
+        lock(&self.inner).sent_away.remove(device_id);
+    }
+
     /// Ends the listening of a phone whose pairing changed.
     pub fn drop_device(&self, device_id: &str) {
+        self.told_to_stay_away(device_id); // that was another pairing
         self.drop_where(
             |kind| matches!(kind, ListenerKind::Phone { device_id: id } if id == device_id),
         );

@@ -74,6 +74,9 @@ where
             send_encrypted(state, &mut channel.tx, outgoing, &e).await;
             return;
         }
+        Err(JoinError::SentAway) => {
+            return stay_away(state, &mut channel, outgoing, &device_id).await;
+        }
         Err(JoinError::Closed | JoinError::Full) => return,
     };
     let format = ServerMessage::Speaker {
@@ -117,12 +120,24 @@ where
                     }
                 }
                 Next::End(End::Asked) => {
-                    let stop = ServerMessage::SpeakerStop {};
-                    send_encrypted(state, &mut channel.tx, outgoing, &stop).await;
-                    return;
+                    return stay_away(state, &mut channel, outgoing, &device_id).await;
                 }
                 Next::End(End::Dropped) => return,
             },
         }
+    }
+}
+
+/// Tells the phone that its user's computer sent it away. If that does not get through, the hub
+/// remembers it for when the phone comes back by itself.
+async fn stay_away<O>(state: &AgentState, channel: &mut Channel, outgoing: &mut O, device_id: &str)
+where
+    O: Sink<Outgoing> + Unpin,
+{
+    let stop = ServerMessage::SpeakerStop {};
+    if send_encrypted(state, &mut channel.tx, outgoing, &stop).await
+        && let Some(hub) = state.speaker()
+    {
+        hub.told_to_stay_away(device_id);
     }
 }

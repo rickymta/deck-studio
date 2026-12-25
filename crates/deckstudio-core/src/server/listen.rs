@@ -106,7 +106,7 @@ async fn listen(mut ws: WebSocket, peer: SocketAddr, state: AgentState, hub: Arc
     let mut listener = match joined {
         Ok(listener) => listener,
         Err(JoinError::Full) => return close(&mut ws, CLOSE_FULL).await,
-        Err(JoinError::Unsupported | JoinError::Closed) => return,
+        Err(JoinError::Unsupported | JoinError::Closed | JoinError::SentAway) => return,
     };
     // Checked again after joining: a change of the link before that found nobody to end.
     if !is_key(&hub, &key) {

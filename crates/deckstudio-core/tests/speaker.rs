@@ -280,3 +280,19 @@ fn pcm_is_little_endian_at_the_asked_volume() {
     write_pcm(&[1000], 0, &mut out);
     assert_eq!(out, [0, 0]);
 }
+
+#[tokio::test(start_paused = true)]
+async fn a_phone_sent_away_over_a_dead_connection_is_told_when_it_comes_back() {
+    let hub = hub(&FakeSource::new());
+    let gone = hub.join(phone("a")).unwrap();
+    assert!(hub.disconnect(gone.id()));
+    drop(gone);
+    assert_eq!(hub.join(phone("a")).err(), Some(JoinError::SentAway));
+    assert!(hub.join(phone("b")).is_ok(), "only that phone");
+    hub.told_to_stay_away("a");
+    let again = hub.join(phone("a")).expect("its user wants it back");
+
+    assert!(hub.disconnect(again.id()));
+    tokio::time::advance(Duration::from_secs(20)).await;
+    assert!(hub.join(phone("a")).is_ok(), "that was long ago");
+}

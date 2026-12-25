@@ -33,6 +33,7 @@ tokio-util.workspace = true
 tracing.workspace = true
 
 [dev-dependencies]
+tokio = { workspace = true, features = ["test-util"] }
 resvg = "0.51"
 hkdf.workspace = true
 sha2.workspace = true

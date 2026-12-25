@@ -250,7 +250,8 @@ An agent older than this answers 404.
    `error badMessage`, connection stays.
 4. `speakerStop` and a close: the user disconnected this speaker on the computer; the phone must not
    reconnect by itself. A close without it (revoked, paired again, agent quit, replaced by a newer
-   speaker session of the same phone) may be retried; the handshake then tells.
+   speaker session of the same phone) may be retried; the handshake then tells. A phone that missed
+   the message and comes back within 20 s gets it right after `welcome`, without a `speaker`.
 
 A slow phone loses old frames; it never slows others down. Speaker sessions do not count as connected.
 

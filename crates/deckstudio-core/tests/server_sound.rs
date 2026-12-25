@@ -264,6 +264,27 @@ async fn disconnecting_on_the_computer_tells_the_phone_to_stay_away() {
 }
 
 #[tokio::test]
+async fn a_phone_that_missed_the_disconnect_is_told_on_its_next_connection() {
+    let h = start().await;
+    let phone = h.pair("a").await;
+    // Sent away while no session could tell it.
+    let lost = h
+        .hub
+        .join(ListenerKind::Phone {
+            device_id: "a".into(),
+        })
+        .unwrap();
+    assert!(h.hub.disconnect(lost.id()));
+    drop(lost);
+
+    let mut s = phone.authenticate(connect(&h.url("/audio")).await).await;
+    assert!(matches!(s.recv().await, ServerMessage::Welcome { .. }));
+    assert_eq!(s.recv().await, ServerMessage::SpeakerStop {});
+    s.expect_closed().await;
+    h.speaker(&phone).await; // the user tapped the widget again
+}
+
+#[tokio::test]
 async fn quitting_ends_the_speaker_without_that_message() {
     let h = start().await;
     let mut s = h.speaker(&h.pair("a").await).await;
