@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import type { PageConfig } from '../../lib/deck'
+import { buttonOff, type OffPlugins } from '../../lib/plugins'
 import FaceThumb from './FaceThumb'
 import { inputClass } from '../ui/Field'
 
@@ -8,6 +9,7 @@ export const PRESET_MIME = 'application/x-deck-preset'
 
 interface Props {
   page: PageConfig
+  off: OffPlugins
   selectedSlot: number | null
   onSelect: (slot: number | null) => void
   onMove: (from: number, to: number, copy: boolean) => void
@@ -20,6 +22,7 @@ const SIZES = [1, 2, 3, 4, 5, 6, 7, 8]
 
 export default function GridEditor({
   page,
+  off,
   selectedSlot,
   onSelect,
   onMove,
@@ -122,12 +125,13 @@ export default function GridEditor({
               </button>
             )
           }
+          const missing = buttonOff(b.action, off)
           return (
             <button
               key={slot}
               type="button"
               draggable
-              aria-label={`Slot ${slot + 1}: ${b.label || b.id}`}
+              aria-label={`Slot ${slot + 1}: ${b.label || b.id}${missing ? ` (${missing} is off)` : ''}`}
               aria-pressed={selectedSlot === slot}
               onClick={() => onSelect(slot)}
               onKeyDown={(e) => {
@@ -139,10 +143,15 @@ export default function GridEditor({
               }}
               {...common}
               style={{ backgroundColor: b.bg, color: b.fg }}
-              className={`flex aspect-square flex-col items-center justify-center gap-1 overflow-hidden rounded-lg p-1 text-xs ${ring}`}
+              className={`relative flex aspect-square flex-col items-center justify-center gap-1 overflow-hidden rounded-lg p-1 text-xs ${ring}`}
             >
               <FaceThumb face={b.face} size={36} />
               <span className="max-w-full truncate">{b.label}</span>
+              {missing && (
+                <span className="absolute inset-0 grid place-items-center bg-bg/75 p-1 text-center text-text">
+                  {missing} is off
+                </span>
+              )}
             </button>
           )
         })}

@@ -25,6 +25,7 @@ const spec = (type: WidgetType, w: number, h: number, minW: number, minH: number
   name: type,
   group: 'g',
   description: '',
+  plugin: null,
   w,
   h,
   minW,

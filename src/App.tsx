@@ -1,7 +1,7 @@
 import { getVersion } from '@tauri-apps/api/app'
 import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import Alert from './components/Alert'
 import ButtonsPanel from './components/buttons/ButtonsPanel'
 import PagesSection from './components/pages/PagesSection'
@@ -9,10 +9,13 @@ import DevicesSection from './components/sections/DevicesSection'
 import GeneralSection from './components/sections/GeneralSection'
 import PhoneAudioSection from './components/sections/PhoneAudioSection'
 import PlannerSection from './components/sections/PlannerSection'
+import PluginsSection from './components/sections/PluginsSection'
+import WebcamPage from './components/sections/WebcamPage'
 import AppShell from './components/shell/AppShell'
 import type { DeckTarget } from './lib/deck'
 import type { SectionActions, SectionId } from './lib/dirty'
 import type { DevicesChanged, DeviceView } from './lib/pairing'
+import { offPlugins, usePlugins, visibleSections } from './lib/plugins'
 import type { ServerInfo } from './lib/serverInfo'
 
 const POLL_MS = 2000
@@ -24,10 +27,18 @@ export default function App() {
   const [devices, setDevices] = useState<DeviceView[]>([])
   const [deviceFailure, setDeviceFailure] = useState<string | null>(null)
   const [now, setNow] = useState(() => Date.now())
-  const [section, setSection] = useState<SectionId>('pages')
+  const [wanted, setSection] = useState<SectionId>('pages')
   const [pagesActions, setPagesActions] = useState<SectionActions>({ dirty: false })
   const [buttonsDirty, setButtonsDirty] = useState(false)
   const [deckTarget, setDeckTarget] = useState<DeckTarget | null>(null)
+  const { plugins, failure: pluginFailure } = usePlugins()
+  const off = useMemo(() => offPlugins(plugins), [plugins])
+  const webcam = plugins?.find((p) => p.id === 'webcam')
+
+  const sections = visibleSections(plugins)
+  const has = (id: SectionId) => sections.some((s) => s.id === id)
+  // The open page goes when its plugin does; the list of plugins then says why.
+  const section = has(wanted) ? wanted : 'plugins'
 
   const refreshDevices = useCallback(() => {
     invoke<DeviceView[]>('list_devices')
@@ -98,9 +109,10 @@ export default function App() {
 
   const error = info?.error ?? failure
 
-  // Every section stays mounted, so unsaved edits survive switching.
+  // Every section stays mounted while its plugin is on, so unsaved edits survive switching.
   return (
     <AppShell
+      sections={sections}
       section={section}
       onSection={setSection}
       info={{ version, connected: info?.connected ?? 0 }}
@@ -111,6 +123,8 @@ export default function App() {
         planner: false,
         devices: false,
         audio: false,
+        webcam: false,
+        plugins: false,
         general: false,
       }}
     >
@@ -122,6 +136,7 @@ export default function App() {
       <div hidden={section !== 'pages'}>
         <PagesSection
           active={section === 'pages'}
+          off={off}
           onActions={setPagesActions}
           onEditButtons={(target) => {
             setDeckTarget(target)
@@ -130,11 +145,13 @@ export default function App() {
         />
       </div>
       <div hidden={section !== 'buttons'}>
-        <ButtonsPanel onDirtyChange={setButtonsDirty} target={deckTarget} />
+        <ButtonsPanel onDirtyChange={setButtonsDirty} target={deckTarget} off={off} />
       </div>
-      <div hidden={section !== 'planner'}>
-        <PlannerSection />
-      </div>
+      {has('planner') && (
+        <div hidden={section !== 'planner'}>
+          <PlannerSection off={off} />
+        </div>
+      )}
       <div hidden={section !== 'devices'}>
         <DevicesSection
           info={info}
@@ -144,8 +161,18 @@ export default function App() {
           onChanged={refreshDevices}
         />
       </div>
-      <div hidden={section !== 'audio'}>
-        <PhoneAudioSection active={section === 'audio'} />
+      {has('audio') && (
+        <div hidden={section !== 'audio'}>
+          <PhoneAudioSection active={section === 'audio'} />
+        </div>
+      )}
+      {has('webcam') && webcam && (
+        <div hidden={section !== 'webcam'}>
+          <WebcamPage plugin={webcam} devices={devices} />
+        </div>
+      )}
+      <div hidden={section !== 'plugins'}>
+        <PluginsSection plugins={plugins} failure={pluginFailure} />
       </div>
       <div hidden={section !== 'general'}>
         <GeneralSection

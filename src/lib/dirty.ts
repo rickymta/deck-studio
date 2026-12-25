@@ -1,4 +1,5 @@
-export type SectionId = 'pages' | 'buttons' | 'planner' | 'devices' | 'audio' | 'general'
+export type SectionId =
+  'pages' | 'buttons' | 'planner' | 'devices' | 'audio' | 'webcam' | 'plugins' | 'general'
 
 /** What a section offers to the top bar; without `save`/`revert` it shows no buttons. */
 export interface SectionActions {
@@ -8,8 +9,14 @@ export interface SectionActions {
   saving?: boolean
 }
 
-/** Sidebar order, with the heading text of each section. */
-export const SECTIONS: { id: SectionId; label: string; description: string }[] = [
+export interface Section {
+  id: SectionId
+  label: string
+  description: string
+}
+
+/** Sidebar order, with the heading text of each section. See `visibleSections` in plugins.ts. */
+export const SECTIONS: Section[] = [
   { id: 'pages', label: 'Pages', description: 'Arrange the widget pages your phone shows.' },
   {
     id: 'buttons',
@@ -30,6 +37,16 @@ export const SECTIONS: { id: SectionId; label: string; description: string }[] =
     id: 'audio',
     label: 'Phone audio',
     description: 'Hear this computer on your phone, or in a browser on your network.',
+  },
+  {
+    id: 'webcam',
+    label: 'Webcam',
+    description: 'Use the camera of a phone as the webcam of this computer.',
+  },
+  {
+    id: 'plugins',
+    label: 'Plugins',
+    description: 'Choose which parts of DeckStudio you use, and add more.',
   },
   { id: 'general', label: 'General', description: 'Startup, network and app information.' },
 ]

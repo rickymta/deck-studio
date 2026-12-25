@@ -26,6 +26,7 @@ import {
   type WidgetSpec,
 } from '../../lib/panel'
 import { getPanel, panelTemplates, savePanel, widgetCatalog } from '../../lib/panelApi'
+import { offeredSpecs, widgetOff, type OffPlugins } from '../../lib/plugins'
 import { usePreviewData } from '../../lib/usePreviewData'
 import Alert from '../Alert'
 import Button from '../ui/Button'
@@ -48,13 +49,15 @@ interface Notice {
 
 interface Props {
   active: boolean
+  /** Parts of the app that are off, whose widgets phones do not get. */
+  off: OffPlugins
   onActions: (actions: SectionActions) => void
   /** Opens the button editor. */
   onEditButtons: (target: DeckTarget) => void
 }
 
 /** The page editor: works on a copy of the panel until it is saved. */
-export default function PagesSection({ active, onActions, onEditButtons }: Props) {
+export default function PagesSection({ active, off, onActions, onEditButtons }: Props) {
   const [specs, setSpecs] = useState<WidgetSpec[]>([])
   const [templates, setTemplates] = useState<PageTemplate[]>([])
   const [saved, setSaved] = useState<PanelConfig | null>(null)
@@ -66,7 +69,7 @@ export default function PagesSection({ active, onActions, onEditButtons }: Props
   const [pageId, setPageId] = useState<string | null>(null)
   const [widgetId, setWidgetId] = useState<string | null>(null)
   const [dialog, setDialog] = useState<OpenDialog | null>(null)
-  const data = usePreviewData(active)
+  const data = { ...usePreviewData(active), off }
 
   const load = useCallback(() => {
     Promise.all([getPanel(), widgetCatalog(), panelTemplates()])
@@ -266,6 +269,7 @@ export default function PagesSection({ active, onActions, onEditButtons }: Props
             page={page}
             specs={specs}
             data={data}
+            off={off}
             position={enabledPosition(draft.pages, page.id)}
             active={active}
             selected={widget?.id ?? null}
@@ -283,6 +287,7 @@ export default function PagesSection({ active, onActions, onEditButtons }: Props
               widget={widget}
               spec={spec}
               notice={noticeAt('widget')}
+              off={widgetOff(spec, off)}
               deck={data.deck}
               onEditButtons={() => editButtons(widget.id, null)}
               onOptions={(patch) => editPage(setOptions(page, widget.id, patch))}
@@ -307,7 +312,7 @@ export default function PagesSection({ active, onActions, onEditButtons }: Props
         </div>
         <div className="min-w-0 lg:col-start-1 lg:row-start-2">
           <WidgetCatalog
-            specs={specs}
+            specs={offeredSpecs(specs, off)}
             notice={noticeAt('catalog')}
             onAdd={(s) => place(addWidget(page, s, allIds(draft)), s.type, 'catalog')}
           />

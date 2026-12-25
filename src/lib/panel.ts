@@ -57,6 +57,8 @@ export interface WidgetSpec {
   h: number
   minW: number
   minH: number
+  /** Id of the plugin it belongs to; phones do not get it while that is off. */
+  plugin: string | null
 }
 
 export interface PageTemplate {
