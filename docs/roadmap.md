@@ -141,7 +141,7 @@ thoại bỏ mũi tên chuyển tháng và màu cuối tuần. Tốc độ mạn
       Thiết kế: [phone-speaker-design](superpowers/specs/2026-12-25-deckstudio-phone-speaker-design.md).
       Chưa thử trên điện thoại thật.
 - [ ] **Đợt 2**: USB qua `adb reverse`, tự chuyển khi cắm cáp.
-- [ ] **Đợt 3**: micro điện thoại → máy tính (cần VB-CABLE).
+- [ ] **Đợt 3**: micro điện thoại → máy tính (cần VB-CABLE), làm cùng webcam, dạng plugin tải về.
 - [ ] **Đợt 4**: webcam (camera ảo của Windows 11), làm trước đợt 2 và 3, dạng plugin tải về.
       Thiết kế: [plugins-design](superpowers/specs/2026-12-25-deckstudio-plugins-design.md).
 
