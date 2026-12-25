@@ -7,7 +7,7 @@ use std::time::Duration;
 use deckstudio_audio::AudioError;
 use deckstudio_core::devices::StoreError;
 use deckstudio_core::speaker::{
-    End, FRAME_SAMPLES, JoinError, Listener, ListenerKind, MAX_BROWSERS, Next, SpeakerHub,
+    End, FRAME_SAMPLES, JoinError, Listener, ListenerKind, MAX_BROWSERS, Next, Pushed, SpeakerHub,
     write_pcm,
 };
 use deckstudio_core::speaker_store::SpeakerStore;
@@ -189,6 +189,40 @@ async fn turning_browsers_off_or_changing_the_link_ends_browsers_only() {
 
     source.play_frame(9);
     assert_eq!(sample(&mut p).await, 9);
+}
+
+#[tokio::test]
+async fn a_shared_tab_replaces_the_sound_of_the_computer() {
+    let source = FakeSource::new();
+    let hub = hub(&source);
+    let mut l = hub.join(phone("a")).unwrap();
+    source.wait_running(true).await;
+    let mut tab = hub.share_tab();
+    assert!(hub.tab_shared());
+    source.play_frame(1);
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    let half = vec![2; FRAME_SAMPLES / 2];
+    assert_eq!(tab.push(&half), Pushed::Sent);
+    assert_eq!(tab.push(&half), Pushed::Sent);
+    assert_eq!(sample(&mut l).await, 2, "the computer is not heard");
+    drop(tab);
+    assert!(!hub.tab_shared());
+    source.play_frame(3);
+    assert_eq!(sample(&mut l).await, 3);
+}
+
+#[tokio::test]
+async fn a_tab_ends_when_stopped_or_replaced() {
+    let hub = hub(&FakeSource::new());
+    let frame = [0; FRAME_SAMPLES];
+    let mut old = hub.share_tab();
+    let mut new = hub.share_tab();
+    assert_eq!(old.push(&frame), Pushed::Replaced);
+    drop(old);
+    assert!(hub.tab_shared(), "the newer one goes on");
+    assert_eq!(new.push(&frame), Pushed::Sent);
+    hub.stop_tab();
+    assert_eq!(new.push(&frame), Pushed::Stopped);
 }
 
 #[test]

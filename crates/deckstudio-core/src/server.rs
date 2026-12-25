@@ -59,9 +59,11 @@ mod audio;
 mod listen;
 mod publish;
 mod session;
+mod tab;
 
 pub use audio::run_audio_session;
 pub use listen::LISTEN_PATH;
+pub use tab::TAB_PATH;
 
 const DEFAULT_HELLO_TIMEOUT: Duration = Duration::from_secs(5);
 /// Clients ping every 2 s, so 6 s means three missed pings.
@@ -387,6 +389,8 @@ pub fn router(state: AgentState) -> Router {
         .route("/audio", get(audio_handler))
         .route(LISTEN_PATH, get(listen::page))
         .route("/listen/ws", get(listen::socket))
+        .route(TAB_PATH, get(tab::page))
+        .route("/tab/ws", get(tab::socket))
         .route(APP_PATH, get(app_handler))
         .layer(middleware::from_fn(lan_only))
         .with_state(state)

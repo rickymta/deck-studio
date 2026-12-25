@@ -27,8 +27,8 @@ const CSP: &str = "default-src 'none'; script-src 'unsafe-inline'; style-src 'un
                    base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 
 /// Close codes the page understands.
-const CLOSE_DISCONNECTED: u16 = 4000;
-const CLOSE_BAD_KEY: u16 = 4401;
+pub(super) const CLOSE_DISCONNECTED: u16 = 4000;
+pub(super) const CLOSE_BAD_KEY: u16 = 4401;
 const CLOSE_FULL: u16 = 4429;
 
 const MAX_MESSAGE: usize = 1024;
@@ -71,20 +71,28 @@ fn enabled(state: &AgentState) -> Option<&Arc<SpeakerHub>> {
     state.speaker().filter(|hub| hub.browser_key().is_some())
 }
 
-/// Compares digests, so the time taken says nothing about the secret.
 fn is_key(hub: &SpeakerHub, given: &str) -> bool {
     hub.browser_key()
-        .is_some_and(|key| Sha256::digest(key) == Sha256::digest(given))
+        .is_some_and(|key| same_secret(&key, given))
 }
 
-async fn listen(mut ws: WebSocket, peer: SocketAddr, state: AgentState, hub: Arc<SpeakerHub>) {
-    let greeting = tokio::time::timeout(state.hello_timeout, ws.recv()).await;
-    let key = match greeting {
+/// Compares digests, so the time taken says nothing about the secret.
+pub(super) fn same_secret(secret: &str, given: &str) -> bool {
+    Sha256::digest(secret) == Sha256::digest(given)
+}
+
+/// The secret in a page's first message, if that comes in time.
+pub(super) async fn read_key(ws: &mut WebSocket, limit: Duration) -> Option<String> {
+    match tokio::time::timeout(limit, ws.recv()).await {
         Ok(Some(Ok(Message::Text(text)))) => {
             serde_json::from_str::<Greeting>(&text).ok().map(|g| g.k)
         }
         _ => None,
-    };
+    }
+}
+
+async fn listen(mut ws: WebSocket, peer: SocketAddr, state: AgentState, hub: Arc<SpeakerHub>) {
+    let key = read_key(&mut ws, state.hello_timeout).await;
     let Some(key) = key.filter(|k| is_key(&hub, k)) else {
         tracing::warn!(
             "a browser at {} came with a wrong listening link",
@@ -156,7 +164,7 @@ async fn send(state: &AgentState, ws: &mut WebSocket, m: Message) -> bool {
     )
 }
 
-async fn close(ws: &mut WebSocket, code: u16) {
+pub(super) async fn close(ws: &mut WebSocket, code: u16) {
     let frame = CloseFrame {
         code,
         reason: "".into(),

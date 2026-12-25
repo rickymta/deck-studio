@@ -263,6 +263,15 @@ of a request. The page opens `/listen/ws` and sends `{"k":"<secret>"}` within 5 
 
 Close codes: `4401` wrong or replaced secret, `4429` more than 8 browsers, `4000` disconnected by the user.
 
+### Sending one browser tab
+
+`http://127.0.0.1:<port>/tab#k=<secret>` is a page for a browser **on the computer itself** (404 for any
+other peer); the secret is new every time the agent starts. The user picks a tab there. The page opens
+`/tab/ws`, sends `{"k":"<secret>"}`, waits for one text message, then sends binary PCM in the format above.
+While it does, every listener hears that tab and not the rest of the computer.
+
+Close codes: `4401` wrong secret, `4409` another page took over, `4000` stopped by the user.
+
 ## Discovery
 
 mDNS service type `_deckstudio._tcp.local.`, TXT records `id=<agentId>`, `v=2`.

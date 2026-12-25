@@ -1,0 +1,218 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>DeckStudio — Browser tab</title>
+    <link rel="icon" href="data:," />
+    <style>
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        min-height: 100vh;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        padding: 20px;
+        background: #07080c;
+        color: #f4f4f8;
+        font: 16px/1.5 system-ui, sans-serif;
+      }
+      main {
+        width: 100%;
+        max-width: 440px;
+        padding: 28px 24px;
+        border: 1px solid #23252f;
+        border-radius: 20px;
+        background: #11131a;
+      }
+      h1 {
+        margin: 0;
+        font-size: 20px;
+      }
+      p {
+        margin: 8px 0 0;
+        color: #9a9db0;
+        font-size: 15px;
+      }
+      #status {
+        min-height: 46px;
+        margin: 16px 0;
+        color: #f4f4f8;
+      }
+      button {
+        width: 100%;
+        min-height: 48px;
+        border: 0;
+        border-radius: 12px;
+        background: #22d3ee;
+        color: #07080c;
+        font: inherit;
+        font-weight: 600;
+        cursor: pointer;
+      }
+      button:disabled {
+        opacity: 0.4;
+        cursor: default;
+      }
+      button:focus-visible,
+      input:focus-visible {
+        outline: 3px solid #f4f4f8;
+        outline-offset: 3px;
+      }
+      label {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        margin-top: 18px;
+        font-size: 14px;
+      }
+      input {
+        width: 18px;
+        height: 18px;
+        accent-color: #22d3ee;
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>Send one tab to the phone</h1>
+      <p>
+        Choose a tab and keep “Also share tab audio” on. Phones with the speaker on then play only
+        that tab. Keep this page open.
+      </p>
+      <p id="status" role="status">No tab chosen.</p>
+      <button id="toggle" type="button">Choose a tab</button>
+      <label><input id="mute" type="checkbox" /> Mute the tab on this computer</label>
+    </main>
+    <script>
+      'use strict'
+      const FINAL = {
+        4000: 'Stopped by DeckStudio.',
+        4401: 'This page is out of date. Open it again from DeckStudio on the computer.',
+        4409: 'Another page is sending a tab now.',
+      }
+      // Runs on the audio thread: gathers 10 ms of 16-bit stereo and hands it over.
+      const WORKLET = `
+        class Sender extends AudioWorkletProcessor {
+          constructor() {
+            super()
+            this.out = new Int16Array(960)
+            this.n = 0
+          }
+          process(inputs) {
+            const [left, right = left] = inputs[0]
+            for (let i = 0; i < 128; i++) {
+              for (const channel of [left, right]) {
+                const s = channel ? Math.max(-1, Math.min(1, channel[i])) : 0
+                this.out[this.n++] = Math.round(s * 32767)
+              }
+              if (this.n === this.out.length) {
+                this.port.postMessage(this.out.slice())
+                this.n = 0
+              }
+            }
+            return true
+          }
+        }
+        registerProcessor('sender', Sender)`
+
+      const $ = (id) => document.getElementById(id)
+      const key = new URLSearchParams(location.hash.slice(1)).get('k')
+      let stream = null
+      let ctx = null
+      let ws = null
+
+      const say = (text) => ($('status').textContent = text)
+
+      function stop(text) {
+        const socket = ws
+        ws = null
+        if (socket) socket.close()
+        if (stream) stream.getTracks().forEach((t) => t.stop())
+        stream = null
+        if (ctx) ctx.close()
+        ctx = null
+        $('toggle').textContent = 'Choose a tab'
+        $('mute').disabled = false
+        say(text)
+      }
+
+      async function start() {
+        let got
+        try {
+          got = await navigator.mediaDevices.getDisplayMedia({
+            video: { displaySurface: 'browser', frameRate: 1 },
+            audio: {
+              echoCancellation: false,
+              noiseSuppression: false,
+              autoGainControl: false,
+              suppressLocalAudioPlayback: $('mute').checked,
+            },
+            selfBrowserSurface: 'exclude',
+            surfaceSwitching: 'include',
+            systemAudio: 'exclude',
+          })
+        } catch {
+          return say('No tab chosen.')
+        }
+        stream = got
+        const [audio] = got.getAudioTracks()
+        if (!audio) return stop('That has no sound. Choose a tab and turn on “Also share tab audio”.')
+        audio.addEventListener('ended', () => stream === got && stop('The tab is no longer shared.'))
+
+        const context = new AudioContext({ sampleRate: 48000 })
+        ctx = context
+        const url = URL.createObjectURL(new Blob([WORKLET], { type: 'text/javascript' }))
+        try {
+          await context.audioWorklet.addModule(url)
+        } finally {
+          URL.revokeObjectURL(url)
+        }
+        if (ctx !== context) return // stopped meanwhile
+        const sender = new AudioWorkletNode(context, 'sender', {
+          channelCount: 2,
+          channelCountMode: 'explicit',
+        })
+        context.createMediaStreamSource(new MediaStream([audio])).connect(sender)
+        sender.connect(context.destination) // silent; keeps it running
+        connect(sender)
+        $('toggle').textContent = 'Stop'
+        $('mute').disabled = true
+      }
+
+      function connect(sender) {
+        say('Connecting…')
+        const socket = new WebSocket(`ws://${location.host}/tab/ws`)
+        ws = socket
+        let ready = false
+        socket.onopen = () => socket.send(JSON.stringify({ k: key }))
+        socket.onmessage = () => {
+          ready = true
+          say('Sending this tab to the phone.')
+        }
+        socket.onclose = (e) => {
+          if (ws === socket) stop(FINAL[e.code] ?? 'Connection to DeckStudio lost.')
+        }
+        sender.port.onmessage = (e) => {
+          // Never let sound pile up: late sound is worse than a gap.
+          if (ready && ws === socket && socket.bufferedAmount < 38400) socket.send(e.data)
+        }
+      }
+
+      $('toggle').addEventListener('click', () => {
+        if (stream) stop('Stopped.')
+        else start().catch((e) => stop(`Cannot read the tab: ${e.message}`))
+      })
+      if (!key) {
+        $('toggle').disabled = true
+        say('Open this page from DeckStudio on the computer.')
+      } else if (!navigator.mediaDevices?.getDisplayMedia || !window.chrome) {
+        $('toggle').disabled = true
+        say('This browser cannot share the sound of a tab. Open the link in Chrome or Edge.')
+      }
+    </script>
+  </body>
+</html>

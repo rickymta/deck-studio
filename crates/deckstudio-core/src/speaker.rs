@@ -4,7 +4,7 @@
 //! that falls behind skips to the present and never slows the others down.
 
 use std::collections::BTreeMap;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
@@ -13,6 +13,7 @@ use thiserror::Error;
 use tokio::sync::broadcast;
 use tokio_util::sync::CancellationToken;
 
+use crate::crypto::{b64e, random_bytes};
 use crate::devices::StoreError;
 use crate::speaker_store::SpeakerStore;
 
@@ -89,6 +90,10 @@ pub struct SpeakerHub {
     frames: broadcast::Sender<Frame>,
     inner: Mutex<Inner>,
     error: Arc<Mutex<Option<String>>>,
+    /// The [`TabFeed`] everyone hears instead of the computer; 0 when there is none.
+    tab: Arc<AtomicU64>,
+    next_tab: AtomicU64,
+    tab_key: String,
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -103,6 +108,9 @@ impl SpeakerHub {
             frames: broadcast::channel(BACKLOG).0,
             inner: Mutex::default(),
             error: Arc::default(),
+            tab: Arc::default(),
+            next_tab: AtomicU64::new(1),
+            tab_key: b64e(&random_bytes::<16>()),
         })
     }
 
@@ -165,11 +173,11 @@ impl SpeakerHub {
     fn start_capture(&self) -> Arc<AtomicBool> {
         let stop = Arc::new(AtomicBool::new(false));
         let (source, frames) = (self.source.clone(), self.frames.clone());
-        let (error, stopped) = (self.error.clone(), stop.clone());
+        let (error, tab, stopped) = (self.error.clone(), self.tab.clone(), stop.clone());
         *lock(&error) = None;
         let spawned = std::thread::Builder::new()
             .name("speaker-capture".into())
-            .spawn(move || capture(&*source, &frames, &error, &stopped));
+            .spawn(move || capture(&*source, &frames, &error, &tab, &stopped));
         if let Err(e) = spawned {
             tracing::error!("cannot start the sound capture: {e}");
             *lock(&self.error) = Some(e.to_string());
@@ -239,6 +247,34 @@ impl SpeakerHub {
     /// Why the last capture attempt failed, while it still does.
     pub fn last_error(&self) -> Option<String> {
         lock(&self.error).clone()
+    }
+
+    // --------------------------------------------------------- browser tab
+
+    /// The secret of the page that sends a tab; a new one every time the agent starts.
+    pub fn tab_key(&self) -> &str {
+        &self.tab_key
+    }
+
+    /// From now on, until the feed ends, everyone hears it and not the rest of the computer. It
+    /// takes the place of an earlier one.
+    pub fn share_tab(self: &Arc<Self>) -> TabFeed {
+        let id = self.next_tab.fetch_add(1, Ordering::SeqCst);
+        self.tab.store(id, Ordering::SeqCst);
+        TabFeed {
+            hub: self.clone(),
+            id,
+            pending: Vec::with_capacity(FRAME_SAMPLES),
+        }
+    }
+
+    pub fn tab_shared(&self) -> bool {
+        self.tab.load(Ordering::SeqCst) != 0
+    }
+
+    /// Ends the running feed; everyone hears the computer again.
+    pub fn stop_tab(&self) {
+        self.tab.store(0, Ordering::SeqCst);
     }
 
     // ------------------------------------------------------------ settings
@@ -328,32 +364,82 @@ impl Drop for Listener {
     }
 }
 
+/// What became of the samples given to [`TabFeed::push`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Pushed {
+    Sent,
+    /// The user ended the feed on the computer.
+    Stopped,
+    /// A newer feed took over.
+    Replaced,
+}
+
+/// The sound of one browser tab on its way to the listeners; ends when dropped.
+pub struct TabFeed {
+    hub: Arc<SpeakerHub>,
+    id: u64,
+    pending: Vec<i16>,
+}
+
+impl TabFeed {
+    /// `pcm`: interleaved samples in the format of the hub, any number of them.
+    pub fn push(&mut self, pcm: &[i16]) -> Pushed {
+        match self.hub.tab.load(Ordering::SeqCst) {
+            0 => return Pushed::Stopped,
+            id if id != self.id => return Pushed::Replaced,
+            _ => {}
+        }
+        in_frames(&mut self.pending, pcm, |frame| {
+            let _ = self.hub.frames.send(frame);
+        });
+        Pushed::Sent
+    }
+}
+
+impl Drop for TabFeed {
+    fn drop(&mut self) {
+        // Not when another one has taken over.
+        let _ = self
+            .hub
+            .tab
+            .compare_exchange(self.id, 0, Ordering::SeqCst, Ordering::SeqCst);
+    }
+}
+
+/// Cuts `pcm` into whole frames; the rest waits in `pending`.
+fn in_frames(pending: &mut Vec<i16>, mut pcm: &[i16], mut send: impl FnMut(Frame)) {
+    while !pcm.is_empty() {
+        let (now, rest) = pcm.split_at(pcm.len().min(FRAME_SAMPLES - pending.len()));
+        pending.extend_from_slice(now);
+        pcm = rest;
+        if pending.len() == FRAME_SAMPLES {
+            send(Frame::from(pending.as_slice()));
+            pending.clear();
+        }
+    }
+}
+
 /// Runs the source until `stop`, over and over: it returns when the device changes or fails.
 fn capture(
     source: &dyn LoopbackSource,
     frames: &broadcast::Sender<Frame>,
     error: &Mutex<Option<String>>,
+    tab: &AtomicU64,
     stop: &AtomicBool,
 ) {
     let mut pending: Vec<i16> = Vec::with_capacity(FRAME_SAMPLES);
     while !stop.load(Ordering::Relaxed) {
         let mut failing = lock(error).is_some();
-        let result = source.run(stop, &mut |mut pcm| {
+        let result = source.run(stop, &mut |pcm| {
             if std::mem::take(&mut failing) {
                 *lock(error) = None;
             }
-            while !pcm.is_empty() {
-                let (now, rest) = pcm.split_at(pcm.len().min(FRAME_SAMPLES - pending.len()));
-                pending.extend_from_slice(now);
-                pcm = rest;
-                if pending.len() == FRAME_SAMPLES {
-                    // Not after the stop: the next capture may already be running.
-                    if !stop.load(Ordering::Relaxed) {
-                        let _ = frames.send(Frame::from(pending.as_slice()));
-                    }
-                    pending.clear();
+            in_frames(&mut pending, pcm, |frame| {
+                // Not after the stop: the next capture may already be running.
+                if !stop.load(Ordering::Relaxed) && tab.load(Ordering::SeqCst) == 0 {
+                    let _ = frames.send(frame);
                 }
-            }
+            });
         });
         pending.clear(); // half a frame of another device would swap left and right
         let pause = match result {

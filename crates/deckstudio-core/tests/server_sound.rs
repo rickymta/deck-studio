@@ -383,3 +383,62 @@ async fn a_disconnected_browser_and_one_too_many_are_told_so() {
     assert!(h.hub.disconnect(first.id));
     assert_eq!(close_code(&mut open[0]).await, 4000);
 }
+
+// ------------------------------------------------------------- browser tab
+
+impl Harness {
+    async fn tab(&self, key: &str) -> Ws {
+        let mut ws = connect(&self.url("/tab/ws")).await;
+        let hello = serde_json::json!({ "k": key }).to_string();
+        ws.send(Message::text(hello)).await.unwrap();
+        ws
+    }
+
+    /// A page that is allowed to send its tab.
+    async fn sending_tab(&self) -> Ws {
+        let mut ws = self.tab(self.hub.tab_key()).await;
+        assert_eq!(frame(&mut ws).await.into_text().unwrap().as_str(), "{}");
+        ws
+    }
+}
+
+#[tokio::test]
+async fn a_phone_hears_the_chosen_tab_until_it_is_closed() {
+    let h = start().await;
+    let mut a = h.speaker(&h.pair("a").await).await;
+    let mut tab = h.sending_tab().await;
+    tab.send(Message::binary(vec![1, 2, 3])).await.unwrap(); // half a sample: ignored
+    tab.send(Message::binary(sound(77))).await.unwrap();
+    assert_eq!(plain(&mut a).await, sound_message(77));
+    tab.close(None).await.unwrap();
+    while h.hub.tab_shared() {
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    h.source.play_frame(5);
+    assert_eq!(plain(&mut a).await, sound_message(5));
+}
+
+#[tokio::test]
+async fn a_website_cannot_send_sound_to_the_phones() {
+    let h = start().await;
+    let page = h.get("/tab").await;
+    assert!(page.starts_with("HTTP/1.1 200"));
+    assert!(
+        !page.contains(h.hub.tab_key()),
+        "any site can read nothing, but be sure"
+    );
+    assert_eq!(close_code(&mut h.tab("guess").await).await, 4401);
+    assert!(!h.hub.tab_shared());
+}
+
+#[tokio::test]
+async fn a_tab_is_told_why_it_ended() {
+    let h = start().await;
+    let mut old = h.sending_tab().await;
+    let mut new = h.sending_tab().await;
+    old.send(Message::binary(sound(1))).await.unwrap();
+    assert_eq!(close_code(&mut old).await, 4409);
+    h.hub.stop_tab();
+    new.send(Message::binary(sound(1))).await.unwrap();
+    assert_eq!(close_code(&mut new).await, 4000);
+}
