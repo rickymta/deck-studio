@@ -249,7 +249,7 @@ a page (**Pages**, group Media) and tap it on the phone. The phone plays what th
 notification, to end it. Several phones can listen at once; the sound is encrypted like everything else the app sends.
 
 The **Phone audio** section shows who is listening, with a volume for each phone and a **Stop** button. While a phone plays,
-a round button floats above every page of it: tap to pause, tap again to go on, drag to move it. The section offers:
+a round button floats above every page of it: tap to pause, tap again to go on, drag it to any edge. It fades after a moment. The section offers:
 
 - **Send one browser tab** — opens a page in your browser where you choose a tab (Chrome or Edge). Phones then play only
   that tab until you stop it or close the page.
