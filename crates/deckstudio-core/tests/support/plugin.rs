@@ -29,3 +29,40 @@ pub fn wait_for(what: &str, mut done: impl FnMut() -> bool) {
         std::thread::sleep(Duration::from_millis(10));
     }
 }
+
+/// A release file: a zip with the given entries.
+pub fn zip(entries: &[(&str, &[u8])]) -> Vec<u8> {
+    use std::io::Write;
+    let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    for (name, bytes) in entries {
+        let options = zip::write::SimpleFileOptions::default();
+        zip.start_file(*name, options).unwrap();
+        zip.write_all(bytes).unwrap();
+    }
+    zip.finish().unwrap().into_inner()
+}
+
+/// `plugin.json` of the fake plugin, which plays the webcam: ids are a fixed list.
+pub fn manifest(version: &str, setup: bool) -> serde_json::Value {
+    serde_json::json!({
+        "id": "webcam",
+        "name": "Webcam",
+        "version": version,
+        "protocol": 1,
+        "program": file_name(),
+        "setup": setup,
+    })
+}
+
+/// The release file of the fake plugin.
+pub fn release(version: &str, setup: bool, more: &[(&str, &[u8])]) -> Vec<u8> {
+    let manifest = manifest(version, setup).to_string();
+    let program = std::fs::read(program()).unwrap();
+    let name = file_name();
+    let mut entries = vec![
+        ("plugin.json", manifest.as_bytes()),
+        (name.as_str(), &program[..]),
+    ];
+    entries.extend(more);
+    zip(&entries)
+}

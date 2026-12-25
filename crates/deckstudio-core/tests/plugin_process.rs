@@ -173,7 +173,13 @@ fn it_gives_up_after_the_last_restart() {
 #[test]
 fn it_waits_before_a_restart_and_can_be_stopped_meanwhile() {
     let restart = vec![Duration::from_secs(60)];
-    let rig = start("crash", Timing { restart, ..timing() });
+    let rig = start(
+        "crash",
+        Timing {
+            restart,
+            ..timing()
+        },
+    );
     wait_for("the crash", || rig.process.view().error.is_some());
     assert_eq!(rig.process.view().status, Status::Starting);
     rig.process.stop();
@@ -208,7 +214,13 @@ fn a_hung_one_is_killed() {
 #[tokio::test]
 async fn a_bad_frame_counts_as_a_crash() {
     let restart = vec![];
-    let rig = start("", Timing { restart, ..timing() });
+    let rig = start(
+        "",
+        Timing {
+            restart,
+            ..timing()
+        },
+    );
     rig.wait(Status::Running);
     assert!(rig.call("garbage", json!({})).await.is_err());
     rig.wait(Status::Failed);

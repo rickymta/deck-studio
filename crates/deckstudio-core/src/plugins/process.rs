@@ -173,7 +173,10 @@ impl Process {
     pub fn stop(&self) {
         let _ = self.events.send((0, Event::Stop));
         // Held while waiting: a second caller waits as well.
-        if let Some(supervisor) = lock(&self.supervisor).take() {
+        if let Some(supervisor) = lock(&self.supervisor).take()
+            // The last owner may be let go by a listener, on this very thread.
+            && supervisor.thread().id() != std::thread::current().id()
+        {
             let _ = supervisor.join();
         }
     }
