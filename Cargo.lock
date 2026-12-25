@@ -1088,7 +1088,7 @@ dependencies = [
 
 [[package]]
 name = "deckstudio-audio"
-version = "0.0.5"
+version = "0.0.6"
 dependencies = [
  "rodio",
  "thiserror 2.0.21",
@@ -1098,7 +1098,7 @@ dependencies = [
 
 [[package]]
 name = "deckstudio-core"
-version = "0.0.5"
+version = "0.0.6"
 dependencies = [
  "aes-gcm",
  "axum",
@@ -1130,7 +1130,7 @@ dependencies = [
 
 [[package]]
 name = "deckstudio-desktop"
-version = "0.0.5"
+version = "0.0.6"
 dependencies = [
  "base64 0.23.1",
  "chrono",
@@ -1167,7 +1167,7 @@ dependencies = [
 
 [[package]]
 name = "deckstudio-input"
-version = "0.0.5"
+version = "0.0.6"
 dependencies = [
  "deckstudio-core",
  "enigo",
@@ -1176,7 +1176,7 @@ dependencies = [
 
 [[package]]
 name = "deckstudio-media"
-version = "0.0.5"
+version = "0.0.6"
 dependencies = [
  "thiserror 2.0.21",
  "tracing",
@@ -1185,7 +1185,7 @@ dependencies = [
 
 [[package]]
 name = "deckstudio-microphone"
-version = "0.0.5"
+version = "0.0.6"
 dependencies = [
  "cpal",
  "deckstudio-plugin",
@@ -1198,7 +1198,7 @@ dependencies = [
 
 [[package]]
 name = "deckstudio-plugin"
-version = "0.0.5"
+version = "0.0.6"
 dependencies = [
  "serde",
  "serde_json",
@@ -1206,7 +1206,7 @@ dependencies = [
 
 [[package]]
 name = "deckstudio-sensors"
-version = "0.0.5"
+version = "0.0.6"
 dependencies = [
  "deckstudio-core",
  "nvml-wrapper",
@@ -1217,7 +1217,7 @@ dependencies = [
 
 [[package]]
 name = "deckstudio-sound"
-version = "0.0.5"
+version = "0.0.6"
 dependencies = [
  "rodio",
  "sha2 0.11.3",
@@ -1228,7 +1228,7 @@ dependencies = [
 
 [[package]]
 name = "deckstudio-weather"
-version = "0.0.5"
+version = "0.0.6"
 dependencies = [
  "deckstudio-core",
  "reqwest",
@@ -1241,7 +1241,7 @@ dependencies = [
 
 [[package]]
 name = "deckstudio-webcam"
-version = "0.0.5"
+version = "0.0.6"
 dependencies = [
  "deckstudio-plugin",
  "deckstudio-webcam-source",
@@ -1255,7 +1255,7 @@ dependencies = [
 
 [[package]]
 name = "deckstudio-webcam-source"
-version = "0.0.5"
+version = "0.0.6"
 dependencies = [
  "static_vcruntime",
  "windows 0.101.0",

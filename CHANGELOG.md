@@ -2,6 +2,31 @@
 
 Các thay đổi đáng chú ý của DeckStudio. File này do `pnpm release` cập nhật.
 
+## v0.0.6 - 2026-12-25
+
+Thay đổi từ v0.0.5.
+
+- **Điện thoại làm loa không dây** (máy tính Windows): phát tiếng máy tính ra một hoặc nhiều điện thoại cùng lúc, hoặc chỉ
+  tiếng của một tab Chrome/Edge. Thiết bị không cài app nghe được qua link trên trình duyệt (tắt sẵn; tiếng qua link không
+  được mã hoá).
+- **Điện thoại làm webcam** (plugin, Windows 11): các chương trình thấy camera tên "DeckStudio Webcam"; đổi camera
+  trước/sau, chọn chất lượng hình.
+- **Điện thoại làm micro** (plugin, Windows, cần cài VB-CABLE): chọn micro "CABLE Output" trong chương trình họp hoặc ghi
+  âm.
+- **Plugin**: mục Plugins bật tắt từng phần của app (tiếng, OBS, phần cứng, bài đang phát, thời tiết, lịch việc) và tải thêm
+  Webcam, Microphone. Plugin tải từ GitHub Releases và được kiểm mã SHA-256.
+- **Bong bóng trên điện thoại**: loa, camera, micro và âm lượng của chính điện thoại gom vào một bong bóng nổi trên mọi
+  slide, kéo được tới bốn cạnh và tự mờ. Khi camera hoặc micro đang bật, nó có viền đỏ và không mờ.
+- **Pin điện thoại** hiện lớn cạnh giờ trong widget Clock.
+- Sửa lỗi bàn phím tiếng Việt đổi chữ trong ô nhập link và địa chỉ.
+
+Lưu ý:
+
+- Cập nhật cả app máy tính và app điện thoại. APK chưa có khoá ký cố định, nên Android có thể bắt gỡ app cũ trước khi cài;
+  khi đó cần ghép nối lại.
+- Dùng loa và micro trên cùng một điện thoại thì micro thu lại tiếng loa: tắt loa hoặc đeo tai nghe khi họp.
+- File cài và plugin chưa được ký số, Windows và macOS có thể cảnh báo khi mở.
+
 ## v0.0.5 - 2026-12-24
 
 Thay đổi từ v0.0.4.
