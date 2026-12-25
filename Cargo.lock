@@ -1172,6 +1172,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "deckstudio-plugin"
+version = "0.0.5"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "deckstudio-sensors"
 version = "0.0.5"
 dependencies = [

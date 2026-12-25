@@ -62,6 +62,8 @@ Sizes:
 | agent → phone | `speaker` | `sampleRate`, `channels`, `frameMs` | `/audio` only, after `welcome`: the format of the sound frames that follow |
 | agent → phone | `speakerStart` | — | `/ws`: the user clicked "Play on phone"; open `/audio` unless it is open. Older phones ignore the unknown type |
 | agent → phone | `speakerStop` | — | `/audio` only: disconnected on the computer; do not reconnect |
+| agent → phone | `plugins` | `ids[]` | `/ws`, after `welcome` and on every change: the plugins that run on the computer. Phones without it show everything |
+| agent → phone | `pluginMessage` | `plugin`, `data` | `/ws`: a plugin has something for this phone; `data` is any JSON. An unknown plugin is ignored |
 | agent → phone | `pong` | `t` | Reply to `ping` |
 | agent → phone | `error` | `code`, `message` | Request rejected (see error table) |
 
@@ -204,7 +206,7 @@ All of these exist only in the encrypted phase (after `welcome`); a phone ignore
 | `unsupportedProtocol` | `hello` with a `protocol` other than 2 | yes |
 | `helloRequired` | handshake step where `pair`/`hello` (first message) or `hello` (after `paired`) is expected and anything else arrives: another message type, malformed JSON, or a binary frame | yes |
 | `badMessage` | `hello` whose `nonceC` is not 16 bytes (closes); in the encrypted phase: malformed JSON or an unexpected message type inside a validly decrypted frame (keeps the session) | see text |
-| `unavailable` | `/audio` only: this computer cannot send its sound | yes |
+| `unavailable` | `/audio`: this computer cannot send its sound. `/plugin/<id>`: that plugin does not run | yes |
 | `unknownButton` | `press`/`release` for a button not in the layout | no |
 
 Handshake errors are always sent as plain text frames and followed by a close. A phone that sends
@@ -274,6 +276,18 @@ other peer); the secret is new every time the agent starts. The user picks a tab
 While it does, every listener hears that tab and not the rest of the computer.
 
 Close codes: `4401` wrong secret, `4409` another page took over, `4000` stopped by the user.
+
+## Plugins (`/plugin/<id>`)
+
+`GET /plugin/<id>` connects a paired phone with a plugin on the computer (`PLUGINS.md`). The handshake is
+the one of `/ws` (`hello` / `challenge` / `auth`; no pairing). In the encrypted phase:
+
+1. The agent sends `welcome`, or `welcome` and then `error unavailable` and a close when the plugin does
+   not run.
+2. Every decrypted frame is either a JSON message (it starts with `{`) or `0x01` and plugin data, in both
+   directions. The agent passes plugin data on unread.
+3. The only JSON message of the phone is `ping`, answered by `pong`; the idle limit of `/ws` applies.
+4. A close without `error` may be retried, unless the plugin's own data said otherwise.
 
 ## Discovery
 

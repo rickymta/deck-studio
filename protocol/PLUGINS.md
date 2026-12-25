@@ -1,0 +1,107 @@
+# DeckStudio plugins v1
+
+A plugin is a program of its own that DeckStudio (the _host_) starts and talks to. Only official
+plugins exist, each released with, and only run by, the same DeckStudio version. The Rust types and the
+framing are in `crates/deckstudio-plugin`; that crate is the reference when this text is unclear.
+
+## Files
+
+A plugin is a folder `<config dir>/plugins/<id>/` with `plugin.json` and everything it needs. Its
+settings live elsewhere, in `<config dir>/plugin-data/<id>/`, and survive updates and removal.
+
+```json
+{
+  "id": "webcam",
+  "name": "Webcam",
+  "version": "0.0.5",
+  "protocol": 1,
+  "program": "deckstudio-webcam.exe",
+  "setup": true
+}
+```
+
+- `id` matches `[a-z][a-z0-9-]{0,31}`. `program` is a bare file name.
+- With `setup`, the host runs `<program> --install` after unpacking and `<program> --uninstall` before
+  deleting the folder, and waits. Exit code 0 is success. A program that needs administrator rights
+  asks for them itself. `--install` over an older install must work.
+- The release file is `deckstudio-plugin-<id>_<version>_<target>.zip` (`target` is the Rust target
+  triple) with these files at the top level. The app carries the SHA-256 of every plugin file of its
+  release and refuses anything else.
+
+## Host ↔ plugin
+
+The host starts `program` in its folder without a window. Frames go over stdin (host → plugin) and
+stdout (plugin → host); stderr goes to DeckStudio's log. Nothing else may be printed to stdout.
+
+```
+length: u32 LE   bytes that follow, at most 4 MiB
+kind:   u8       0 = JSON message, 1 = phone data
+kind 0: UTF-8 JSON
+kind 1: stream: u32 LE, then raw bytes
+```
+
+| Direction | `type` | Fields | Meaning |
+|---|---|---|---|
+| host → plugin | `hello` | `protocol`, `appVersion`, `dataDir` | First message. The folder `dataDir` exists |
+| plugin → host | `ready` | — | Answer to `hello`, within 10 s |
+| host → plugin | `call` | `id`, `method`, `params` | A user action in the desktop window |
+| plugin → host | `reply` | `id`, `result` or `error` | Answer to `call`; `error` is a sentence for the user |
+| plugin → host | `state` | `state` | What the plugin's page shows; replaces the one before |
+| host → plugin | `open` | `stream`, `deviceId`, `deviceName` | A phone opened `/plugin/<id>` |
+| either | `close` | `stream` | The phone left, or the plugin sends it away |
+| plugin → host | `tell` | `deviceId`, `data` | Passed to the phone on `/ws` as `pluginMessage`; dropped if it is not connected |
+| host → plugin | `shutdown` | — | Exit within 3 s or be killed. The end of stdin means the same |
+
+- Stream numbers are never reused while a plugin runs. Data for a closed stream is ignored.
+- Video must not pile up: when a plugin does not keep up, the host drops the connection of that
+  phone instead of buffering more than 8 MiB.
+- A plugin that ends by itself is started again after 1, 5 and 30 s, then marked as failed until the
+  user turns it off and on.
+
+## Phone ↔ plugin
+
+See "Plugins" in `PROTOCOL.md`: `plugins` and `pluginMessage` on `/ws`, and `/plugin/<id>`.
+
+## Desktop window
+
+The pages of official plugins are part of the app and shown only while the plugin is installed and on.
+
+| Tauri command | Result |
+|---|---|
+| `plugins()` | every known plugin: `{id, name, description, builtIn, supported, installed, enabled, status, error, state}` |
+| `plugin_call(id, method, params)` | the `result`, or the `error` as the failure |
+| `install_plugin(id)`, `uninstall_plugin(id)`, `enable_plugin(id, on)` | — |
+
+`status` is `"off"`, `"installing"`, `"starting"`, `"running"` or `"failed"`; `state` is the last `state`
+message or `null`. The event `plugins-changed` (no payload) says that `plugins()` would differ.
+
+## Webcam (`webcam`)
+
+`tell` / `pluginMessage` data, computer → phone: `{"type":"start"}` — open `/plugin/webcam` and send the
+camera, after asking the user for the camera permission if needed.
+
+Plugin data on `/plugin/webcam`. The first byte is the kind; numbers are big-endian.
+
+| Direction | Bytes |
+|---|---|
+| phone → plugin | `0x00`, JSON `{"type":"format","codec":"h264","width","height","fps","rotation","facing"}` — before the first picture and after every change |
+| phone → plugin | `0x01`, `flags: u8` (bit 0: key frame), `pts: u64` µs, one H.264 access unit in Annex B. Every key frame starts with SPS and PPS |
+| plugin → phone | `0x00`, JSON `{"type":"settings","width","height","fps","bitrate","facing"}` — first message, and after every change; the phone uses the nearest it can |
+| plugin → phone | `0x00`, JSON `{"type":"keyframe"}` — send a key frame now |
+| plugin → phone | `0x00`, JSON `{"type":"stop"}` — stop the camera; do not reconnect |
+
+- `width` × `height` is the coded picture, landscape. `rotation` (0, 90, 180, 270) is how far the plugin
+  turns it clockwise so that it is upright. `facing` is `"back"` or `"front"`.
+- No B-frames; a key frame at least every 2 s. The phone drops pictures up to the next key frame
+  when more than 500 ms of them wait to be sent.
+
+`call` methods and `state`, for the page in the desktop window:
+
+| `method` | `params` | |
+|---|---|---|
+| `start` | `{deviceId}` | ask this phone for its camera; another one sending is stopped |
+| `stop` | `{}` | |
+| `settings` | `{width, height, fps, bitrate, facing, mirror}` | saved; all fields required |
+
+`state`: `{camera: "ready" | "error", error: string | null, source: null | {deviceId, name, width, height,
+fps}, inUse: bool, settings}`. `fps` is measured. `inUse` says whether a program has the camera open.
