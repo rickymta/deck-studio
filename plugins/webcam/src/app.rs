@@ -23,6 +23,8 @@ const LEAVE: Duration = Duration::from_secs(3);
 const FROZEN: Duration = Duration::from_secs(5);
 /// Windows usually makes the camera in less than a second.
 const CAMERA: Duration = Duration::from_secs(8);
+/// A phone that was asked for its other camera uses it by then, or has none.
+const SWITCH: Duration = Duration::from_secs(3);
 
 #[derive(Debug, PartialEq)]
 pub enum Out {
@@ -36,6 +38,8 @@ struct Sender {
     format: Option<Format>,
     /// The camera it uses, which can be switched on the phone, or was just asked to use.
     facing: Option<Facing>,
+    /// When it was asked to use the other camera; until it says that it does.
+    switching: Option<Instant>,
     /// Pictures since the last tick.
     pictures: u32,
     fps: u32,
@@ -187,6 +191,9 @@ impl App {
                     (sender.facing.as_mut()).map_or(facing, |used| std::mem::replace(used, facing));
                 // The phone keeps the camera that was chosen on it until it is asked for
                 // another one than before: ask for the one it uses first.
+                if used != facing {
+                    sender.switching = Some(now);
+                }
                 let overrule = used != facing && before.facing == facing;
                 if overrule {
                     let as_it_is = Settings {
@@ -221,6 +228,7 @@ impl App {
             name,
             format: None,
             facing: None,
+            switching: None,
             pictures: 0,
             fps: 0,
         };
@@ -247,6 +255,7 @@ impl App {
             Some(FromPhone::Format(format)) => {
                 self.backlog.rotation(format.rotation);
                 sender.facing = Some(format.facing);
+                sender.switching = None;
                 sender.format = Some(format);
             }
             Some(FromPhone::Picture { key }) if sender.format.is_some() => {
@@ -301,6 +310,14 @@ impl App {
             sender.pictures = 0;
         }
         self.ticked = now;
+        if let Some((_, sender)) = &mut self.sender
+            && let Some(asked) = sender.switching
+            && now.duration_since(asked) >= SWITCH
+        {
+            // The phone only speaks when something changes.
+            sender.facing = sender.format.as_ref().map(|f| f.facing);
+            sender.switching = None;
+        }
         if self.needs_key_frame {
             self.need_key_frame(now);
         }
@@ -606,9 +623,11 @@ mod tests {
                 vec![to_phone(1, phone::settings(&front))]
             )
         );
-        // A phone that has only this camera.
-        choose(&mut t, &back);
-        t.format_of(1, 0, "front");
+        // A phone that has only this camera goes on without a word.
+        assert_eq!(choose(&mut t, &back).0, Some("back".into()));
+        t.pass(TICK);
+        assert_eq!(t.out(), (None, vec![]));
+        t.pass(SWITCH);
         assert_eq!(t.out().0.unwrap()["source"]["facing"], "front");
     }
 

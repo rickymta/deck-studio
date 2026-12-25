@@ -105,4 +105,5 @@ Plugin data on `/plugin/webcam`. The first byte is the kind; numbers are big-end
 
 `state`: `{camera: "ready" | "error", error: string | null, source: null | {deviceId, name, width, height,
 fps, facing}, inUse: bool, settings}`. `fps` is measured. `source.facing` is the camera that the phone uses,
-`null` until it says so; it can be switched on the phone, which leaves `settings` as they are. `inUse` says whether a program has the camera open.
+`null` until it says so; it can be switched on the phone, which leaves `settings` as they are.
+`inUse` says whether a program has the camera open.
