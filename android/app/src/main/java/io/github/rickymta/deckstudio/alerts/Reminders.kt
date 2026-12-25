@@ -66,13 +66,19 @@ object Reminders {
         if (Build.VERSION.SDK_INT < 33) return
         val store = ReminderStore.of(activity)
         if (store.notifAsked() || !(a.todoReminders || a.batteryAlerts)) return
+        if (requestPermission(activity)) store.markNotifAsked()
+    }
+
+    /** False when notifications are allowed already. */
+    fun requestPermission(activity: Activity): Boolean {
+        if (Build.VERSION.SDK_INT < 33) return false
         if (activity.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) ==
             PackageManager.PERMISSION_GRANTED
         ) {
-            return
+            return false
         }
-        store.markNotifAsked()
         activity.requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), PERMISSION_REQUEST)
+        return true
     }
 
     private fun nowMinute(): Long {

@@ -6,8 +6,10 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.ServiceInfo
 import android.media.AudioAttributes
 import android.media.AudioFocusRequest
@@ -94,6 +96,14 @@ class SpeakerService : Service() {
         }
     }
 
+    /** The network can also vanish before there is a session to ping. */
+    private val connectTimeout = Runnable { conn?.abort() }
+
+    /** Headphones unplugged: do not go on out loud, like every other player. */
+    private val unplugged = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) = logic.stop()
+    }
+
     private val onFocus = AudioManager.OnAudioFocusChangeListener { change ->
         when (change) {
             AudioManager.AUDIOFOCUS_LOSS -> logic.stop(SpeakerProblem.BUSY)
@@ -125,6 +135,8 @@ class SpeakerService : Service() {
                 it.gain = gain
                 it.start()
             }
+            handler.removeCallbacks(connectTimeout)
+            lastHeard = SystemClock.elapsedRealtime()
             handler.removeCallbacks(pinger)
             handler.post(pinger)
             logic.onStreaming()
@@ -184,6 +196,7 @@ class SpeakerService : Service() {
             onStatus = ::onStatus,
         )
         Speaker.stopper = { logic.stop() }
+        registerReceiver(unplugged, IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY))
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -234,6 +247,7 @@ class SpeakerService : Service() {
         logic.stop()
         release()
         Speaker.stopper = null
+        unregisterReceiver(unplugged)
         handler.removeCallbacksAndMessages(null)
         super.onDestroy()
     }
@@ -259,6 +273,7 @@ class SpeakerService : Service() {
                 credentials,
                 ConnListener(gen),
             ).also { it.connect() }
+            handler.postDelayed(connectTimeout, CONNECT_MS)
         } catch (_: IllegalArgumentException) { // unusable stored address
             notPaired()
         }
@@ -277,6 +292,7 @@ class SpeakerService : Service() {
 
     private fun drop() {
         conn = null
+        handler.removeCallbacks(connectTimeout)
         handler.removeCallbacks(pinger)
         player?.close()
         player = null
@@ -368,6 +384,9 @@ class SpeakerService : Service() {
 
         /** Without a pong or a frame for this long the connection is dead. */
         const val SILENCE_MS = 6000L
+
+        /** From dialing to the first sound message, at most. */
+        const val CONNECT_MS = 15_000L
         const val DUCKED = 0.25f
     }
 }

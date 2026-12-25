@@ -192,6 +192,7 @@ impl SpeakerHub {
             && let Some(stop) = inner.capture.take()
         {
             stop.store(true, Ordering::Relaxed);
+            *lock(&self.error) = None; // nobody misses the sound any more
         }
     }
 
@@ -447,6 +448,9 @@ fn capture(
             Err(e) => {
                 let text = e.to_string();
                 let mut last = lock(error);
+                if stop.load(Ordering::Relaxed) {
+                    return; // `leave` has cleared the error for good
+                }
                 if last.as_ref() != Some(&text) {
                     tracing::warn!("cannot capture the computer's sound: {text}");
                 }

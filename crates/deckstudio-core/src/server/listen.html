@@ -108,6 +108,7 @@
       let failures = 0
       let format = null
       let at = 0
+      let skipping = false
 
       const say = (text) => ($('status').textContent = text)
 
@@ -186,7 +187,9 @@
 
       function play(data) {
         const now = ctx.currentTime
-        if (at - now > MOST) return // too far behind: skip until the reserve is normal again
+        // Too far behind: skip until the reserve is normal again.
+        skipping = at - now > (skipping ? TARGET : MOST)
+        if (skipping) return
         if (at < now) at = now + TARGET
         const frames = data.byteLength / 2 / format.channels
         const buffer = ctx.createBuffer(format.channels, frames, format.sampleRate)

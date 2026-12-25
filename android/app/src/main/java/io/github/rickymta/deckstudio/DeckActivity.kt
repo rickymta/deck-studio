@@ -172,7 +172,11 @@ class DeckActivity : Activity() {
             conn?.mediaCmd(cmd)
         }
 
-        override fun toggleSpeaker() = Speaker.toggle(this@DeckActivity)
+        override fun toggleSpeaker() {
+            Speaker.toggle(this@DeckActivity)
+            // Its notification carries the Stop button. Android itself stops asking after two refusals.
+            Reminders.requestPermission(this@DeckActivity)
+        }
 
         override fun press(id: String, page: String?) {
             conn?.press(id, page)

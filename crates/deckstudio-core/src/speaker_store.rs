@@ -41,6 +41,8 @@ impl Default for Settings {
 pub struct SpeakerStore {
     path: Option<PathBuf>,
     inner: Mutex<Settings>,
+    /// Held while the file is written, so that `inner` is not: every frame reads the volume.
+    writing: Mutex<()>,
 }
 
 impl SpeakerStore {
@@ -66,6 +68,7 @@ impl SpeakerStore {
         Ok(Self {
             path: Some(path),
             inner: Mutex::new(settings),
+            writing: Mutex::default(),
         })
     }
 
@@ -74,6 +77,7 @@ impl SpeakerStore {
         Self {
             path: None,
             inner: Mutex::new(Settings::default()),
+            writing: Mutex::default(),
         }
     }
 
@@ -117,13 +121,13 @@ impl SpeakerStore {
 
     /// Writes the file first: after an error nothing has changed.
     fn change(&self, f: impl FnOnce(&mut Settings)) -> Result<(), StoreError> {
-        let mut guard = self.lock();
-        let mut next = guard.clone();
+        let _writing = self.writing.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut next = self.lock().clone();
         f(&mut next);
         if let Some(path) = &self.path {
             write_atomic(path, &next)?;
         }
-        *guard = next;
+        *self.lock() = next;
         Ok(())
     }
 

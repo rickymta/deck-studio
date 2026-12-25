@@ -113,6 +113,13 @@ async fn a_failing_capture_is_reported_and_tried_again() {
     source.play_frame(7);
     assert_eq!(sample(&mut l).await, 7);
     assert_eq!(hub.last_error(), None);
+
+    source.fail(AudioError::NoDevice);
+    source.wait_running(false).await;
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    assert!(hub.last_error().is_some());
+    drop(l);
+    assert_eq!(hub.last_error(), None, "nobody is waiting for sound");
 }
 
 #[tokio::test]

@@ -14,7 +14,8 @@ pub trait LoopbackSource: Send + Sync {
     /// Whether this platform can capture at all.
     fn supported(&self) -> bool;
 
-    /// Hands interleaved 16-bit samples ([`SAMPLE_RATE`], [`CHANNELS`]) to `sink` until `stop`
+    /// Calls `sink` once with nothing when the capture works, then
+    /// hands interleaved 16-bit samples ([`SAMPLE_RATE`], [`CHANNELS`]) to `sink` until `stop`
     /// is set, the default device changes (both `Ok`) or it fails. Nothing is delivered while
     /// nothing plays. Run it on a thread of its own; call it again to go on.
     fn run(&self, stop: &AtomicBool, sink: &mut dyn FnMut(&[i16])) -> Result<(), AudioError>;

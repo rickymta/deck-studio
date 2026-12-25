@@ -108,6 +108,7 @@ pub(crate) fn run(stop: &AtomicBool, sink: &mut dyn FnMut(&[i16])) -> Result<(),
     // SAFETY: the client is initialized.
     unsafe { client.Start() }.map_err(backend)?;
     let _running = Running(&client);
+    sink(&[]); // it works, even if nothing plays yet
 
     let mut silence: Vec<i16> = Vec::new();
     let mut checked = Instant::now();

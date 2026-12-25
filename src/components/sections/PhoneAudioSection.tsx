@@ -11,16 +11,19 @@ const POLL_MS = 1500
 export default function PhoneAudioSection({ active }: { active: boolean }) {
   const [audio, setAudio] = useState<PhoneAudio | null>(null)
   const [failure, setFailure] = useState<string | null>(null)
+  const [pollFailure, setPollFailure] = useState<string | null>(null)
   const mounted = useRef(true)
 
   const refresh = useCallback(
     () =>
       invoke<PhoneAudio>('phone_audio')
         .then((next) => {
-          if (mounted.current) setAudio(next)
+          if (!mounted.current) return
+          setAudio(next)
+          setPollFailure(null)
         })
         .catch((e: unknown) => {
-          if (mounted.current) setFailure(String(e))
+          if (mounted.current) setPollFailure(String(e))
         }),
     [],
   )
@@ -52,7 +55,7 @@ export default function PhoneAudioSection({ active }: { active: boolean }) {
 
   return (
     <div className="space-y-4">
-      <Alert message={failure ?? audio?.error ?? null} />
+      <Alert message={failure ?? pollFailure ?? audio?.error ?? null} />
       {audio && !audio.supported && (
         <Alert message="This computer cannot send its sound yet: the phone speaker works on Windows only." />
       )}
@@ -117,7 +120,7 @@ function ListenerRow({
 }: {
   listener: Listener
   onDisconnect: () => void
-  onFailure: (message: string) => void
+  onFailure: (message: string | null) => void
 }) {
   return (
     <li className="flex flex-wrap items-center gap-3 py-2">
@@ -146,7 +149,7 @@ function VolumeSlider({
   deviceId: string
   name: string
   volume: number
-  onFailure: (message: string) => void
+  onFailure: (message: string | null) => void
 }) {
   /** What the user moved it to: nothing else changes it while this phone listens. */
   const [edit, setEdit] = useState<number | null>(null)
@@ -157,10 +160,12 @@ function VolumeSlider({
     setEdit(next)
     clearTimeout(timer.current)
     timer.current = setTimeout(() => {
-      invoke('set_speaker_volume', { deviceId, pct: next }).catch((e: unknown) => {
-        setEdit(null)
-        onFailure(String(e))
-      })
+      invoke('set_speaker_volume', { deviceId, pct: next })
+        .then(() => onFailure(null))
+        .catch((e: unknown) => {
+          setEdit(null)
+          onFailure(String(e))
+        })
     }, 80)
   }
 
