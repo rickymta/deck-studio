@@ -46,6 +46,7 @@ import io.github.rickymta.deckstudio.pairing.AgentStore
 import io.github.rickymta.deckstudio.pairing.AgentSession
 import io.github.rickymta.deckstudio.pairing.PairingUri
 import io.github.rickymta.deckstudio.pairing.PrefsAgentStore
+import io.github.rickymta.deckstudio.plugins.PluginData
 import io.github.rickymta.deckstudio.plugins.RunningPlugins
 import io.github.rickymta.deckstudio.protocol.Agenda
 import io.github.rickymta.deckstudio.protocol.Alerts
@@ -71,7 +72,6 @@ import io.github.rickymta.deckstudio.speaker.Speaker
 import io.github.rickymta.deckstudio.ui.IconCache
 import io.github.rickymta.deckstudio.webcam.CameraBar
 import io.github.rickymta.deckstudio.webcam.Webcam
-import io.github.rickymta.deckstudio.webcam.WebcamProtocol
 import java.util.concurrent.TimeUnit
 import okhttp3.OkHttpClient
 
@@ -353,7 +353,7 @@ class DeckActivity : Activity() {
         }
 
         override fun onPluginMessage(m: PluginMessage) = runOnUiThread {
-            if (!current() || m.plugin != RunningPlugins.WEBCAM || !WebcamProtocol.isStart(m.data)) return@runOnUiThread
+            if (!current() || m.plugin != RunningPlugins.WEBCAM || !PluginData.isStart(m.data)) return@runOnUiThread
             if (paused) cameraOnResume = true else Webcam.request(this@DeckActivity)
         }
 
@@ -456,7 +456,7 @@ class DeckActivity : Activity() {
 
     override fun onRequestPermissionsResult(code: Int, permissions: Array<out String>, results: IntArray) {
         super.onRequestPermissionsResult(code, permissions, results)
-        if (code != Webcam.PERMISSION_REQUEST) return
+        if (code != Webcam.requestCode) return
         cameraOnResume = false // answered: do not ask again right away
         Webcam.onPermissions(this, permissions, results)
     }

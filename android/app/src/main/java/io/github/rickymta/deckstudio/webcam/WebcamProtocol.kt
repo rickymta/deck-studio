@@ -1,14 +1,13 @@
 package io.github.rickymta.deckstudio.webcam
 
+import io.github.rickymta.deckstudio.plugins.PluginData
+import io.github.rickymta.deckstudio.plugins.string
+import io.github.rickymta.deckstudio.plugins.type
 import io.github.rickymta.deckstudio.protocol.Protocol
 import java.nio.ByteBuffer
-import kotlinx.serialization.SerializationException
-import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.put
 
@@ -33,25 +32,15 @@ sealed interface WebcamCommand {
 
 /** The plugin data on `/plugin/webcam`, see "Webcam" in `protocol/PLUGINS.md`. */
 object WebcamProtocol {
-    private const val JSON: Byte = 0
-    private const val PICTURE: Byte = 1
     private const val KEY_FRAME: Byte = 1
 
     /** [Protocol.DATA_FRAME], the kind, the flags and the time. */
     private const val PICTURE_HEADER = 3 + 8
 
-    /** `pluginMessage` data on `/ws`: the user asked for this camera on the computer. */
-    fun isStart(data: JsonElement): Boolean = (data as? JsonObject)?.string("type") == "start"
-
     /** Null for anything this version does not know. */
     fun decode(message: ByteArray): WebcamCommand? {
-        if (message.size < 2 || message[0] != Protocol.DATA_FRAME || message[1] != JSON) return null
-        val json = try {
-            Json.parseToJsonElement(String(message, 2, message.size - 2, Charsets.UTF_8)) as? JsonObject
-        } catch (_: SerializationException) {
-            null
-        } ?: return null
-        return when (json.string("type")) {
+        val json = PluginData.json(message) ?: return null
+        return when (json.type) {
             "settings" -> settings(json)?.let(WebcamCommand::Settings)
             "keyframe" -> WebcamCommand.KeyFrame
             "stop" -> WebcamCommand.Stop
@@ -69,12 +58,10 @@ object WebcamProtocol {
         )
     }
 
-    private fun JsonObject.string(key: String) = (this[key] as? JsonPrimitive)?.contentOrNull
-
     private fun JsonObject.int(key: String, range: IntRange) = (this[key] as? JsonPrimitive)?.intOrNull?.coerceIn(range)
 
-    fun format(f: PictureFormat): ByteArray {
-        val json = buildJsonObject {
+    fun format(f: PictureFormat): ByteArray = PluginData.message(
+        buildJsonObject {
             put("type", "format")
             put("codec", "h264")
             put("width", f.width)
@@ -82,15 +69,14 @@ object WebcamProtocol {
             put("fps", f.fps)
             put("rotation", f.rotation)
             put("facing", f.facing.wire)
-        }
-        return byteArrayOf(Protocol.DATA_FRAME, JSON) + json.toString().toByteArray(Charsets.UTF_8)
-    }
+        },
+    )
 
     /** One access unit; [config] (SPS and PPS, or nothing) goes in front of it. */
     fun picture(key: Boolean, ptsUs: Long, config: ByteArray, unit: ByteBuffer): ByteArray {
         val out = ByteArray(PICTURE_HEADER + config.size + unit.remaining())
         ByteBuffer.wrap(out)
-            .put(Protocol.DATA_FRAME).put(PICTURE).put(if (key) KEY_FRAME else 0)
+            .put(Protocol.DATA_FRAME).put(PluginData.STREAM).put(if (key) KEY_FRAME else 0)
             .putLong(ptsUs)
             .put(config)
             .put(unit.duplicate())

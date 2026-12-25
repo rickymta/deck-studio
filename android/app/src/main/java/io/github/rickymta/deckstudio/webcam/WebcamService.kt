@@ -1,38 +1,31 @@
 package io.github.rickymta.deckstudio.webcam
 
 import android.content.Context
-import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.hardware.camera2.CameraManager
 import android.os.Handler
-import android.os.HandlerThread
-import android.os.IBinder
 import android.os.SystemClock
-import android.util.Log
 import android.view.OrientationEventListener
 import android.view.Surface
 import android.view.WindowManager
-import io.github.rickymta.deckstudio.net.LinkService
+import io.github.rickymta.deckstudio.capture.CaptureService
 import io.github.rickymta.deckstudio.net.LinkState
+import io.github.rickymta.deckstudio.net.PromptSockets
 import io.github.rickymta.deckstudio.net.SideLink
-import java.net.InetAddress
-import java.net.Socket
-import javax.net.SocketFactory
 import okhttp3.OkHttpClient
 
 /**
- * Sends this phone's camera to the computer, also with another app in front. Runs from
- * [Webcam.request] until its [SideLink] to `/plugin/webcam` is off. The camera itself is on only while
+ * Sends this phone's camera to `/plugin/webcam`. The camera itself is on only while
  * the computer is connected and has said what it wants.
  */
-class WebcamService : LinkService(
-    CHANNEL, "Phone camera", NOTIFICATION_ID, ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA,
+class WebcamService : CaptureService(
+    CHANNEL, "Phone camera", NOTIFICATION_ID, ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA, Webcam,
 ) {
-    private lateinit var link: WebcamLink
+    private lateinit var webcam: WebcamLink
+    override val link: SideLink<WebcamProblem> get() = webcam
     private lateinit var tilt: OrientationEventListener
 
     /** Camera, encoder and [WebcamLink.stream] live on this thread. */
-    private val thread = HandlerThread("webcam").apply { start() }
     private val camera = Handler(thread.looper)
 
     /** How far the phone is turned clockwise from its natural position. */
@@ -42,7 +35,7 @@ class WebcamService : LinkService(
         this@WebcamService, "plugin/webcam",
         Problems(WebcamProblem.NOT_PAIRED, WebcamProblem.OUTDATED, WebcamProblem.UNAVAILABLE, WebcamProblem.GAVE_UP),
         GIVE_UP_MS,
-        OkHttpClient.Builder().socketFactory(PromptSockets),
+        OkHttpClient.Builder().socketFactory(PromptSockets(SEND_BUFFER)),
     ) {
         private val manager = getSystemService(Context.CAMERA_SERVICE) as CameraManager
         private val wanted = WantedCamera()
@@ -130,71 +123,39 @@ class WebcamService : LinkService(
     }
 
     override fun onCreate() {
-        super.onCreate()
-        link = WebcamLink()
+        webcam = WebcamLink()
         held = heldByDisplay()
         tilt = object : OrientationEventListener(this) {
             override fun onOrientationChanged(degrees: Int) {
                 val next = CameraChoice.held(held, degrees)
                 if (next == held) return
                 held = next
-                link.turned(next)
+                webcam.turned(next)
             }
         }
-        Webcam.stopper = { link.stop() }
-        Webcam.flipper = { link.flip() }
-        Webcam.hider = { link.stop(WebcamProblem.HIDDEN) }
-        stopListening = Webcam.listen { if (it.state != LinkState.OFF) showForeground(it.text) }
+        Webcam.flipper = { webcam.flip() }
+        super.onCreate()
     }
 
-    private var stopListening: (() -> Unit)? = null
+    override fun publishRefused() = Webcam.publish(WebcamStatus(LinkState.OFF, WebcamProblem.NO_PERMISSION))
 
-    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        lastStartId = startId
-        try {
-            // Android wants this after every start, also when there is nothing to do.
-            showForeground(Webcam.status.text)
-        } catch (e: RuntimeException) { // from Android 12 on: not on screen, or no permission
-            Log.w("WebcamService", "not allowed to run", e)
-            link.stop()
-            stopSelf(startId)
-            return START_NOT_STICKY
-        }
-        if (intent?.action == ACTION_STOP) link.stop() else begin()
-        if (link.state == LinkState.OFF) finish()
-        return START_NOT_STICKY
-    }
+    override fun stopHidden() = webcam.stop(WebcamProblem.HIDDEN)
 
-    private fun begin() {
-        if (!Webcam.mayUseCamera(this)) {
-            return Webcam.publish(WebcamStatus(LinkState.OFF, WebcamProblem.NO_PERMISSION))
-        }
-        stayAwake()
+    override fun begin() {
         tilt.enable()
-        link.start()
+        super.begin()
     }
 
-    private fun finish() {
+    override fun finish() {
         tilt.disable()
-        leave()
+        super.finish()
     }
-
-    /** Swiped away: nobody expects the camera to stay on after that. */
-    override fun onTaskRemoved(rootIntent: Intent?) = link.stop()
 
     override fun onDestroy() {
-        link.stop()
         tilt.disable()
-        letSleep()
-        stopListening?.invoke()
-        Webcam.stopper = null
         Webcam.flipper = null
-        Webcam.hider = null
-        thread.quitSafely() // after the close that link.stop() has posted
         super.onDestroy()
     }
-
-    override fun onBind(intent: Intent?): IBinder? = null
 
     /** Until the sensor says more: how the screen is turned. */
     @Suppress("DEPRECATION") // defaultDisplay: a service has no other display below API 30
@@ -206,30 +167,10 @@ class WebcamService : LinkService(
             else -> 0
         }
 
-    /**
-     * Little room in the system's own send buffer: what waits there, [PictureSender] cannot see and
-     * so cannot drop.
-     */
-    private object PromptSockets : SocketFactory() {
-        override fun createSocket() = Socket().apply {
-            tcpNoDelay = true
-            sendBufferSize = 64 * 1024
-        }
-
-        // OkHttp uses the one above.
-        override fun createSocket(host: String, port: Int) = throw UnsupportedOperationException()
-        override fun createSocket(host: String, port: Int, local: InetAddress, localPort: Int) =
-            throw UnsupportedOperationException()
-        override fun createSocket(host: InetAddress, port: Int) = throw UnsupportedOperationException()
-        override fun createSocket(host: InetAddress, port: Int, local: InetAddress, localPort: Int) =
-            throw UnsupportedOperationException()
-    }
-
     companion object {
         const val CHANNEL = "camera"
         private const val NOTIFICATION_ID = 3002
 
-        /** Short: a camera that turns itself on again much later is a nasty surprise. */
-        private const val GIVE_UP_MS = 60_000L
+        private const val SEND_BUFFER = 64 * 1024
     }
 }

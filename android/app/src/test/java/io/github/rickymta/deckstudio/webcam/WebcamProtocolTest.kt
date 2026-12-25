@@ -4,9 +4,7 @@ import java.nio.ByteBuffer
 import kotlinx.serialization.json.Json
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
-import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class WebcamProtocolTest {
@@ -36,12 +34,6 @@ class WebcamProtocolTest {
         assertNull(decode("{"))
         assertNull(WebcamProtocol.decode(byteArrayOf(1)))
         assertNull(WebcamProtocol.decode(byteArrayOf(1, 9, 1)))
-    }
-
-    @Test fun startOnTheDeckConnection() {
-        assertTrue(WebcamProtocol.isStart(Json.parseToJsonElement("""{"type":"start"}""")))
-        assertFalse(WebcamProtocol.isStart(Json.parseToJsonElement("""{"type":"other"}""")))
-        assertFalse(WebcamProtocol.isStart(Json.parseToJsonElement("\"start\"")))
     }
 
     @Test fun formatIsWritten() {

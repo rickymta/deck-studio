@@ -1,5 +1,6 @@
 package io.github.rickymta.deckstudio.webcam
 
+import io.github.rickymta.deckstudio.capture.CaptureStatus
 import io.github.rickymta.deckstudio.net.LinkState
 
 /** Why the camera turned itself off. */
@@ -17,13 +18,15 @@ enum class WebcamProblem(val text: String) {
 
 /** [facing] is the camera that runs, null while none does. */
 data class WebcamStatus(
-    val state: LinkState,
+    override val state: LinkState,
     val problem: WebcamProblem? = null,
     val facing: Facing? = null,
     /** There is another camera to switch to. */
     val canFlip: Boolean = false,
-) {
-    val text: String
+) : CaptureStatus {
+    override val problemText get() = problem?.text
+
+    override val text: String
         get() = when (state) {
             LinkState.OFF -> problem?.text.orEmpty()
             LinkState.CONNECTING -> "Connecting camera…"
