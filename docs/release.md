@@ -26,7 +26,8 @@ git push origin v0.0.1
    ```
 
    Script `scripts/release.mjs` (chỉ cần Node) sẽ: sửa version ở `package.json`,
-   `src-tauri/tauri.conf.json`, `Cargo.toml` (`[workspace.package]`) và `android/app/build.gradle.kts`
+   `src-tauri/tauri.conf.json`, `plugins/*/plugin.json`, `Cargo.toml` (`[workspace.package]`) và
+   `android/app/build.gradle.kts`
    (`versionName` = version, `versionCode` = `major*10000 + minor*100 + patch`, ví dụ 0.0.1 → 1,
    1.2.3 → 10203; hậu tố `-beta.1` không tính vào code, minor/patch phải ≤ 99); chạy
    `cargo update -w --offline` cho `Cargo.lock` (cần `cargo` trên PATH, nếu không sẽ cảnh báo); thêm mục
@@ -51,7 +52,10 @@ git push origin v0.0.1
      build, không tạo release.
    - `draft`: tạo GitHub Release ở trạng thái **draft** tên `DeckStudio vX.Y.Z`. Release notes lấy từ mục
      `## vX.Y.Z` của `CHANGELOG.md`, không có thì GitHub tự sinh. Tag có dấu `-` được đánh dấu prerelease.
-   - `android`, rồi `build` (chờ APK để đóng gói kèm vào bộ cài, cho điện thoại tải thẳng từ máy tính):
+   - `plugins` (song song với `android`): build và đóng zip các plugin tải về trên Windows x64, đăng vào
+     draft, đưa danh sách SHA-256 sang job `build`. Xem [Plugin](#plugin).
+   - `android`, rồi `build` (chờ APK để đóng gói kèm vào bộ cài, cho điện thoại tải thẳng từ máy tính, và
+     chờ `plugins` để nhúng SHA-256):
      macOS Apple Silicon (`.dmg`), macOS Intel (`.dmg`), Windows x64
      (`.msi`, `-setup.exe`), Linux x64 (`.deb`, `.rpm`, `.AppImage`, build trên Ubuntu 22.04 để glibc tương
      thích rộng) và APK Android. Hai bản macOS được tách thay vì universal vì universal biên dịch mọi crate
@@ -75,7 +79,27 @@ Tên file dạng `DeckStudio_<version>_<nền-tảng>.<đuôi>`:
 | Windows x64   | `DeckStudio_<v>_windows-x64.msi`, `DeckStudio_<v>_windows-x64-setup.exe` |
 | Linux x64     | `DeckStudio_<v>_linux-x64.deb`, `.rpm`, `.AppImage`                  |
 | Android       | `DeckStudio_<v>_android.apk`                                         |
+| Plugin        | `deckstudio-plugin-<id>_<v>_<target>.zip` (app tự tải; hiện có `webcam` cho Windows x64) |
 | Kiểm tra      | `SHA256SUMS.txt`                                                     |
+
+## Plugin
+
+App chỉ cài plugin của **đúng version của nó**, và chỉ khi file tải về có đúng mã SHA-256 đã nhúng lúc build.
+
+- Job `plugins` chạy `scripts/pack-plugins.ps1`; thêm plugin tải về mới thì thêm vào bảng `$plugins` ở đó và
+  vào `KNOWN` trong `crates/deckstudio-core/src/plugins.rs`.
+- Job `build` đặt `DECKSTUDIO_PLUGIN_SUMS` là đường dẫn tới danh sách (định dạng của `sha256sum`);
+  `src-tauri/build.rs` nhúng nó vào app và làm build lỗi khi danh sách trống hay sai dạng.
+- Vì mã đã nằm trong app, **không** thay riêng file zip trên một release đã đăng: chạy lại cả workflow, hoặc
+  phát hành bản vá. `publish` kiểm lại các zip với danh sách đó.
+- File exe và dll của plugin chưa được ký, kể cả khi có `WINDOWS_CERTIFICATE`.
+- Bản build không có danh sách (máy phát triển) lấy zip từ thư mục `DECKSTUDIO_PLUGINS_DIR` và không kiểm mã:
+
+  ```powershell
+  powershell -ExecutionPolicy Bypass -File scripts/pack-plugins.ps1 -Out plugin-files
+  $env:DECKSTUDIO_PLUGINS_DIR = "$PWD\plugin-files"
+  pnpm tauri dev
+  ```
 
 ## Secret ký số (tuỳ chọn)
 

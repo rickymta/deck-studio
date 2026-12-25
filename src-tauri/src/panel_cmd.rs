@@ -6,7 +6,7 @@
 use std::sync::{Arc, Mutex, PoisonError};
 
 use deckstudio_core::panel::{PageTemplate, PanelConfig, WidgetSpec, catalog, templates};
-use deckstudio_core::plugins::HARDWARE;
+use deckstudio_core::plugins::{HARDWARE, PLANNER};
 use deckstudio_core::protocol::{
     MediaMessage, ProcsMessage, StatsPoint, StatsSnapshot, Todo, WeatherMessage,
 };
@@ -67,7 +67,12 @@ fn preview_snapshot(
         stats: state.latest_stats(),
         history: state.history_points(),
         weather: state.latest_weather(),
-        todos: state.dashboard().todos(),
+        // As on the phone, whose calendar marks them too.
+        todos: if state.plugin_on(PLANNER) {
+            state.dashboard().todos()
+        } else {
+            Vec::new()
+        },
         media: state.latest_media(),
         procs,
         phone_battery: state
@@ -163,6 +168,21 @@ mod tests {
         assert_eq!((processes.lock().unwrap().0, shown.procs), (0, None));
         // The other widgets of the preview still need their data.
         assert!(state.preview_active(1_000_000));
+    }
+
+    #[test]
+    fn to_dos_are_left_out_while_the_planner_is_off() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = with_plugins(dir.path());
+        state
+            .dashboard()
+            .add_todo("Call Anna", "", None, None)
+            .unwrap();
+        let processes = Mutex::new(Counting(0));
+        let todos = || preview_snapshot(&state, &processes, false, 0).todos.len();
+        assert_eq!(todos(), 1);
+        state.enable_plugin(PLANNER, false).unwrap();
+        assert_eq!(todos(), 0);
     }
 
     fn by<'a>(list: &'a Value, key: &str, value: &str) -> &'a Value {

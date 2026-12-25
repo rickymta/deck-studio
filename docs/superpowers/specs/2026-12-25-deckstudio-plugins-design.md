@@ -90,3 +90,17 @@ Ghép ba nhánh rồi thử trên máy và điện thoại thật. Đợt 2, sau
 - Gỡ Webcam: không còn tiến trình, file, khoá registry hay camera ảo nào của nó.
 - Giết tiến trình plugin: app vẫn chạy, plugin tự chạy lại.
 - Tắt từng plugin có sẵn rồi bật lại: trang và nút trở về y như cũ.
+
+## Đã quyết khi làm khung plugin
+
+- Một plugin chết được chạy lại sau 1, 5 rồi 30 giây, tính chung cho cả lần bật (không đếm lại từ đầu khi nó đã
+  chạy ổn); lần chết thứ tư thì dừng hẳn, có nút Try again.
+- "Đã cài" nghĩa là có thư mục `plugins/<id>/` với `plugin.json` đọc được; `plugins.json` chỉ ghi những plugin bị tắt.
+- App bị giết thì plugin tự thoát vì stdin đóng, không dùng job object. Trường hợp không xử lý: plugin đang treo
+  đúng lúc app bị giết thì tiến trình của nó ở lại.
+- Plugin đang tắt mà app lên phiên bản mới thì chỉ tải lại khi bật, để không hỏi quyền quản trị lúc khởi động.
+- Trang mà mọi widget đều thuộc plugin đang tắt thì không gửi xuống điện thoại, trừ khi đó là trang duy nhất.
+- Nút phím media (Play/Pause...) thuộc lõi; chỉ widget Now playing theo plugin `media`.
+- Cảnh báo pin điện thoại thuộc lõi nên chuyển từ mục Planner sang mục Devices. Tắt `planner` mà còn `weather` thì mục
+  Planner thành mục Weather, chỉ còn chọn thành phố.
+- Zip của plugin chỉ được có file ở cấp cao nhất, tên gồm chữ, số, `.`, `_`, `-`.

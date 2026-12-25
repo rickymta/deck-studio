@@ -67,11 +67,24 @@ function readVersions() {
     'package.json': json(FILES.pkg),
     'Cargo.toml [workspace.package]': cm ? cm[1] : null,
     'android versionName': gn ? gn[2] : null,
+    ...Object.fromEntries(pluginManifests().map((f) => [f, json(join(ROOT, f))])),
   };
+}
+
+/** `plugins/<id>/plugin.json`: app chỉ chạy plugin có đúng version của nó. */
+function pluginManifests() {
+  return run('git', ['ls-files', 'plugins/*/plugin.json'])
+    .out.split('\n')
+    .filter(Boolean);
 }
 
 function writeVersions(next) {
   const out = {};
+  for (const f of pluginManifests()) {
+    const t = readFileSync(join(ROOT, f), 'utf8');
+    if (!JSON_VERSION.test(t)) die(`${f}: không thấy "version".`);
+    out[join(ROOT, f)] = t.replace(JSON_VERSION, `$1${next}$3`);
+  }
   for (const key of ['tauri', 'pkg']) {
     const t = readFileSync(FILES[key], 'utf8');
     if (!JSON_VERSION.test(t)) die(`${FILES[key]}: không thấy "version".`);
