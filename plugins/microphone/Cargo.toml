@@ -1,0 +1,31 @@
+[package]
+name = "deckstudio-microphone"
+description = "DeckStudio plugin: a phone as the microphone of a Windows computer"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+
+# `unsafe_code` is `deny` (not `forbid`) here: only one function in `src/win.rs` opts in.
+[lints.rust]
+unsafe_code = "deny"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }
+
+[dependencies]
+deckstudio-plugin.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+# The version that `rodio` brings in.
+cpal = "0.18"
+windows = { workspace = true, features = ["Win32_System_Threading"] }
+
+[build-dependencies]
+static_vcruntime = "3"
+
+[dev-dependencies]
+tempfile.workspace = true

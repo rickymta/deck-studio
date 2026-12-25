@@ -1,0 +1,8 @@
+{
+  "id": "microphone",
+  "name": "Microphone",
+  "version": "0.0.5",
+  "protocol": 1,
+  "program": "deckstudio-microphone.exe",
+  "setup": false
+}
