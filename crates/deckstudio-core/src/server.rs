@@ -23,6 +23,7 @@ use axum::http::{StatusCode, header};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
+use axum::serve::ListenerExt;
 use futures_util::{Sink, SinkExt, Stream, StreamExt};
 use thiserror::Error;
 use tokio::net::TcpListener;
@@ -52,9 +53,15 @@ use crate::protocol::{
     WeatherMessage,
 };
 use crate::push::Mailbox;
+use crate::speaker::SpeakerHub;
 
+mod audio;
+mod listen;
 mod publish;
 mod session;
+
+pub use audio::run_audio_session;
+pub use listen::LISTEN_PATH;
 
 const DEFAULT_HELLO_TIMEOUT: Duration = Duration::from_secs(5);
 /// Clients ping every 2 s, so 6 s means three missed pings.
@@ -115,6 +122,8 @@ pub struct AgentState {
     agent_version: String,
     /// The Android app offered at [`APP_PATH`].
     apk: Option<Arc<Path>>,
+    /// Sends the computer's sound to phones and browsers.
+    speaker: Option<Arc<SpeakerHub>>,
     hello_timeout: Duration,
     idle_timeout: Duration,
     connected: Arc<AtomicUsize>,
@@ -169,6 +178,7 @@ impl AgentState {
             agent_name,
             agent_version,
             apk: None,
+            speaker: None,
             hello_timeout: DEFAULT_HELLO_TIMEOUT,
             idle_timeout: DEFAULT_IDLE_TIMEOUT,
             connected: Arc::new(AtomicUsize::new(0)),
@@ -200,6 +210,17 @@ impl AgentState {
     /// Whether a phone can download the app from this agent right now.
     pub fn has_apk(&self) -> bool {
         self.apk.as_ref().is_some_and(|p| p.is_file())
+    }
+
+    /// Lets phones and browsers listen to this computer.
+    #[must_use]
+    pub fn with_speaker(mut self, hub: Arc<SpeakerHub>) -> Self {
+        self.speaker = Some(hub);
+        self
+    }
+
+    pub fn speaker(&self) -> Option<&Arc<SpeakerHub>> {
+        self.speaker.as_ref()
     }
 
     /// How long each handshake step may wait for the phone's message. Default 5 s.
@@ -280,6 +301,9 @@ impl AgentState {
         let removed = self.devices.remove(device_id)?;
         self.cancel_sessions(device_id);
         if removed {
+            if let Some(Err(e)) = self.speaker().map(|hub| hub.forget_volume(device_id)) {
+                tracing::warn!("cannot forget the volume of {device_id}: {e}");
+            }
             self.emit(AgentEvent::Revoked(device_id.to_owned()));
         }
         Ok(removed)
@@ -290,6 +314,9 @@ impl AgentState {
     /// [`connected`](Self::connected) reach 0 to know the sessions are gone.
     pub fn shutdown(&self) {
         self.shutting_down.store(true, Ordering::SeqCst);
+        if let Some(hub) = self.speaker() {
+            hub.shutdown();
+        }
         let tokens: Vec<CancellationToken> = self
             .registry()
             .by_device
@@ -318,6 +345,9 @@ impl AgentState {
     }
 
     fn cancel_sessions(&self, device_id: &str) {
+        if let Some(hub) = self.speaker() {
+            hub.drop_device(device_id);
+        }
         let tokens: Vec<CancellationToken> = self
             .registry()
             .by_device
@@ -354,6 +384,9 @@ pub const APP_PATH: &str = "/app";
 pub fn router(state: AgentState) -> Router {
     Router::new()
         .route("/ws", get(ws_handler))
+        .route("/audio", get(audio_handler))
+        .route(LISTEN_PATH, get(listen::page))
+        .route("/listen/ws", get(listen::socket))
         .route(APP_PATH, get(app_handler))
         .layer(middleware::from_fn(lan_only))
         .with_state(state)
@@ -362,6 +395,12 @@ pub fn router(state: AgentState) -> Router {
 /// Serves on `listener`. Peers outside the LAN are refused (use this, not a bare
 /// `axum::serve(router(..))`, so the peer address is known).
 pub async fn serve(listener: TcpListener, state: AgentState) -> std::io::Result<()> {
+    // Small frames go out at once: sound (and a button's echo) must not wait for more.
+    let listener = listener.tap_io(|stream| {
+        if let Err(e) = stream.set_nodelay(true) {
+            tracing::debug!("cannot set TCP_NODELAY: {e}");
+        }
+    });
     axum::serve(
         listener,
         router(state).into_make_service_with_connect_info::<SocketAddr>(),
@@ -422,10 +461,30 @@ async fn app_handler(State(state): State<AgentState>) -> Response {
 async fn ws_handler(ws: WebSocketUpgrade, State(state): State<AgentState>) -> Response {
     ws.max_message_size(MAX_INCOMING_BYTES)
         .max_frame_size(MAX_INCOMING_BYTES)
-        .on_upgrade(move |socket| handle_socket(socket, state))
+        .on_upgrade(move |socket| async move {
+            let (incoming, outgoing) = frames(socket);
+            futures_util::pin_mut!(incoming, outgoing);
+            run_session(&state, incoming, outgoing).await;
+        })
 }
 
-async fn handle_socket(socket: WebSocket, state: AgentState) {
+async fn audio_handler(ws: WebSocketUpgrade, State(state): State<AgentState>) -> Response {
+    ws.max_message_size(MAX_INCOMING_BYTES)
+        .max_frame_size(MAX_INCOMING_BYTES)
+        .on_upgrade(move |socket| async move {
+            let (incoming, outgoing) = frames(socket);
+            futures_util::pin_mut!(incoming, outgoing);
+            run_audio_session(&state, incoming, outgoing).await;
+        })
+}
+
+/// The socket as the transport-neutral frames the sessions work on.
+fn frames(
+    socket: WebSocket,
+) -> (
+    impl Stream<Item = Incoming>,
+    impl Sink<Outgoing, Error = axum::Error>,
+) {
     let (sink, stream) = socket.split();
     let incoming = stream.filter_map(|frame| {
         std::future::ready(match frame {
@@ -442,8 +501,7 @@ async fn handle_socket(socket: WebSocket, state: AgentState) {
             Outgoing::Binary(b) => Message::binary(b),
         }))
     });
-    futures_util::pin_mut!(incoming, outgoing);
-    run_session(&state, incoming, outgoing).await;
+    (incoming, outgoing)
 }
 
 /// A transport-neutral inbound frame.
@@ -540,7 +598,20 @@ where
             return false;
         }
     };
-    let frame = match cipher.seal(&plain) {
+    send_sealed(state, cipher, outgoing, &plain).await
+}
+
+/// Encrypts and sends `plain` as it is.
+async fn send_sealed<O>(
+    state: &AgentState,
+    cipher: &mut FrameCipher,
+    outgoing: &mut O,
+    plain: &[u8],
+) -> bool
+where
+    O: Sink<Outgoing> + Unpin,
+{
+    let frame = match cipher.seal(plain) {
         Ok(f) => f,
         Err(e) => {
             tracing::error!("failed to encrypt outgoing frame, closing session: {e}");

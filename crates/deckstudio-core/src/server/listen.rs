@@ -86,7 +86,10 @@ async fn listen(mut ws: WebSocket, peer: SocketAddr, state: AgentState, hub: Arc
         _ => None,
     };
     let Some(key) = key.filter(|k| is_key(&hub, k)) else {
-        tracing::warn!("a browser at {} came with a wrong listening link", peer.ip());
+        tracing::warn!(
+            "a browser at {} came with a wrong listening link",
+            peer.ip()
+        );
         return close(&mut ws, CLOSE_BAD_KEY).await;
     };
     let joined = hub.join(ListenerKind::Browser {
@@ -158,6 +161,12 @@ async fn close(ws: &mut WebSocket, code: u16) {
         code,
         reason: "".into(),
     };
-    let limit = Duration::from_secs(2);
-    let _ = tokio::time::timeout(limit, ws.send(Message::Close(Some(frame)))).await;
+    // Read on until the browser has answered: dropping a socket with unread data resets it, and
+    // the browser would see a lost connection instead of the reason.
+    let goodbye = async {
+        if ws.send(Message::Close(Some(frame))).await.is_ok() {
+            while let Some(Ok(_)) = ws.recv().await {}
+        }
+    };
+    let _ = tokio::time::timeout(Duration::from_secs(2), goodbye).await;
 }

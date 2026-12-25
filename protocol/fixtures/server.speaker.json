@@ -1,0 +1,6 @@
+{
+  "type": "speaker",
+  "sampleRate": 48000,
+  "channels": 2,
+  "frameMs": 10
+}

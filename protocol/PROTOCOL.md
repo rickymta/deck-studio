@@ -59,6 +59,8 @@ Sizes:
 | agent → phone | `weatherClear` | — | The weather place was cleared or changed; forget the cached weather (a new `weather` follows if there is one). Older phones ignore the unknown type |
 | agent → phone | `agenda` | `todos[]` (each `id`, `title`, `note`, `due`, optional `dueTime` `"HH:MM"` — only with `due`, `done`, `order`) | After `layout`; whenever the list changes |
 | agent → phone | `alerts` | `todoReminders`, `leadMinutes`, `dayTime` (`"HH:MM"`), `batteryAlerts`, `batteryFirst`, `batterySecond` | After `agenda`; whenever the settings change. Older phones ignore the unknown type |
+| agent → phone | `speaker` | `sampleRate`, `channels`, `frameMs` | `/audio` only, after `welcome`: the format of the sound frames that follow |
+| agent → phone | `speakerStop` | — | `/audio` only: disconnected on the computer; do not reconnect |
 | agent → phone | `pong` | `t` | Reply to `ping` |
 | agent → phone | `error` | `code`, `message` | Request rejected (see error table) |
 
@@ -191,7 +193,7 @@ All of these exist only in the encrypted phase (after `welcome`); a phone ignore
 ## Errors
 
 `error.code` is one of `pairingFailed`, `unknownDevice`, `authFailed`, `unsupportedProtocol`,
-`helloRequired`, `badMessage`, `unknownButton`.
+`helloRequired`, `badMessage`, `unknownButton`, `unavailable`.
 
 | Code | When | Closes connection |
 |---|---|---|
@@ -201,6 +203,7 @@ All of these exist only in the encrypted phase (after `welcome`); a phone ignore
 | `unsupportedProtocol` | `hello` with a `protocol` other than 2 | yes |
 | `helloRequired` | handshake step where `pair`/`hello` (first message) or `hello` (after `paired`) is expected and anything else arrives: another message type, malformed JSON, or a binary frame | yes |
 | `badMessage` | `hello` whose `nonceC` is not 16 bytes (closes); in the encrypted phase: malformed JSON or an unexpected message type inside a validly decrypted frame (keeps the session) | see text |
+| `unavailable` | `/audio` only: this computer cannot send its sound | yes |
 | `unknownButton` | `press`/`release` for a button not in the layout | no |
 
 Handshake errors are always sent as plain text frames and followed by a close. A phone that sends
@@ -231,6 +234,34 @@ IPv6 `::1`, ULA `fc00::/7`, link-local `fe80::/10`.
 
 `GET /app` answers the Android app (`application/vnd.android.package-archive`, as an attachment), or 404 when the agent has
 none. It needs no pairing: the file is public and holds no secret. The LAN rule above applies.
+
+## Sound (`/audio`)
+
+`GET /audio` is a second WebSocket that turns a paired phone into a speaker. It lives apart from `/ws`
+(the phone keeps it in a foreground service, also with the screen off) and takes the same handshake.
+An agent older than this answers 404.
+
+1. `welcome`, then `speaker {sampleRate, channels, frameMs}` (now always 48000, 2, 10), or
+   `error unavailable` and a close when this computer cannot capture its sound.
+2. Sound frames: binary frames of the same cipher whose **plaintext starts with `0x01`**, followed by
+   interleaved 16-bit little-endian PCM. Every other plaintext is JSON and starts with `{`.
+   Nothing is sent while the computer plays nothing.
+3. The phone sends only `ping` (every 2 s); the idle timeout of `/ws` applies. Anything else →
+   `error badMessage`, connection stays.
+4. `speakerStop` and a close: the user disconnected this speaker on the computer; the phone must not
+   reconnect by itself. A close without it (revoked, paired again, agent quit, replaced by a newer
+   speaker session of the same phone) may be retried; the handshake then tells.
+
+A slow phone loses old frames; it never slows others down. Speaker sessions do not count as connected.
+
+### Listening in a browser
+
+Off by default; while off every address below answers 404. `GET /listen` is the page. The link is
+`http://<ip>:<port>/listen#k=<secret>`: 16 random bytes, base64url, behind the `#` so it is never part
+of a request. The page opens `/listen/ws` and sends `{"k":"<secret>"}` within 5 s. It gets
+`{"sampleRate","channels"}` as text, then binary frames of plain PCM. This path is **not encrypted**.
+
+Close codes: `4401` wrong or replaced secret, `4429` more than 8 browsers, `4000` disconnected by the user.
 
 ## Discovery
 

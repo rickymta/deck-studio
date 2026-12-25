@@ -1,6 +1,8 @@
 //! The phone as a speaker: the encrypted phase of a `/audio` session.
 
-use futures_util::{Sink, Stream, StreamExt};
+use std::time::Duration;
+
+use futures_util::{Sink, SinkExt, Stream, StreamExt};
 
 use super::{
     AgentState, Authenticated, Channel, Incoming, Outgoing, error, handshake, send_encrypted,
@@ -18,11 +20,17 @@ where
     I: Stream<Item = Incoming> + Unpin,
     O: Sink<Outgoing> + Unpin,
 {
-    use futures_util::SinkExt;
     if let Some(auth) = handshake(state, &mut incoming, &mut outgoing).await {
         speak(state, auth, &mut incoming, &mut outgoing).await;
     }
-    let _ = outgoing.close().await;
+    // Read on until the phone has answered: dropping a socket with unread pings resets it, and a
+    // `speakerStop` still on its way would be lost.
+    let goodbye = async {
+        if outgoing.close().await.is_ok() {
+            while let Some(Incoming::Binary(_) | Incoming::Text(_)) = incoming.next().await {}
+        }
+    };
+    let _ = tokio::time::timeout(Duration::from_secs(2), goodbye).await;
 }
 
 async fn speak<I, O>(state: &AgentState, auth: Authenticated, incoming: &mut I, outgoing: &mut O)

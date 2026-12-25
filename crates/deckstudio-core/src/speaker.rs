@@ -127,7 +127,13 @@ impl SpeakerHub {
                 }
             }
             ListenerKind::Browser { .. } => {
-                if inner.listeners.values().filter(|e| e.is_browser()).count() >= MAX_BROWSERS {
+                if inner
+                    .listeners
+                    .values()
+                    .filter(|e| e.is_browser() && !e.cancel.is_cancelled())
+                    .count()
+                    >= MAX_BROWSERS
+                {
                     return Err(JoinError::Full);
                 }
             }

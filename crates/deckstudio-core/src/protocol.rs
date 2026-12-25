@@ -4,6 +4,10 @@ use serde::{Deserialize, Serialize};
 
 pub const PROTOCOL_VERSION: u32 = 2;
 
+/// First byte of a decrypted `/audio` frame that holds sound (16-bit little-endian PCM) and
+/// not a JSON message.
+pub const AUDIO_FRAME: u8 = 0x01;
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Screen {
@@ -157,6 +161,14 @@ pub enum ServerMessage {
         hash: String,
         png: String,
     },
+    /// `/audio` only: the format of the sound frames that follow.
+    Speaker {
+        sample_rate: u32,
+        channels: u16,
+        frame_ms: u32,
+    },
+    /// `/audio` only: the user disconnected this speaker on the computer; do not come back.
+    SpeakerStop {},
     Error {
         code: ErrorCode,
         message: String,
@@ -527,6 +539,8 @@ pub enum ErrorCode {
     PairingFailed,
     UnknownDevice,
     AuthFailed,
+    /// `/audio` only: this computer cannot send its sound.
+    Unavailable,
 }
 
 #[cfg(test)]
