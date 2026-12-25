@@ -34,6 +34,8 @@ use windows::core::{HRESULT, HSTRING, PCWSTR, w};
 
 const DLL: &str = "deckstudio_webcam_source.dll";
 const FOLDER: &str = "DeckStudio Webcam";
+/// Extension of files that go at the next restart.
+const OLD: &str = "old";
 const INSTALL: &str = "--install";
 const UNINSTALL: &str = "--uninstall";
 
@@ -73,7 +75,7 @@ pub fn install() -> Result<(), String> {
 
 pub fn uninstall() -> Result<(), String> {
     let failed = |e| format!("The camera driver could not be removed: {e}");
-    if registered().is_none() && !folder().map_err(failed)?.exists() {
+    if registered().is_none() && files().map_err(failed)?.is_empty() {
         return Ok(());
     }
     if !elevated().map_err(failed)? {
@@ -98,6 +100,22 @@ fn folder() -> io::Result<PathBuf> {
     Ok(Path::new(&programs).join(FOLDER))
 }
 
+/// What is in the folder, apart from what goes at the next restart.
+fn files() -> io::Result<Vec<PathBuf>> {
+    let entries = match std::fs::read_dir(folder()?) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+        entries => entries?,
+    };
+    let mut files = Vec::new();
+    for entry in entries {
+        let path = entry?.path();
+        if path.extension().is_none_or(|e| e != OLD) {
+            files.push(path);
+        }
+    }
+    Ok(files)
+}
+
 fn install_files() -> io::Result<PathBuf> {
     let new = std::fs::read(own_dll()?)?;
     let folder = folder()?;
@@ -114,16 +132,14 @@ fn remove_all() -> io::Result<()> {
     if removed != ERROR_FILE_NOT_FOUND {
         done(removed)?;
     }
-    let folder = folder()?;
-    let files = match std::fs::read_dir(&folder) {
-        Ok(files) => files,
-        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
-        Err(e) => return Err(e),
-    };
-    for file in files {
-        remove_file(&file?.path())?;
+    for file in files()? {
+        remove_file(&file)?;
     }
-    std::fs::remove_dir(&folder).or_else(|_| remove_at_restart(&folder))
+    let folder = folder()?;
+    match std::fs::remove_dir(&folder) {
+        Err(e) if e.kind() != io::ErrorKind::NotFound => remove_at_restart(&folder),
+        _ => Ok(()),
+    }
 }
 
 /// A DLL that a service still has open cannot be deleted, but it can get out of the way.
@@ -131,7 +147,7 @@ fn remove_file(path: &Path) -> io::Result<()> {
     match std::fs::remove_file(path) {
         Err(e) if e.kind() != io::ErrorKind::NotFound => {
             let since_1970 = std::time::UNIX_EPOCH.elapsed().unwrap_or_default();
-            let old = path.with_extension(format!("{}.old", since_1970.as_millis()));
+            let old = path.with_extension(format!("{}.{OLD}", since_1970.as_millis()));
             std::fs::rename(path, &old)?;
             remove_at_restart(&old)
         }

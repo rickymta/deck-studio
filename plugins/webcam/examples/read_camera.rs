@@ -113,8 +113,8 @@ mod example {
                 image.extend_from_slice(&nv12[..width * height]);
                 std::fs::write(file, image).expect("the file can be written");
             }
+            // Shuts the source down as well.
             drop(reader);
-            source.Shutdown()?;
             camera.ShutdownObject()
         }
     }
