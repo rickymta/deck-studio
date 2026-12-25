@@ -20,6 +20,8 @@ data class WebcamStatus(
     val state: LinkState,
     val problem: WebcamProblem? = null,
     val facing: Facing? = null,
+    /** There is another camera to switch to. */
+    val canFlip: Boolean = false,
 ) {
     val text: String
         get() = when (state) {

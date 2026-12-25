@@ -32,6 +32,10 @@ android {
         }
 
     buildTypes {
+        debug {
+            // -Pdeckstudio.idSuffix=.test installs a test build next to the real app.
+            applicationIdSuffix = providers.gradleProperty("deckstudio.idSuffix").orNull
+        }
         release {
             if (releaseSigning != null) signingConfig = releaseSigning
         }

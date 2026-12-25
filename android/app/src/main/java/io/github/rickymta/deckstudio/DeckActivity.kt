@@ -54,6 +54,7 @@ import io.github.rickymta.deckstudio.protocol.Layout
 import io.github.rickymta.deckstudio.protocol.Media
 import io.github.rickymta.deckstudio.protocol.Panel
 import io.github.rickymta.deckstudio.protocol.PanelPage
+import io.github.rickymta.deckstudio.protocol.PluginMessage
 import io.github.rickymta.deckstudio.protocol.Plugins
 import io.github.rickymta.deckstudio.protocol.Procs
 import io.github.rickymta.deckstudio.protocol.Screen
@@ -68,6 +69,9 @@ import io.github.rickymta.deckstudio.slides.StatsBuffer
 import io.github.rickymta.deckstudio.speaker.SoundBubble
 import io.github.rickymta.deckstudio.speaker.Speaker
 import io.github.rickymta.deckstudio.ui.IconCache
+import io.github.rickymta.deckstudio.webcam.CameraBar
+import io.github.rickymta.deckstudio.webcam.Webcam
+import io.github.rickymta.deckstudio.webcam.WebcamProtocol
 import java.util.concurrent.TimeUnit
 import okhttp3.OkHttpClient
 
@@ -114,6 +118,9 @@ class DeckActivity : Activity() {
 
     /** Pauses the computer's sound on this phone and plays it again, above every page. */
     private lateinit var bubble: SoundBubble
+
+    /** Turns the camera on, and says that it is on. */
+    private lateinit var cameraBar: CameraBar
     private lateinit var overlay: View
     private lateinit var overlayText: TextView
     private lateinit var actionBtn: Button
@@ -122,6 +129,7 @@ class DeckActivity : Activity() {
     private var conn: DeckConnection? = null
     private var destroyed = false
     private var stopSpeakerListening: (() -> Unit)? = null
+    private var stopWebcamListening: (() -> Unit)? = null
     private var paused = true
 
     /** Bumped by every connect(); callbacks of an older connection compare against it and drop. */
@@ -144,6 +152,9 @@ class DeckActivity : Activity() {
 
     /** What runs on the computer; kept over a lost connection until the next one tells. */
     private var plugins = RunningPlugins()
+
+    /** The computer asked for the camera while another app or a dialog was in front. */
+    private var cameraOnResume = false
     private val noPlugins = Runnable { showPlugins(RunningPlugins()) }
     private val askWithDefaults = Runnable {
         if (!destroyed) Reminders.maybeRequestPermission(this, Alerts())
@@ -233,8 +244,11 @@ class DeckActivity : Activity() {
                 // Pairing with a different agent: its reminders must not keep firing meanwhile.
                 val reminders = ReminderStore.of(this@DeckActivity)
                 if (reminders.agentId() != agentId) Reminders.forget(this@DeckActivity)
-                // The speaker still plays the computer it was paired with; it is one tap away again.
-                runOnUiThread { Speaker.stop() }
+                // Speaker and webcam are still with the computer it was paired with; they are one tap away again.
+                runOnUiThread {
+                    Speaker.stop()
+                    Webcam.stop()
+                }
             }
         }
 
@@ -338,6 +352,11 @@ class DeckActivity : Activity() {
             showPlugins(RunningPlugins(m.ids.toSet()))
         }
 
+        override fun onPluginMessage(m: PluginMessage) = runOnUiThread {
+            if (!current() || m.plugin != RunningPlugins.WEBCAM || !WebcamProtocol.isStart(m.data)) return@runOnUiThread
+            if (paused) cameraOnResume = true else Webcam.request(this@DeckActivity)
+        }
+
         override fun onAlerts(m: Alerts) = runOnUiThread {
             if (!current()) return@runOnUiThread
             alertsThisConnection = true
@@ -403,6 +422,10 @@ class DeckActivity : Activity() {
         paused = false
         handler.removeCallbacks(clockTick)
         handler.post(clockTick)
+        if (cameraOnResume) {
+            cameraOnResume = false
+            Webcam.request(this)
+        }
         if (terminal) return
         if (live) {
             if (welcomed) {
@@ -424,6 +447,18 @@ class DeckActivity : Activity() {
         // Cheap stuck-key guard: a finger can be lifted while we are backgrounded.
         factory.decks.cancelAll()
         super.onPause()
+    }
+
+    override fun onStop() {
+        super.onStop()
+        if (!isChangingConfigurations) Webcam.onHidden(this)
+    }
+
+    override fun onRequestPermissionsResult(code: Int, permissions: Array<out String>, results: IntArray) {
+        super.onRequestPermissionsResult(code, permissions, results)
+        if (code != Webcam.PERMISSION_REQUEST) return
+        cameraOnResume = false // answered: do not ask again right away
+        Webcam.onPermissions(this, permissions, results)
     }
 
     private fun buildUi(restoreSlide: String?) {
@@ -494,7 +529,13 @@ class DeckActivity : Activity() {
         bubble = SoundBubble(this) { actions.toggleSpeaker() }
         root.addView(bubble, FrameLayout.LayoutParams(bubble.sizePx, bubble.sizePx))
         bubble.show(data.speaker)
-        root.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> bubble.settle() }
+        cameraBar = CameraBar(this) { Webcam.request(this) }
+        root.addView(cameraBar, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        stopWebcamListening = Webcam.listen(cameraBar::show)
+        root.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+            bubble.float.settle()
+            cameraBar.float.settle()
+        }
         setContentView(root)
     }
 
@@ -516,6 +557,7 @@ class DeckActivity : Activity() {
         data.speakerAvailable = next.phoneAudio
         data.changed(PanelData.Kind.SPEAKER)
         bubble.available = next.phoneAudio
+        cameraBar.available = next.webcam
     }
 
     private fun showWeather(m: Weather?) {
@@ -551,6 +593,7 @@ class DeckActivity : Activity() {
         welcomed = false
         subscribed = Subscriptions.NONE
         pairSaved = false
+        cameraOnResume = false
         data.clear() // the previous session's numbers must not flash
         latency.text = ""
         if (policy.failures() == 0) overlay.visibility = View.GONE
@@ -706,6 +749,7 @@ class DeckActivity : Activity() {
         factory.decks.cancelAll()
         unregisterReceiver(batteryReceiver)
         stopSpeakerListening?.invoke()
+        stopWebcamListening?.invoke()
         conn?.close()
         super.onDestroy()
     }

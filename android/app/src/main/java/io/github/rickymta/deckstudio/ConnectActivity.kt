@@ -14,6 +14,7 @@ import android.widget.Toast
 import io.github.rickymta.deckstudio.pairing.AgentStore
 import io.github.rickymta.deckstudio.pairing.PairingUri
 import io.github.rickymta.deckstudio.pairing.PrefsAgentStore
+import io.github.rickymta.deckstudio.webcam.Webcam
 
 class ConnectActivity : Activity() {
     private lateinit var store: AgentStore
@@ -82,6 +83,7 @@ class ConnectActivity : Activity() {
             requestPermissions(arrayOf(Manifest.permission.CAMERA), REQ_CAMERA)
             return
         }
+        Webcam.stop() // the scanner needs the camera
         @Suppress("DEPRECATION") // startActivityForResult: no AndroidX Activity Result API available
         startActivityForResult(Intent(this, ScanActivity::class.java), REQ_SCAN)
     }
