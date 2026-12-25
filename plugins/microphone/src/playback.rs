@@ -18,6 +18,11 @@ impl Playback {
         self.lock().push(samples);
     }
 
+    /// The phone did not record this many samples before those that are pushed next.
+    pub fn skipped(&self, count: usize) {
+        self.lock().skipped(count);
+    }
+
     /// Forgets everything: another phone comes, or none.
     pub fn clear(&self) {
         self.lock().clear();

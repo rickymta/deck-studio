@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 use deckstudio_plugin::{HostMessage, PluginMessage};
 use serde_json::{Value, json};
 
+use crate::MS;
 use crate::outputs::{Output, choose};
 use crate::phone::{self, FromPhone};
 use crate::playback::Playback;
@@ -38,6 +39,8 @@ struct Sender {
     /// It said what it sends, and this version can play that.
     ready: bool,
     heard: Option<Instant>,
+    /// When the next sound should have been recorded, in µs by the clock of the phone.
+    next: Option<u64>,
 }
 
 pub struct App {
@@ -213,6 +216,7 @@ impl App {
             device_id,
             name,
             ready: false,
+            next: None,
             heard: None,
         };
         self.sender = Some((stream, sender));
@@ -248,8 +252,12 @@ impl App {
                 self.stop(now);
                 self.phone_error = Some(UNKNOWN_FORMAT);
             }
-            Some(FromPhone::Sound(mut samples)) if sender.ready => {
+            Some(FromPhone::Sound { at, mut samples }) if sender.ready => {
                 sender.heard = Some(now);
+                let skipped = sender.next.map_or(0, |next| at.saturating_sub(next));
+                self.playback
+                    .skipped(skipped.min(1_000_000) as usize * MS / 1000);
+                sender.next = Some(at.saturating_add((samples.len() * 1000 / MS) as u64));
                 self.voice.process(&mut samples);
                 self.playback.push(&samples);
             }

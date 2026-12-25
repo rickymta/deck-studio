@@ -16,10 +16,12 @@ const MAX_JSON: usize = 4096;
 #[derive(Debug, PartialEq)]
 pub enum FromPhone {
     /// Whether this version can play what follows.
-    Format {
-        known: bool,
+    Format { known: bool },
+    Sound {
+        /// When the phone recorded the first sample, in µs by its own clock.
+        at: u64,
+        samples: Vec<f32>,
     },
-    Sound(Vec<f32>),
 }
 
 /// `None` for anything a phone should not send.
@@ -45,12 +47,16 @@ pub fn parse(bytes: &[u8]) -> Option<FromPhone> {
             Some(FromPhone::Format { known })
         }
         SOUND => {
-            let (samples, rest) = bytes.get(SOUND_HEADER..)?.as_chunks::<2>();
+            let (header, samples) = bytes.split_at_checked(SOUND_HEADER)?;
+            let (samples, rest) = samples.as_chunks::<2>();
             if !rest.is_empty() || samples.is_empty() || samples.len() > MAX_SAMPLES {
                 return None;
             }
             let sample = |s: &[u8; 2]| f32::from(i16::from_le_bytes(*s)) / 32768.0;
-            Some(FromPhone::Sound(samples.iter().map(sample).collect()))
+            Some(FromPhone::Sound {
+                at: u64::from_be_bytes(header[1..].try_into().ok()?),
+                samples: samples.iter().map(sample).collect(),
+            })
         }
         _ => None,
     }
@@ -102,7 +108,10 @@ mod tests {
         };
         assert_eq!(
             sound(&[0, 0x80, 0, 0x40, 0xff, 0xff]),
-            Some(FromPhone::Sound(vec![-1.0, 0.5, -1.0 / 32768.0]))
+            Some(FromPhone::Sound {
+                at: 1,
+                samples: vec![-1.0, 0.5, -1.0 / 32768.0]
+            })
         );
         assert_eq!(sound(&[]), None);
         assert_eq!(sound(&[1, 2, 3]), None);

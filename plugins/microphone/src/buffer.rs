@@ -85,6 +85,14 @@ impl Buffer {
         self.target + count.min(EXCESS)
     }
 
+    /// The phone did not record for this long: what comes next is not late for that. To be called
+    /// before it is pushed.
+    pub fn skipped(&mut self, count: usize) {
+        if let Some(dry) = &mut self.dry {
+            *dry = dry.saturating_sub(count);
+        }
+    }
+
     pub fn push(&mut self, samples: &[f32]) {
         if let Some(late) = self.dry.take()
             && late <= OUTAGE
@@ -247,6 +255,16 @@ mod tests {
         take(&mut buffer, 40 * MS + OUTAGE + 1);
         buffer.push(&[1.0; 10 * MS]);
         assert_eq!(buffer.target(), START);
+    }
+
+    #[test]
+    fn what_was_never_recorded_is_not_late() {
+        let mut buffer = Buffer::default();
+        buffer.push(&[1.0; 40 * MS]);
+        take(&mut buffer, 300 * MS);
+        buffer.skipped(250 * MS);
+        buffer.push(&[1.0; 10 * MS]);
+        assert_eq!(buffer.target(), START + 10 * MS);
     }
 
     #[test]
