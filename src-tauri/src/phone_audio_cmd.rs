@@ -9,6 +9,7 @@ use serde::Serialize;
 use tauri::State;
 
 use crate::Agent;
+use crate::browsers::{self, Browser, BrowserView};
 use crate::pairing_cmd::{lan_urls, qr_svg, running};
 
 #[derive(Clone, PartialEq, Eq, Serialize)]
@@ -189,10 +190,19 @@ fn tab_url(port: u16, key: &str) -> String {
     format!("http://127.0.0.1:{port}{TAB_PATH}#k={key}")
 }
 
-/// Opens the page where the user picks a tab in the default browser.
+/// The browsers on this computer that the page for picking a tab can open in.
 #[tauri::command]
-pub fn open_tab_page(agent: State<'_, Agent>) -> Result<(), String> {
+pub fn tab_browsers() -> Vec<BrowserView> {
+    browsers::installed()
+}
+
+/// Opens the page where the user picks a tab, in `browser` or else the default one.
+#[tauri::command]
+pub fn open_tab_page(agent: State<'_, Agent>, browser: Option<Browser>) -> Result<(), String> {
     let url = tab_url(agent.port, hub(&agent)?.tab_key());
+    if let Some(browser) = browser {
+        return browsers::open(&SystemLauncher, browser, &url);
+    }
     // Not the launcher's own text: it repeats the address with its secret.
     SystemLauncher
         .open_url(&url)

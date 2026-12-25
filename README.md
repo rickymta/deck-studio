@@ -251,8 +251,8 @@ notification, to end it. Several phones can listen at once; the sound is encrypt
 The **Phone audio** section shows who is listening, with a volume for each phone and a **Stop** button. While a phone plays,
 a round button floats above every page of it: tap to pause, tap again to go on, drag it to any edge. It fades after a moment. The section offers:
 
-- **Send one browser tab** — opens a page in your browser where you choose a tab (Chrome or Edge). Phones then play only
-  that tab until you stop it or close the page.
+- **Send one browser tab** — opens a page in Chrome or Edge (you pick which) where you choose a tab. Phones then play only
+  that tab until you stop it or close the page. Safari and Firefox cannot share the sound of a tab.
 - **Listen in a browser** — off by default. A link and a QR code let any device on the network listen without the app.
   Anyone with the link can listen and this sound is **not encrypted**, so use it on your home network only. **New link**
   makes the old one useless.

@@ -8,7 +8,7 @@ import type { AlertSettings, PlaceView, SavedPlace, Todo, WeatherMessage } from 
 import type { ButtonDef, DeckConfig, Preset } from './deck'
 import type { AudioStatus, ObsLists, ObsSettings, ObsStatus } from './obsApi'
 import type { DeviceView } from './pairing'
-import type { PhoneAudio } from './phoneAudio'
+import type { PhoneAudio, TabBrowser } from './phoneAudio'
 import type { ServerInfo } from './serverInfo'
 
 export const isTauri = typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window
@@ -757,6 +757,10 @@ export function createDemo(emit: Emit): (cmd: string, args?: unknown) => unknown
       return null
     },
     new_browser_link: () => null,
+    tab_browsers: (): TabBrowser[] => [
+      { id: 'chrome', sharesTabSound: true },
+      { id: 'edge', sharesTabSound: true },
+    ],
     open_tab_page: unavailable,
     stop_tab: () => {
       phoneAudio.tabShared = false

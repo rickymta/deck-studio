@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { listenerName, sourceText, type PhoneAudio } from './phoneAudio'
+import { browsersNote, listenerName, sourceText, type PhoneAudio } from './phoneAudio'
 
 const audio: PhoneAudio = {
   supported: true,
@@ -16,6 +16,14 @@ describe('phoneAudio', () => {
     expect(listenerName(phone)).toBe('Pixel')
     expect(listenerName({ kind: 'browser', id: 2, ip: '192.168.1.5' })).toBe(
       'Browser at 192.168.1.5',
+    )
+  })
+
+  it('says which browsers cannot send a tab', () => {
+    const chrome = { id: 'chrome', sharesTabSound: true } as const
+    expect(browsersNote([chrome])).toBeNull()
+    expect(browsersNote([chrome, { id: 'firefox', sharesTabSound: false }])).toBe(
+      'Firefox cannot share the sound of a tab yet.',
     )
   })
 

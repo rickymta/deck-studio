@@ -1,11 +1,14 @@
 import { invoke } from '@tauri-apps/api/core'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import {
+  BROWSER_NAME,
+  browsersNote,
   listenerName,
   sourceText,
   type IdlePhone,
   type Listener,
   type PhoneAudio,
+  type TabBrowser,
 } from '../../lib/phoneAudio'
 import Alert from '../Alert'
 import Button from '../ui/Button'
@@ -20,6 +23,7 @@ export default function PhoneAudioSection({ active }: { active: boolean }) {
   const [audio, setAudio] = useState<PhoneAudio | null>(null)
   const [failure, setFailure] = useState<string | null>(null)
   const [pollFailure, setPollFailure] = useState<string | null>(null)
+  const [browsers, setBrowsers] = useState<TabBrowser[]>([])
   const mounted = useRef(true)
 
   const refresh = useCallback(
@@ -46,6 +50,10 @@ export default function PhoneAudioSection({ active }: { active: boolean }) {
   useEffect(() => {
     if (!active) return
     void refresh()
+    // Without the list the default browser is offered.
+    invoke<TabBrowser[]>('tab_browsers')
+      .then((found) => mounted.current && setBrowsers(found))
+      .catch(() => {})
     const timer = setInterval(() => void refresh(), POLL_MS)
     return () => clearInterval(timer)
   }, [active, refresh])
@@ -106,7 +114,7 @@ export default function PhoneAudioSection({ active }: { active: boolean }) {
 
           <Card
             title="Send one browser tab"
-            description="Phones play only the tab you choose, not the rest of the computer. Works with Chrome and Edge."
+            description="Phones play only the tab you choose, not the rest of the computer. Pick the browser the tab is in."
           >
             <div className="flex flex-wrap items-center gap-3">
               {audio.tabShared ? (
@@ -120,13 +128,30 @@ export default function PhoneAudioSection({ active }: { active: boolean }) {
                   )}
                 </>
               ) : (
-                <Button
-                  variant="primary"
-                  disabled={!audio.supported}
-                  onClick={() => void run(invoke('open_tab_page'))}
-                >
-                  Choose a tab in the browser
-                </Button>
+                <>
+                  {browsers.map((b) => (
+                    <Button
+                      key={b.id}
+                      variant={b.sharesTabSound ? 'primary' : undefined}
+                      disabled={!audio.supported || !b.sharesTabSound}
+                      onClick={() => void run(invoke('open_tab_page', { browser: b.id }))}
+                    >
+                      Open in {BROWSER_NAME[b.id]}
+                    </Button>
+                  ))}
+                  {!browsers.some((b) => b.sharesTabSound) && (
+                    <Button
+                      variant="primary"
+                      disabled={!audio.supported}
+                      onClick={() => void run(invoke('open_tab_page', { browser: null }))}
+                    >
+                      Open in the default browser
+                    </Button>
+                  )}
+                  {browsersNote(browsers) && (
+                    <span className="text-sm text-muted">{browsersNote(browsers)}</span>
+                  )}
+                </>
               )}
             </div>
           </Card>

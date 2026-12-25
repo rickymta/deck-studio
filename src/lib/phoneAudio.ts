@@ -22,6 +22,30 @@ export interface PhoneAudio {
   tabShared: boolean
 }
 
+export type BrowserId = 'chrome' | 'edge' | 'chromium' | 'safari' | 'firefox'
+
+/** A browser on this computer; mirrors src-tauri/src/browsers.rs. */
+export interface TabBrowser {
+  id: BrowserId
+  /** Whether a page in it can get at the sound of a tab. */
+  sharesTabSound: boolean
+}
+
+export const BROWSER_NAME: Record<BrowserId, string> = {
+  chrome: 'Chrome',
+  edge: 'Edge',
+  chromium: 'Chromium',
+  safari: 'Safari',
+  firefox: 'Firefox',
+}
+
+/** Why some of the browsers cannot be used; null when all can. */
+export function browsersNote(browsers: TabBrowser[]): string | null {
+  const names = browsers.filter((b) => !b.sharesTabSound).map((b) => BROWSER_NAME[b.id])
+  if (names.length === 0) return null
+  return `${names.join(' and ')} cannot share the sound of a tab yet.`
+}
+
 export function listenerName(l: Listener): string {
   return l.kind === 'phone' ? l.name : `Browser at ${l.ip}`
 }

@@ -36,6 +36,7 @@ use tauri::{Emitter, LogicalSize, Manager, State};
 use tokio::sync::broadcast::error::RecvError;
 
 mod alerts_task;
+mod browsers;
 mod config_dir;
 mod dashboard_cmd;
 mod deck_cmd;
@@ -636,6 +637,7 @@ pub fn run() {
             phone_audio_cmd::disconnect_listener,
             phone_audio_cmd::set_browser_listening,
             phone_audio_cmd::new_browser_link,
+            phone_audio_cmd::tab_browsers,
             phone_audio_cmd::open_tab_page,
             phone_audio_cmd::stop_tab,
             dashboard_cmd::search_places,
