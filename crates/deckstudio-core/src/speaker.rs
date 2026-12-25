@@ -224,6 +224,14 @@ impl SpeakerHub {
             .collect()
     }
 
+    /// Whether anyone hears what is sent right now.
+    pub fn anyone_listening(&self) -> bool {
+        lock(&self.inner)
+            .listeners
+            .values()
+            .any(|e| !e.cancel.is_cancelled())
+    }
+
     /// The user sends this listener away; false when it is already gone.
     pub fn disconnect(&self, id: u64) -> bool {
         let mut inner = lock(&self.inner);

@@ -631,6 +631,7 @@ pub fn run() {
             pairing_cmd::list_devices,
             pairing_cmd::revoke_device,
             phone_audio_cmd::phone_audio,
+            phone_audio_cmd::play_on_phone,
             phone_audio_cmd::set_speaker_volume,
             phone_audio_cmd::disconnect_listener,
             phone_audio_cmd::set_browser_listening,

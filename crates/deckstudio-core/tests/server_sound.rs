@@ -418,7 +418,8 @@ impl Harness {
     /// A page that is allowed to send its tab.
     async fn sending_tab(&self) -> Ws {
         let mut ws = self.tab(self.hub.tab_key()).await;
-        assert_eq!(frame(&mut ws).await.into_text().unwrap().as_str(), "{}");
+        let status = frame(&mut ws).await.into_text().unwrap();
+        assert!(status.starts_with(r#"{"listening":"#));
         ws
     }
 }
@@ -437,6 +438,37 @@ async fn a_phone_hears_the_chosen_tab_until_it_is_closed() {
     }
     h.source.play_frame(5);
     assert_eq!(plain(&mut a).await, sound_message(5));
+}
+
+#[tokio::test]
+async fn a_tab_is_told_whether_anyone_hears_it() {
+    let h = start().await;
+    let mut tab = h.tab(h.hub.tab_key()).await;
+    let status = frame(&mut tab).await.into_text().unwrap();
+    assert_eq!(status.as_str(), r#"{"listening":false}"#);
+    let _phone = h.speaker(&h.pair("a").await).await;
+    tab.send(Message::binary(sound(1))).await.unwrap();
+    let status = frame(&mut tab).await.into_text().unwrap();
+    assert_eq!(status.as_str(), r#"{"listening":true}"#);
+}
+
+#[tokio::test]
+async fn the_computer_asks_a_connected_phone_to_turn_its_speaker_on() {
+    let h = start().await;
+    let phone = h.pair("a").await;
+    assert!(!h.state.start_speaker("a"), "not connected yet");
+    // Sent away a moment ago: that no longer counts.
+    let kind = ListenerKind::Phone {
+        device_id: "a".into(),
+    };
+    let away = h.hub.join(kind).unwrap();
+    h.hub.disconnect(away.id());
+    drop(away);
+
+    let mut deck = phone.connect_and_login(&h.url("/ws")).await;
+    assert!(h.state.start_speaker("a"));
+    while deck.recv().await != (ServerMessage::SpeakerStart {}) {}
+    h.speaker(&phone).await;
 }
 
 #[tokio::test]

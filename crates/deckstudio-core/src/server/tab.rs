@@ -75,11 +75,21 @@ async fn receive(mut ws: WebSocket, state: AgentState, hub: Arc<SpeakerHub>) {
         return close(&mut ws, CLOSE_BAD_KEY).await;
     }
     let mut feed = hub.share_tab();
-    if ws.send(Message::text("{}")).await.is_err() {
-        return;
-    }
     let mut samples = Vec::new();
-    while let Some(Ok(message)) = ws.recv().await {
+    let mut told = None;
+    loop {
+        // The page says when nobody hears it. It sends all the time, so this is seen soon.
+        let listening = hub.anyone_listening();
+        if told != Some(listening) {
+            told = Some(listening);
+            let status = format!(r#"{{"listening":{listening}}}"#);
+            if ws.send(Message::text(status)).await.is_err() {
+                return;
+            }
+        }
+        let Some(Ok(message)) = ws.recv().await else {
+            return;
+        };
         let Message::Binary(bytes) = message else {
             continue;
         };

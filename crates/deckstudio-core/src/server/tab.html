@@ -189,9 +189,13 @@
         ws = socket
         let ready = false
         socket.onopen = () => socket.send(JSON.stringify({ k: key }))
-        socket.onmessage = () => {
+        socket.onmessage = (e) => {
           ready = true
-          say('Sending this tab to the phone.')
+          say(
+            JSON.parse(e.data).listening
+              ? 'Sending this tab to the phone.'
+              : 'No phone is playing yet. In DeckStudio, open Phone audio and click “Play on phone”.',
+          )
         }
         socket.onclose = (e) => {
           if (ws === socket) stop(FINAL[e.code] ?? 'Connection to DeckStudio lost.')

@@ -83,6 +83,7 @@ pub(crate) struct Mailbox {
     weather: AtomicBool,
     media: AtomicBool,
     media_failed: AtomicBool,
+    speaker_start: AtomicBool,
     notify: Notify,
 }
 
@@ -130,6 +131,11 @@ impl Mailbox {
         self.notify.notify_one();
     }
 
+    pub(crate) fn post_speaker_start(&self) {
+        self.speaker_start.store(true, Ordering::SeqCst);
+        self.notify.notify_one();
+    }
+
     pub(crate) fn post_weather(&self) {
         self.weather.store(true, Ordering::SeqCst);
         self.notify.notify_one();
@@ -149,6 +155,10 @@ impl Mailbox {
 
     pub(crate) fn take_media_failed(&self) -> bool {
         self.media_failed.swap(false, Ordering::SeqCst)
+    }
+
+    pub(crate) fn take_speaker_start(&self) -> bool {
+        self.speaker_start.swap(false, Ordering::SeqCst)
     }
 
     pub(crate) fn take_weather(&self) -> bool {

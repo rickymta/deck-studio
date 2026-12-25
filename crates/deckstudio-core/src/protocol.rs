@@ -167,6 +167,8 @@ pub enum ServerMessage {
         channels: u16,
         frame_ms: u32,
     },
+    /// The user wants this phone to turn its speaker on (open `/audio`).
+    SpeakerStart {},
     /// `/audio` only: the user disconnected this speaker on the computer; do not come back.
     SpeakerStop {},
     Error {

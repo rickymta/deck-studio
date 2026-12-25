@@ -90,6 +90,7 @@ class DeckConnectionTest {
         override fun onAgenda(m: Agenda) { events.add("agenda:${m.todos.size}") }
         override fun onState(m: io.github.rickymta.deckstudio.protocol.State) { events.add("state:${m.buttons.size}") }
         override fun onSpeaker(m: SpeakerFormat) { events.add("speaker:${m.sampleRate}:${m.channels}:${m.frameMs}") }
+        override fun onSpeakerStart() { events.add("speakerStart") }
         override fun onSpeakerStop() { events.add("speakerStop") }
         override fun onAudio(message: ByteArray) { events.add("audio:${message.toList()}") }
         override fun onIcon(m: io.github.rickymta.deckstudio.protocol.Icon) { events.add("icon:${m.hash}:${m.png}") }
@@ -460,12 +461,14 @@ class DeckConnectionTest {
     @Test fun soundAndItsMessagesReachTheListener() {
         afterAuth = { ws ->
             ws.send(sealS2c(Protocol.encodeServer(Welcome("PC", "0.2.0", agentId))))
+            ws.send(sealS2c("""{"type":"speakerStart"}"""))
             ws.send(sealS2c("""{"type":"speaker","sampleRate":48000,"channels":2,"frameMs":10}"""))
             ws.send(s2c!!.seal(byteArrayOf(1, 5, 0, -5, -1)).toByteString())
             ws.send(sealS2c("""{"type":"speakerStop"}"""))
         }
         startPaired()
         assertEquals("welcome:PC", nextEvent())
+        assertEquals("speakerStart", nextEvent())
         assertEquals("speaker:48000:2:10", nextEvent())
         assertEquals("audio:[1, 5, 0, -5, -1]", nextEvent())
         assertEquals("speakerStop", nextEvent())

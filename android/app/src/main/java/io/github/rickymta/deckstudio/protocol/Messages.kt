@@ -367,6 +367,11 @@ data class Media(
 @SerialName("speaker")
 data class SpeakerFormat(val sampleRate: Int, val channels: Int, val frameMs: Int) : ServerMessage
 
+/** The user turned this phone's speaker on from the computer. */
+@Serializable
+@SerialName("speakerStart")
+data object SpeakerStart : ServerMessage
+
 /** `/audio` only: the user disconnected this phone on the computer; it must not come back by itself. */
 @Serializable
 @SerialName("speakerStop")

@@ -694,6 +694,7 @@ export function createDemo(emit: Emit): (cmd: string, args?: unknown) => unknown
       { kind: 'phone', id: 1, deviceId: 'demo-phone-1', name: devices[0].name, volume: 80 },
       { kind: 'browser', id: 2, ip: '192.168.1.31' },
     ],
+    idlePhones: [],
     browser: null,
     tabShared: false,
   }
@@ -736,11 +737,20 @@ export function createDemo(emit: Emit): (cmd: string, args?: unknown) => unknown
       }
       return null
     },
+    play_on_phone: ({ deviceId }: { deviceId: string }) => {
+      const phone = phoneAudio.idlePhones.find((p) => p.deviceId === deviceId)
+      if (!phone) throw new Error('This phone is not connected.')
+      phoneAudio.idlePhones = phoneAudio.idlePhones.filter((p) => p !== phone)
+      phoneAudio.listeners.push({ kind: 'phone', id: 1, volume: 80, ...phone })
+      return null
+    },
     disconnect_listener: ({ id }: { id: number }) => {
-      const left = phoneAudio.listeners.filter((l) => l.id !== id)
-      const known = left.length < phoneAudio.listeners.length
-      phoneAudio.listeners = left
-      return known
+      const gone = phoneAudio.listeners.find((l) => l.id === id)
+      phoneAudio.listeners = phoneAudio.listeners.filter((l) => l !== gone)
+      if (gone?.kind === 'phone') {
+        phoneAudio.idlePhones.push({ deviceId: gone.deviceId, name: gone.name })
+      }
+      return gone !== undefined
     },
     set_browser_listening: ({ on }: { on: boolean }) => {
       phoneAudio.browser = on ? DEMO_LINK : null

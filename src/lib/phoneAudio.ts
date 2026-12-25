@@ -4,11 +4,18 @@ export type Listener =
   | { kind: 'phone'; id: number; deviceId: string; name: string; volume: number }
   | { kind: 'browser'; id: number; ip: string }
 
+export interface IdlePhone {
+  deviceId: string
+  name: string
+}
+
 export interface PhoneAudio {
   supported: boolean
   /** Why the sound cannot be captured right now, if so. */
   error: string | null
   listeners: Listener[]
+  /** Connected phones that do not play yet. */
+  idlePhones: IdlePhone[]
   /** Links to listen in a browser; null while that is off. */
   browser: { urls: string[]; qrSvg: string | null } | null
   /** Phones play one browser tab instead of the whole computer. */

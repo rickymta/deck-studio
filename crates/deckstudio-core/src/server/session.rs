@@ -175,6 +175,9 @@ pub(super) async fn session_loop<I, O>(
                 if mailbox.take_media_failed() {
                     out.push(error(ErrorCode::BadMessage, MEDIA_FAILED_TEXT));
                 }
+                if mailbox.take_speaker_start() {
+                    out.push(ServerMessage::SpeakerStart {});
+                }
                 if mailbox.take_media() {
                     out.extend(media_message(state));
                 }

@@ -31,6 +31,7 @@ import io.github.rickymta.deckstudio.protocol.Screen
 import io.github.rickymta.deckstudio.protocol.SetLevel
 import io.github.rickymta.deckstudio.protocol.Slides
 import io.github.rickymta.deckstudio.protocol.SpeakerFormat
+import io.github.rickymta.deckstudio.protocol.SpeakerStart
 import io.github.rickymta.deckstudio.protocol.SpeakerStop
 import io.github.rickymta.deckstudio.protocol.State
 import io.github.rickymta.deckstudio.protocol.Stats
@@ -100,6 +101,7 @@ class DeckConnection(
         fun onPanel(m: Panel) {}
         fun onProcs(m: Procs) {}
         fun onMedia(m: Media) {}
+        fun onSpeakerStart() {}
 
         // `/audio` only.
         fun onSpeaker(m: SpeakerFormat) {}
@@ -297,6 +299,7 @@ class DeckConnection(
                 is Panel -> listener.onPanel(msg)
                 is Procs -> listener.onProcs(msg)
                 is Media -> listener.onMedia(msg)
+                is SpeakerStart -> listener.onSpeakerStart()
                 is SpeakerFormat -> listener.onSpeaker(msg)
                 is SpeakerStop -> listener.onSpeakerStop()
                 else -> Unit

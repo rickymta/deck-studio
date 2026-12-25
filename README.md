@@ -244,8 +244,8 @@ System, Deck and Planner pages. The messages are described in [protocol/PROTOCOL
 
 ## Phone as a speaker
 
-Windows only for now. Add the **Speaker** widget to a page (**Pages**, group Media), then tap it on the phone: the phone
-plays what the computer plays, also with the screen off or another app in front. Tap again, or press Stop in the
+Windows only for now. In **Phone audio**, click **Play on phone** next to a connected phone. Or add the **Speaker** widget to
+a page (**Pages**, group Media) and tap it on the phone. The phone plays what the computer plays, also with the screen off or another app in front. Tap again, or press Stop in the
 notification, to end it. Several phones can listen at once; the sound is encrypted like everything else the app sends.
 
 The **Phone audio** section shows who is listening, with a volume for each phone and a Disconnect button, and offers:

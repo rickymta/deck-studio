@@ -3,6 +3,7 @@ package io.github.rickymta.deckstudio.speaker
 import android.content.Context
 import android.content.Intent
 import android.os.Build
+import android.util.Log
 
 /** The speaker as the rest of the app sees it. Main thread only. */
 object Speaker {
@@ -21,14 +22,22 @@ object Speaker {
         return { listeners -= onChange }
     }
 
-    /** Call while the app is on screen: Android refuses the start otherwise. */
     fun toggle(context: Context) {
-        if (status.state != SpeakerState.OFF) return stop()
+        if (status.state == SpeakerState.OFF) start(context) else stop()
+    }
+
+    /** Nothing happens if it is on, or if Android (12+) refuses because the app is not on screen. */
+    fun start(context: Context) {
+        if (status.state != SpeakerState.OFF) return
         val intent = Intent(context, SpeakerService::class.java)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            context.startForegroundService(intent)
-        } else {
-            context.startService(intent)
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                context.startForegroundService(intent)
+            } else {
+                context.startService(intent)
+            }
+        } catch (e: IllegalStateException) {
+            Log.w("Speaker", "not allowed to start now", e)
         }
     }
 

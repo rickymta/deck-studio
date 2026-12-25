@@ -292,6 +292,22 @@ impl AgentState {
         ids
     }
 
+    /// Asks a connected phone to turn its speaker on; false when it is not connected. Whether it
+    /// did shows in [`SpeakerHub::listeners`].
+    pub fn start_speaker(&self, device_id: &str) -> bool {
+        if let Some(hub) = self.speaker() {
+            hub.told_to_stay_away(device_id); // no longer
+        }
+        let reg = self.registry();
+        let Some(sessions) = reg.by_device.get(device_id) else {
+            return false;
+        };
+        for session in sessions.values() {
+            session.mailbox.post_speaker_start();
+        }
+        !sessions.is_empty()
+    }
+
     pub fn subscribe(&self) -> broadcast::Receiver<AgentEvent> {
         self.events.subscribe()
     }

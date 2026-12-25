@@ -31,6 +31,14 @@ pub enum ListenerView {
     },
 }
 
+/// A connected phone that is not playing.
+#[derive(Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct IdlePhone {
+    pub device_id: String,
+    pub name: String,
+}
+
 /// Carries the secret of the listening link, so there is no `Debug`.
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -49,6 +57,8 @@ pub struct PhoneAudioView {
     /// Why the capture (or the settings file) does not work right now.
     pub error: Option<String>,
     pub listeners: Vec<ListenerView>,
+    /// Connected phones that do not listen yet.
+    pub idle_phones: Vec<IdlePhone>,
     /// `None` while listening in a browser is off.
     pub browser: Option<BrowserLink>,
     /// Phones hear one browser tab instead of the whole computer.
@@ -77,6 +87,26 @@ fn listener_view(
     }
 }
 
+fn idle_phones(
+    connected: Vec<String>,
+    listeners: &[ListenerView],
+    name: impl Fn(&str) -> Option<String>,
+) -> Vec<IdlePhone> {
+    let listens = |id: &str| {
+        listeners
+            .iter()
+            .any(|l| matches!(l, ListenerView::Phone { device_id, .. } if device_id == id))
+    };
+    connected
+        .into_iter()
+        .filter(|id| !listens(id))
+        .map(|device_id| IdlePhone {
+            name: name(&device_id).unwrap_or_else(|| "Phone".to_owned()),
+            device_id,
+        })
+        .collect()
+}
+
 fn browser_link(addrs: &[std::net::Ipv4Addr], port: u16, key: &str) -> Result<BrowserLink, String> {
     let urls = lan_urls(addrs, port, &format!("{LISTEN_PATH}#k={key}"));
     let qr_svg = urls.first().map(|url| qr_svg(url)).transpose()?;
@@ -96,17 +126,29 @@ pub fn phone_audio(agent: State<'_, Agent>) -> Result<PhoneAudioView, String> {
         .browser_key()
         .map(|key| browser_link(&crate::lan_ipv4_addresses(), agent.port, &key))
         .transpose()?;
+    let listeners: Vec<_> = hub
+        .listeners()
+        .into_iter()
+        .map(|l| listener_view(l, name, |id| hub.volume(id)))
+        .collect();
     Ok(PhoneAudioView {
         supported: hub.supported(),
         error: hub.last_error().or_else(|| agent.speaker_error.clone()),
-        listeners: hub
-            .listeners()
-            .into_iter()
-            .map(|l| listener_view(l, name, |id| hub.volume(id)))
-            .collect(),
+        idle_phones: idle_phones(state.connected_devices(), &listeners, name),
+        listeners,
         browser,
         tab_shared: hub.tab_shared(),
     })
+}
+
+/// Turns the speaker of a connected phone on; it shows up as a listener once it plays.
+#[tauri::command]
+pub fn play_on_phone(agent: State<'_, Agent>, device_id: String) -> Result<(), String> {
+    if running(&agent)?.start_speaker(&device_id) {
+        Ok(())
+    } else {
+        Err("This phone is not connected. Open DeckStudio on it.".to_owned())
+    }
 }
 
 #[tauri::command]
@@ -203,6 +245,22 @@ mod tests {
         assert_eq!(
             view(ListenerKind::Browser { ip }),
             json!({"kind":"browser","id":7,"ip":"192.168.1.5"})
+        );
+    }
+
+    #[test]
+    fn only_silent_phones_can_be_turned_on() {
+        let playing = ListenerView::Phone {
+            id: 1,
+            device_id: "a".to_owned(),
+            name: String::new(),
+            volume: 100,
+        };
+        let name = |id: &str| (id == "b").then(|| "Pixel".to_owned());
+        let idle = idle_phones(vec!["a".to_owned(), "b".to_owned()], &[playing], name);
+        assert_eq!(
+            serde_json::to_value(idle).unwrap(),
+            json!([{"deviceId":"b","name":"Pixel"}])
         );
     }
 }

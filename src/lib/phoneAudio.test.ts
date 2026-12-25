@@ -5,6 +5,7 @@ const audio: PhoneAudio = {
   supported: true,
   error: null,
   listeners: [],
+  idlePhones: [],
   browser: null,
   tabShared: false,
 }

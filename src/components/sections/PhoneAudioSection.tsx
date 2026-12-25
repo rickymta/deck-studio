@@ -1,12 +1,20 @@
 import { invoke } from '@tauri-apps/api/core'
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { listenerName, sourceText, type Listener, type PhoneAudio } from '../../lib/phoneAudio'
+import {
+  listenerName,
+  sourceText,
+  type IdlePhone,
+  type Listener,
+  type PhoneAudio,
+} from '../../lib/phoneAudio'
 import Alert from '../Alert'
 import Button from '../ui/Button'
 import Card from '../ui/Card'
 import Toggle from '../ui/Toggle'
 
 const POLL_MS = 1500
+/** A phone that has not started by then will not. */
+const START_MS = 8000
 
 export default function PhoneAudioSection({ active }: { active: boolean }) {
   const [audio, setAudio] = useState<PhoneAudio | null>(null)
@@ -62,14 +70,18 @@ export default function PhoneAudioSection({ active }: { active: boolean }) {
       {audio && (
         <>
           <Card
-            title="Listening now"
-            description="On the phone, tap the Speaker widget to hear this computer. Add the widget in Pages, under Media."
+            title="Phones"
+            description="Play the sound of this computer on a phone that has DeckStudio open. The Speaker widget on the phone does the same: add it in Pages, under Media."
           >
-            {audio.listeners.length === 0 ? (
-              <p className="text-sm text-muted">Nobody is listening.</p>
+            {audio.listeners.length === 0 && audio.idlePhones.length === 0 ? (
+              <p className="text-sm text-muted">
+                No phone is connected. Open DeckStudio on the phone.
+              </p>
             ) : (
               <>
-                <p className="text-sm text-muted">{sourceText(audio)}</p>
+                <p className="text-sm text-muted">
+                  {audio.listeners.length > 0 ? sourceText(audio) : 'No phone is playing.'}
+                </p>
                 <ul className="mt-2 divide-y divide-line">
                   {audio.listeners.map((l) => (
                     <ListenerRow
@@ -77,6 +89,14 @@ export default function PhoneAudioSection({ active }: { active: boolean }) {
                       listener={l}
                       onDisconnect={() => void run(invoke('disconnect_listener', { id: l.id }))}
                       onFailure={setFailure}
+                    />
+                  ))}
+                  {audio.idlePhones.map((p) => (
+                    <IdlePhoneRow
+                      key={p.deviceId}
+                      phone={p}
+                      disabled={!audio.supported}
+                      onPlay={() => run(invoke('play_on_phone', { deviceId: p.deviceId }))}
                     />
                   ))}
                 </ul>
@@ -93,6 +113,11 @@ export default function PhoneAudioSection({ active }: { active: boolean }) {
                 <>
                   <span className="text-sm">A tab is being sent.</span>
                   <Button onClick={() => void run(invoke('stop_tab'))}>Stop sending</Button>
+                  {audio.listeners.length === 0 && (
+                    <span className="text-sm text-warn">
+                      No phone is playing it yet. Click “Play on phone” above.
+                    </span>
+                  )}
                 </>
               ) : (
                 <Button
@@ -136,6 +161,47 @@ function ListenerRow({
       <Button onClick={onDisconnect} aria-label={`Disconnect ${listenerName(listener)}`}>
         Disconnect
       </Button>
+    </li>
+  )
+}
+
+function IdlePhoneRow({
+  phone,
+  disabled,
+  onPlay,
+}: {
+  phone: IdlePhone
+  disabled: boolean
+  onPlay: () => Promise<void>
+}) {
+  const [state, setState] = useState<'idle' | 'starting' | 'failed'>('idle')
+
+  // The row goes away once the phone plays.
+  useEffect(() => {
+    if (state !== 'starting') return
+    const timer = setTimeout(() => setState('failed'), START_MS)
+    return () => clearTimeout(timer)
+  }, [state])
+
+  return (
+    <li className="flex flex-wrap items-center gap-3 py-2">
+      <span className="min-w-0 flex-1 truncate">{phone.name}</span>
+      <Button
+        variant="primary"
+        disabled={disabled || state === 'starting'}
+        onClick={() => {
+          setState('starting')
+          void onPlay()
+        }}
+      >
+        {state === 'starting' ? 'Starting…' : 'Play on phone'}
+      </Button>
+      {state === 'failed' && (
+        <p className="w-full text-sm text-warn" role="status">
+          The phone did not start. Bring DeckStudio to the front on the phone and try again. If that
+          does not help, install the latest phone app (Devices → Get the phone app).
+        </p>
+      )}
     </li>
   )
 }

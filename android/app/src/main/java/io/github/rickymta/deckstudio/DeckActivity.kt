@@ -316,6 +316,12 @@ class DeckActivity : Activity() {
             }
         }
 
+        override fun onSpeakerStart() = runOnUiThread {
+            if (!current()) return@runOnUiThread
+            Speaker.start(this@DeckActivity)
+            if (!paused) Reminders.requestPermission(this@DeckActivity)
+        }
+
         override fun onAlerts(m: Alerts) = runOnUiThread {
             if (!current()) return@runOnUiThread
             alertsThisConnection = true

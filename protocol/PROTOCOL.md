@@ -60,6 +60,7 @@ Sizes:
 | agent → phone | `agenda` | `todos[]` (each `id`, `title`, `note`, `due`, optional `dueTime` `"HH:MM"` — only with `due`, `done`, `order`) | After `layout`; whenever the list changes |
 | agent → phone | `alerts` | `todoReminders`, `leadMinutes`, `dayTime` (`"HH:MM"`), `batteryAlerts`, `batteryFirst`, `batterySecond` | After `agenda`; whenever the settings change. Older phones ignore the unknown type |
 | agent → phone | `speaker` | `sampleRate`, `channels`, `frameMs` | `/audio` only, after `welcome`: the format of the sound frames that follow |
+| agent → phone | `speakerStart` | — | `/ws`: the user clicked "Play on phone"; open `/audio` unless it is open. Older phones ignore the unknown type |
 | agent → phone | `speakerStop` | — | `/audio` only: disconnected on the computer; do not reconnect |
 | agent → phone | `pong` | `t` | Reply to `ping` |
 | agent → phone | `error` | `code`, `message` | Request rejected (see error table) |
@@ -268,7 +269,8 @@ Close codes: `4401` wrong or replaced secret, `4429` more than 8 browsers, `4000
 
 `http://127.0.0.1:<port>/tab#k=<secret>` is a page for a browser **on the computer itself** (404 for any
 other peer); the secret is new every time the agent starts. The user picks a tab there. The page opens
-`/tab/ws`, sends `{"k":"<secret>"}`, waits for one text message, then sends binary PCM in the format above.
+`/tab/ws`, sends `{"k":"<secret>"}`, waits for the first text message, then sends binary PCM in the format above. The text is
+`{"listening":<bool>}`, sent again when it changes: whether anyone hears the tab.
 While it does, every listener hears that tab and not the rest of the computer.
 
 Close codes: `4401` wrong secret, `4409` another page took over, `4000` stopped by the user.
