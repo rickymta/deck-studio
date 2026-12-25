@@ -21,6 +21,8 @@ export interface WebcamSource {
   height: number
   /** Measured. */
   fps: number
+  /** The camera it uses; it can be switched on the phone. Null until the phone says it. */
+  facing: WebcamSettings['facing'] | null
 }
 
 export interface WebcamState {
@@ -61,6 +63,14 @@ export function resolutionOptions(settings: WebcamSettings): Option[] {
 export function frameRateOptions(settings: WebcamSettings): Option[] {
   const option = (fps: number) => ({ value: String(fps), label: `${fps} per second` })
   return withCurrent(FRAME_RATES.map(option), option(settings.fps))
+}
+
+/** The settings with the camera that the phone really uses. */
+export function shownSettings(
+  settings: WebcamSettings,
+  source: WebcamSource | null,
+): WebcamSettings {
+  return { ...settings, facing: source?.facing ?? settings.facing }
 }
 
 /** The settings with another resolution, and the bitrate that suits it. */

@@ -5,6 +5,7 @@ import {
   phones,
   receivedText,
   resolutionOptions,
+  shownSettings,
   withResolution,
   type WebcamSettings,
   type WebcamSource,
@@ -18,7 +19,14 @@ const settings: WebcamSettings = {
   facing: 'back',
   mirror: true,
 }
-const source: WebcamSource = { deviceId: 'b', name: 'Pixel', width: 1280, height: 720, fps: 29 }
+const source: WebcamSource = {
+  deviceId: 'b',
+  name: 'Pixel',
+  width: 1280,
+  height: 720,
+  fps: 29,
+  facing: 'back',
+}
 const device = (deviceId: string, name: string, connected: boolean): DeviceView => ({
   deviceId,
   name,
@@ -58,6 +66,15 @@ describe('webcam', () => {
     const odd = { ...settings, width: 960, height: 540, fps: 20 }
     expect(values(resolutionOptions(odd))).toContain('960x540')
     expect(values(frameRateOptions(odd))).toContain('20')
+  })
+
+  it('shows the camera that the phone uses', () => {
+    expect(shownSettings(settings, null)).toEqual(settings)
+    expect(shownSettings(settings, { ...source, facing: null })).toEqual(settings)
+    expect(shownSettings(settings, { ...source, facing: 'front' })).toEqual({
+      ...settings,
+      facing: 'front',
+    })
   })
 
   it('says what arrives', () => {

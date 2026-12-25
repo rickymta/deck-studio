@@ -6,6 +6,7 @@ import {
   receivedText,
   resolutionOptions,
   resolutionValue,
+  shownSettings,
   withResolution,
   type WebcamSettings,
   type WebcamState,
@@ -37,7 +38,7 @@ interface Props {
 
 export default function WebcamSection({ state, devices, call }: Props) {
   const [failure, setFailure] = useState<string | null>(null)
-  /** What the user chose: nothing else changes the settings while this page is there. */
+  /** What the user chose: only the camera can also be changed elsewhere, on the phone. */
   const [edit, setEdit] = useState<WebcamSettings | null>(null)
 
   const run = async (command: Promise<unknown>) => {
@@ -53,7 +54,7 @@ export default function WebcamSection({ state, devices, call }: Props) {
 
   if (!state) return <p className="text-sm text-muted">Starting the webcam…</p>
 
-  const settings = edit ?? state.settings
+  const settings = shownSettings(edit ?? state.settings, state.source)
   const change = (next: WebcamSettings) => {
     setEdit(next)
     void run(call('settings', next)).then((ok) => {

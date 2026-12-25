@@ -86,7 +86,7 @@ Plugin data on `/plugin/webcam`. The first byte is the kind; numbers are big-end
 |---|---|
 | phone → plugin | `0x00`, JSON `{"type":"format","codec":"h264","width","height","fps","rotation","facing"}` — before the first picture and after every change |
 | phone → plugin | `0x01`, `flags: u8` (bit 0: key frame), `pts: u64` µs, one H.264 access unit in Annex B. Every key frame starts with SPS and PPS |
-| plugin → phone | `0x00`, JSON `{"type":"settings","width","height","fps","bitrate","facing"}` — first message, and after every change; the phone uses the nearest it can |
+| plugin → phone | `0x00`, JSON `{"type":"settings","width","height","fps","bitrate","facing"}` — first message, and after every change; the phone uses the nearest it can. A `facing` equal to the one before does not undo a switch made on the phone |
 | plugin → phone | `0x00`, JSON `{"type":"keyframe"}` — send a key frame now |
 | plugin → phone | `0x00`, JSON `{"type":"stop"}` — stop the camera; do not reconnect |
 
@@ -104,4 +104,5 @@ Plugin data on `/plugin/webcam`. The first byte is the kind; numbers are big-end
 | `settings` | `{width, height, fps, bitrate, facing, mirror}` | saved; all fields required |
 
 `state`: `{camera: "ready" | "error", error: string | null, source: null | {deviceId, name, width, height,
-fps}, inUse: bool, settings}`. `fps` is measured. `inUse` says whether a program has the camera open.
+fps, facing}, inUse: bool, settings}`. `fps` is measured. `source.facing` is the camera that the phone uses,
+`null` until it says so; it can be switched on the phone, which leaves `settings` as they are. `inUse` says whether a program has the camera open.

@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 use crate::backlog::Backlog;
 use crate::phone::{self, Format, FromPhone};
 use crate::screen::Screen;
-use crate::settings::Settings;
+use crate::settings::{Facing, Settings};
 
 /// How often [`App::tick`] is to be called.
 pub const TICK: Duration = Duration::from_secs(1);
@@ -34,6 +34,8 @@ struct Sender {
     device_id: String,
     name: String,
     format: Option<Format>,
+    /// The camera it uses, which can be switched on the phone, or was just asked to use.
+    facing: Option<Facing>,
     /// Pictures since the last tick.
     pictures: u32,
     fps: u32,
@@ -100,6 +102,7 @@ impl App {
                         "width": format.map_or(0, |f| f.width),
                         "height": format.map_or(0, |f| f.height),
                         "fps": sender.fps,
+                        "facing": sender.facing,
                     })
                 }),
                 "inUse": self.in_use,
@@ -176,8 +179,24 @@ impl App {
                     mirror: before.mirror,
                     ..self.settings.clone()
                 } == before;
-                if !same_for_phone && let Some((stream, _)) = &self.sender {
-                    self.tell_phone(*stream, phone::settings(&self.settings));
+                let Some((stream, sender)) = &mut self.sender else {
+                    return Ok(());
+                };
+                let (stream, facing) = (*stream, self.settings.facing);
+                let used =
+                    (sender.facing.as_mut()).map_or(facing, |used| std::mem::replace(used, facing));
+                // The phone keeps the camera that was chosen on it until it is asked for
+                // another one than before: ask for the one it uses first.
+                let overrule = used != facing && before.facing == facing;
+                if overrule {
+                    let as_it_is = Settings {
+                        facing: used,
+                        ..before
+                    };
+                    self.tell_phone(stream, phone::settings(&as_it_is));
+                }
+                if overrule || !same_for_phone {
+                    self.tell_phone(stream, phone::settings(&self.settings));
                 }
                 Ok(())
             }
@@ -201,6 +220,7 @@ impl App {
             device_id,
             name,
             format: None,
+            facing: None,
             pictures: 0,
             fps: 0,
         };
@@ -226,6 +246,7 @@ impl App {
         match phone::parse(&bytes) {
             Some(FromPhone::Format(format)) => {
                 self.backlog.rotation(format.rotation);
+                sender.facing = Some(format.facing);
                 sender.format = Some(format);
             }
             Some(FromPhone::Picture { key }) if sender.format.is_some() => {
@@ -364,8 +385,12 @@ mod tests {
         }
 
         fn format(&mut self, stream: u32, rotation: u32) {
+            self.format_of(stream, rotation, "back");
+        }
+
+        fn format_of(&mut self, stream: u32, rotation: u32, facing: &str) {
             let format = json!({"type":"format","codec":"h264","width":640,"height":480,
-                "fps":30,"rotation":rotation,"facing":"back"});
+                "fps":30,"rotation":rotation,"facing":facing});
             let mut bytes = vec![0];
             bytes.extend(format.to_string().bytes());
             self.app.data(stream, bytes, self.now);
@@ -415,7 +440,8 @@ mod tests {
         t.open(1, "a");
         let (state, out) = t.out();
         assert_eq!(out, [to_phone(1, phone::settings(&Settings::default()))]);
-        let source = json!({"deviceId":"a","name":"Phone a","width":0,"height":0,"fps":0});
+        let source = json!({"deviceId":"a","name":"Phone a","width":0,"height":0,"fps":0,
+            "facing":null});
         assert_eq!(
             state.unwrap(),
             json!({"camera":"ready","error":null,"source":source,"inUse":false,
@@ -527,6 +553,63 @@ mod tests {
         settings.as_object_mut().unwrap().remove("width");
         assert!(t.call("settings", settings).is_some());
         assert_eq!(t.out(), (None, vec![]));
+    }
+
+    #[test]
+    fn shows_and_overrules_the_camera_chosen_on_the_phone() {
+        let mut t = test();
+        let back = Settings::default();
+        let front = Settings {
+            facing: Facing::Front,
+            ..back.clone()
+        };
+        let choose = |t: &mut Test, s: &Settings| {
+            assert_eq!(t.call("settings", serde_json::to_value(s).unwrap()), None);
+            let (state, out) = t.out();
+            (state.map(|s| s["source"]["facing"].clone()), out)
+        };
+        t.open(1, "a");
+        t.format(1, 0);
+        t.out();
+
+        // Switched on the phone: shown, and nobody is told anything.
+        t.format_of(1, 0, "front");
+        let (state, out) = t.out();
+        let state = state.unwrap();
+        assert_eq!(state["source"]["facing"], "front");
+        assert_eq!(state["settings"]["facing"], "back");
+        assert_eq!(out, []);
+
+        // The phone takes only another `facing` than the last one for a wish.
+        assert_eq!(
+            choose(&mut t, &back),
+            (
+                Some("back".into()),
+                vec![
+                    to_phone(1, phone::settings(&front)),
+                    to_phone(1, phone::settings(&back)),
+                ]
+            )
+        );
+        // On its way already.
+        assert_eq!(choose(&mut t, &back), (None, vec![]));
+        t.format(1, 0);
+        assert_eq!(t.out(), (None, vec![]));
+
+        // What the phone does already is no news to it, but is saved.
+        t.format_of(1, 0, "front");
+        t.out();
+        assert_eq!(
+            choose(&mut t, &front),
+            (
+                Some("front".into()),
+                vec![to_phone(1, phone::settings(&front))]
+            )
+        );
+        // A phone that has only this camera.
+        choose(&mut t, &back);
+        t.format_of(1, 0, "front");
+        assert_eq!(t.out().0.unwrap()["source"]["facing"], "front");
     }
 
     #[test]
