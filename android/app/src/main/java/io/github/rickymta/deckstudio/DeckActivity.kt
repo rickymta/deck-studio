@@ -46,6 +46,7 @@ import io.github.rickymta.deckstudio.pairing.AgentStore
 import io.github.rickymta.deckstudio.pairing.AgentSession
 import io.github.rickymta.deckstudio.pairing.PairingUri
 import io.github.rickymta.deckstudio.pairing.PrefsAgentStore
+import io.github.rickymta.deckstudio.plugins.RunningPlugins
 import io.github.rickymta.deckstudio.protocol.Agenda
 import io.github.rickymta.deckstudio.protocol.Alerts
 import io.github.rickymta.deckstudio.protocol.Icon
@@ -53,6 +54,7 @@ import io.github.rickymta.deckstudio.protocol.Layout
 import io.github.rickymta.deckstudio.protocol.Media
 import io.github.rickymta.deckstudio.protocol.Panel
 import io.github.rickymta.deckstudio.protocol.PanelPage
+import io.github.rickymta.deckstudio.protocol.Plugins
 import io.github.rickymta.deckstudio.protocol.Procs
 import io.github.rickymta.deckstudio.protocol.Screen
 import io.github.rickymta.deckstudio.protocol.State
@@ -139,6 +141,10 @@ class DeckActivity : Activity() {
 
     /** An `alerts` message arrived on the current connection. */
     private var alertsThisConnection = false
+
+    /** What runs on the computer; kept over a lost connection until the next one tells. */
+    private var plugins = RunningPlugins()
+    private val noPlugins = Runnable { showPlugins(RunningPlugins()) }
     private val askWithDefaults = Runnable {
         if (!destroyed) Reminders.maybeRequestPermission(this, Alerts())
     }
@@ -326,6 +332,12 @@ class DeckActivity : Activity() {
             if (!paused) Reminders.requestPermission(this@DeckActivity)
         }
 
+        override fun onPlugins(m: Plugins) = runOnUiThread {
+            if (!current()) return@runOnUiThread
+            handler.removeCallbacks(noPlugins)
+            showPlugins(RunningPlugins(m.ids.toSet()))
+        }
+
         override fun onAlerts(m: Alerts) = runOnUiThread {
             if (!current()) return@runOnUiThread
             alertsThisConnection = true
@@ -497,6 +509,15 @@ class DeckActivity : Activity() {
         syncSubscription()
     }
 
+    /** Hides what belongs to a plugin that does not run on the computer. */
+    private fun showPlugins(next: RunningPlugins) {
+        if (next == plugins) return
+        plugins = next
+        data.speakerAvailable = next.phoneAudio
+        data.changed(PanelData.Kind.SPEAKER)
+        bubble.available = next.phoneAudio
+    }
+
     private fun showWeather(m: Weather?) {
         data.weather = m
         data.changed(PanelData.Kind.WEATHER)
@@ -582,6 +603,8 @@ class DeckActivity : Activity() {
         data.changed(PanelData.Kind.STATUS)
         batteryMonitor.onWelcomed()
         alertsThisConnection = false
+        handler.removeCallbacks(noPlugins)
+        handler.postDelayed(noPlugins, PLUGINS_WAIT_MS) // it may be too old to tell
         icons.activate() // the encrypted session is up: icon requests may go out
         subscribed = Subscriptions.NONE // a fresh session starts unsubscribed
         deckPage = "" // and on the home page
@@ -718,6 +741,7 @@ class DeckActivity : Activity() {
         private const val OVERLAY_BG = 0xE607080C.toInt() // DashTheme.BG at 90 %
         private const val PING_MS = 2000L
         private const val ALERTS_WAIT_MS = 2000L
+        private const val PLUGINS_WAIT_MS = 2000L
         private const val ICON_CAP_PX = 256
         private const val UI_PREFS = "deckstudio_ui"
         private const val KEY_SLIDE = "slide"
