@@ -54,7 +54,7 @@ class MicrophoneStream(
 
     /** Until [close], a change of [noiseSuppression] (both null) or a problem. */
     private fun record(suppress: Boolean): MicrophoneProblem? {
-        val record = open(suppress)
+        val record = open()
         val effects = ArrayList<AudioEffect>()
         try {
             this.record = record
@@ -105,23 +105,18 @@ class MicrophoneStream(
     }
 
     /**
-     * The source for calls is the one that phones clean of echo and noise; without noise suppression
-     * the plain one, which leaves the sound as it is.
+     * The plain source, with noise suppression too. The one for calls (VOICE_COMMUNICATION) took 20 dB off
+     * the voice but only 12 off the room on a ROG Phone II, and left the echo of its own speaker in.
      */
-    private fun open(suppress: Boolean): AudioRecord =
-        (if (suppress) open(MediaRecorder.AudioSource.VOICE_COMMUNICATION) else null)
-            ?: open(MediaRecorder.AudioSource.MIC)
-            ?: throw IllegalStateException("AudioRecord not initialized")
-
     @SuppressLint("MissingPermission") // MicrophoneService does not start without it
-    private fun open(source: Int): AudioRecord? {
+    private fun open(): AudioRecord {
         val channel = AudioFormat.CHANNEL_IN_MONO
         val encoding = AudioFormat.ENCODING_PCM_16BIT
         val bytes = maxOf(AudioRecord.getMinBufferSize(SAMPLE_RATE, channel, encoding), BUFFER_MS / FRAME_MS * FRAME_BYTES)
-        val record = AudioRecord(source, SAMPLE_RATE, channel, encoding, bytes)
+        val record = AudioRecord(MediaRecorder.AudioSource.MIC, SAMPLE_RATE, channel, encoding, bytes)
         if (record.state == AudioRecord.STATE_INITIALIZED) return record
         record.release()
-        return null
+        throw IllegalStateException("AudioRecord not initialized")
     }
 
     /** What this phone has: the computer's sound may come out of its speaker right next to the microphone. */
