@@ -27,6 +27,14 @@ data class SpeakerStatus(val state: SpeakerState, val problem: SpeakerProblem? =
             SpeakerState.RECONNECTING -> "Reconnecting…"
         }
 
+    /** What a tap on the bubble does, for screen readers. */
+    val button: String
+        get() = when (state) {
+            SpeakerState.ON -> "Pause sound"
+            SpeakerState.OFF -> "Play sound"
+            else -> "Stop connecting"
+        }
+
     companion object {
         val OFF = SpeakerStatus(SpeakerState.OFF)
     }

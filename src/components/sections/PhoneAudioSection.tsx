@@ -87,7 +87,7 @@ export default function PhoneAudioSection({ active }: { active: boolean }) {
                     <ListenerRow
                       key={l.id}
                       listener={l}
-                      onDisconnect={() => void run(invoke('disconnect_listener', { id: l.id }))}
+                      onStop={() => void run(invoke('disconnect_listener', { id: l.id }))}
                       onFailure={setFailure}
                     />
                   ))}
@@ -140,11 +140,11 @@ export default function PhoneAudioSection({ active }: { active: boolean }) {
 
 function ListenerRow({
   listener,
-  onDisconnect,
+  onStop,
   onFailure,
 }: {
   listener: Listener
-  onDisconnect: () => void
+  onStop: () => void
   onFailure: (message: string | null) => void
 }) {
   return (
@@ -158,8 +158,8 @@ function ListenerRow({
           onFailure={onFailure}
         />
       )}
-      <Button onClick={onDisconnect} aria-label={`Disconnect ${listenerName(listener)}`}>
-        Disconnect
+      <Button onClick={onStop} aria-label={`Stop playing on ${listenerName(listener)}`}>
+        Stop
       </Button>
     </li>
   )

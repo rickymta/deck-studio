@@ -63,6 +63,7 @@ import io.github.rickymta.deckstudio.protocol.Welcome
 import io.github.rickymta.deckstudio.slides.DashTheme
 import io.github.rickymta.deckstudio.slides.SlidePager
 import io.github.rickymta.deckstudio.slides.StatsBuffer
+import io.github.rickymta.deckstudio.speaker.SoundBubble
 import io.github.rickymta.deckstudio.speaker.Speaker
 import io.github.rickymta.deckstudio.ui.IconCache
 import java.util.concurrent.TimeUnit
@@ -108,6 +109,9 @@ class DeckActivity : Activity() {
     /** The deck page last asked for on this connection; a session starts on the home page (""). */
     private var deckPage = ""
     private lateinit var latency: TextView
+
+    /** Pauses the computer's sound on this phone and plays it again, above every page. */
+    private lateinit var bubble: SoundBubble
     private lateinit var overlay: View
     private lateinit var overlayText: TextView
     private lateinit var actionBtn: Button
@@ -371,6 +375,7 @@ class DeckActivity : Activity() {
         stopSpeakerListening = Speaker.listen {
             data.speaker = it
             data.changed(PanelData.Kind.SPEAKER)
+            if (::bubble.isInitialized) bubble.show(it)
         }
         buildUi(savedInstanceState?.getString(STATE_SLIDE)
             ?: getSharedPreferences(UI_PREFS, MODE_PRIVATE).getString(KEY_SLIDE, null))
@@ -473,6 +478,11 @@ class DeckActivity : Activity() {
         box.addView(buttons, wrap())
         overlay = box
         root.addView(box, match())
+        // Last, so it also works while the overlay covers the pages: the sound has its own connection.
+        bubble = SoundBubble(this) { actions.toggleSpeaker() }
+        root.addView(bubble, FrameLayout.LayoutParams(bubble.sizePx, bubble.sizePx))
+        bubble.show(data.speaker)
+        root.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> bubble.settle() }
         setContentView(root)
     }
 
