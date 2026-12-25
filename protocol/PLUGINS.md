@@ -105,3 +105,34 @@ Plugin data on `/plugin/webcam`. The first byte is the kind; numbers are big-end
 
 `state`: `{camera: "ready" | "error", error: string | null, source: null | {deviceId, name, width, height,
 fps}, inUse: bool, settings}`. `fps` is measured. `inUse` says whether a program has the camera open.
+
+## Microphone (`microphone`)
+
+The phone is the microphone of the computer; sound never goes the other way here.
+
+`tell` / `pluginMessage` data, computer → phone: `{"type":"start"}` — open `/plugin/microphone` and send the
+microphone, after asking the user for the permission if needed.
+
+Plugin data on `/plugin/microphone`. The first byte is the kind; numbers are big-endian, samples
+little-endian.
+
+| Direction | Bytes |
+|---|---|
+| phone → plugin | `0x00`, JSON `{"type":"format","codec":"pcm16","sampleRate","channels","frameMs"}` — before the first sound; always 48000, 1, 10 in this version |
+| phone → plugin | `0x01`, `pts: u64` µs, one frame of 16-bit samples |
+| plugin → phone | `0x00`, JSON `{"type":"settings","noiseSuppression"}` — first message, and after every change. The phone opens the microphone only after the first one |
+| plugin → phone | `0x00`, JSON `{"type":"stop"}` — stop the microphone; do not reconnect |
+
+- The phone drops sound instead of sending it late: never more than 200 ms wait to be sent.
+- The plugin plays the sound into an output device that programs see as a microphone (VB-CABLE: it plays
+  into "CABLE Input", programs record "CABLE Output"). It never picks an ordinary speaker by itself.
+
+| `method` | `params` | |
+|---|---|---|
+| `start` | `{deviceId}` | ask this phone for its microphone; another one sending is stopped |
+| `stop` | `{}` | |
+| `settings` | `{output, gain, muted, noiseSuppression}` | saved; all fields required. `output` is a device id or `null` for the virtual cable that was found, `gain` is in percent, 0–400 |
+
+`state`: `{outputs: [{id, name, virtual}], output: null | {id, name, virtual}, error: string | null, source: null |
+{deviceId, name}, level: 0–100, settings}`. `output` is `null` when no virtual cable is installed and none
+was chosen. `level` is the loudness now, sent at most 10 times a second and only while sound arrives.
