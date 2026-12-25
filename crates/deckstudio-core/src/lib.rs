@@ -23,6 +23,7 @@ pub mod pairing;
 pub mod panel;
 pub mod panel_store;
 pub mod persist;
+pub mod plugins;
 pub mod presets;
 pub mod protocol;
 mod push;

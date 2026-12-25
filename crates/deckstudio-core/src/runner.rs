@@ -90,8 +90,9 @@ impl ProcessRunner {
 /// The longest line kept; the rest of a longer line is dropped up to its newline.
 const MAX_LINE: usize = 4096;
 
-/// Sends the lines of `r` (lossy UTF-8, each cut at [`MAX_LINE`] bytes) until it ends.
-fn pump(r: impl Read, tx: &mpsc::Sender<String>) {
+/// Hands over the lines of `r` (lossy UTF-8, each cut at [`MAX_LINE`] bytes) until it ends or
+/// `each` returns false.
+pub(crate) fn read_lines(r: impl Read, mut each: impl FnMut(String) -> bool) {
     let mut r = std::io::BufReader::new(r);
     let mut buf = Vec::new();
     let mut skipping = false;
@@ -113,10 +114,7 @@ fn pump(r: impl Read, tx: &mpsc::Sender<String>) {
                     skipping = true;
                 }
                 let line = String::from_utf8_lossy(&buf);
-                if tx
-                    .send(line.trim_end_matches(['\r', '\n']).to_owned())
-                    .is_err()
-                {
+                if !each(line.trim_end_matches(['\r', '\n']).to_owned()) {
                     return;
                 }
             }
@@ -166,11 +164,11 @@ impl CommandRunner for ProcessRunner {
         let (tx, rx) = mpsc::channel::<String>();
         if let Some(out) = child.stdout.take() {
             let tx = tx.clone();
-            std::thread::spawn(move || pump(out, &tx));
+            std::thread::spawn(move || read_lines(out, |line| tx.send(line).is_ok()));
         }
         if let Some(err) = child.stderr.take() {
             let tx = tx.clone();
-            std::thread::spawn(move || pump(err, &tx));
+            std::thread::spawn(move || read_lines(err, |line| tx.send(line).is_ok()));
         }
         drop(tx);
         self.hub.update_running(button_id, true);
