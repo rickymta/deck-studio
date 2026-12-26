@@ -59,6 +59,8 @@ pub struct App {
     leaving: HashMap<u32, Instant>,
     level: u8,
     playing_to: Option<String>,
+    /// SoundStudio takes the phone, so the output gets nothing.
+    linked: bool,
     told: Option<Value>,
     out: Vec<Out>,
 }
@@ -77,6 +79,7 @@ impl App {
             leaving: HashMap::new(),
             level: 0,
             playing_to: None,
+            linked: false,
             told: None,
             out: Vec::new(),
         }
@@ -87,6 +90,15 @@ impl App {
         self.sender.is_some() || !self.leaving.is_empty()
     }
 
+    /// Whether a phone is the microphone.
+    pub fn sending(&self) -> bool {
+        self.sender.is_some()
+    }
+
+    pub fn set_linked(&mut self, linked: bool) {
+        self.linked = linked;
+    }
+
     fn output(&self) -> Option<&Output> {
         let outputs = self.outputs.as_ref()?.as_ref().ok()?;
         choose(outputs, self.settings.output.as_deref())
@@ -94,6 +106,9 @@ impl App {
 
     /// Why no sound arrives where it should.
     fn error(&self) -> Option<&str> {
+        if self.linked {
+            return self.phone_error;
+        }
         let unlisted = self.outputs.as_ref().and_then(|o| o.as_ref().err());
         let missing = self.settings.output.is_some() && self.output().is_none();
         self.phone_error
@@ -104,7 +119,9 @@ impl App {
 
     /// What is to be sent now, and the new state if it changed.
     pub fn take_out(&mut self) -> Vec<Out> {
-        let play_to = self.sender.is_some().then(|| self.output()).flatten();
+        let play_to = (self.sending() && !self.linked)
+            .then(|| self.output())
+            .flatten();
         let play_to = play_to.map(|o| o.id.clone());
         if play_to != self.playing_to {
             self.playing_to.clone_from(&play_to);
@@ -116,6 +133,7 @@ impl App {
                 "outputs": outputs.as_deref().unwrap_or_default(),
                 "output": self.output(),
                 "error": self.error(),
+                "soundStudio": self.linked,
                 "source": self.sender.as_ref().map(|(_, sender)| {
                     json!({ "deviceId": sender.device_id, "name": sender.name })
                 }),
@@ -441,6 +459,23 @@ mod tests {
     }
 
     #[test]
+    fn the_cable_is_left_alone_while_soundstudio_takes_the_phone() {
+        let mut t = test();
+        t.open(1, "a");
+        t.out();
+        t.app.set_linked(true);
+        let (state, out) = t.out();
+        assert_eq!(out, [Out::Play(None)]);
+        assert_eq!(state.unwrap()["soundStudio"], true);
+        // Then it does not matter whether there is a cable.
+        t.app.set_outputs(Err("Broken.".to_owned()));
+        assert_eq!(t.out().0.unwrap()["error"], Value::Null);
+        t.app.set_outputs(Ok(vec![speakers(), cable()]));
+        t.app.set_linked(false);
+        assert_eq!(t.out().1, [play("cable")]);
+    }
+
+    #[test]
     fn plays_the_phone_into_the_cable() {
         let mut t = test();
         assert_eq!(t.call("start", json!({"deviceId":"a"})), None);
@@ -459,6 +494,7 @@ mod tests {
                 ],
                 "output": {"id":"cable","name":"CABLE Input (VB-Audio Virtual Cable)","virtual":true},
                 "error": null,
+                "soundStudio": false,
                 "source": {"deviceId":"a","name":"Phone a"},
                 "level": 0,
                 "settings": {"output":null,"gain":100,"muted":false,"noiseSuppression":true},

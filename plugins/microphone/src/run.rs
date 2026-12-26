@@ -3,6 +3,7 @@
 use std::io::{self, BufReader, Read, Write};
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel, sync_channel};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -13,6 +14,7 @@ use deckstudio_plugin::{
 
 use crate::app::{App, Out, TICK};
 use crate::hurry;
+use crate::link;
 use crate::playback::Playback;
 use crate::player::{self, News, Outputs};
 use crate::settings::Settings;
@@ -22,13 +24,16 @@ enum Event {
     /// DeckStudio is gone.
     End,
     Player(News),
+    /// Whether SoundStudio takes the phone.
+    Linked(bool),
 }
 
-/// Runs until the end of `input`.
-pub fn serve(
+/// Runs until the end of `input`. `connect` opens the way to SoundStudio, if that wants the phone.
+pub fn serve<W: Write>(
     input: impl Read + Send + 'static,
     mut out: impl Write,
     outputs: impl Outputs + Send + 'static,
+    connect: impl FnMut() -> Option<W> + Send + 'static,
 ) -> Result<(), String> {
     let mut input = BufReader::new(input);
     let data_dir = match read_frame(&mut input) {
@@ -54,6 +59,14 @@ pub fn serve(
     // Short: when this thread is slow, DeckStudio notices it at stdin.
     let (events, incoming) = sync_channel(64);
     let (play, wanted) = channel();
+    let sending = Arc::<AtomicBool>::default();
+    let (to, from, wanted_now) = (events.clone(), playback.clone(), sending.clone());
+    thread::spawn(move || {
+        hurry();
+        link::run(&from, &wanted_now, connect, |linked| {
+            to.send(Event::Linked(linked)).is_ok()
+        });
+    });
     let to = events.clone();
     thread::spawn(move || {
         player::run(outputs, &playback, &wanted, |news| {
@@ -78,17 +91,19 @@ pub fn serve(
         }
     });
     hurry();
-    main_loop(&mut app, &incoming, &play, &mut out).map_err(|e| e.to_string())
+    main_loop(&mut app, &incoming, &play, &sending, &mut out).map_err(|e| e.to_string())
 }
 
 fn main_loop(
     app: &mut App,
     incoming: &Receiver<Event>,
     play: &Sender<Option<String>>,
+    sending: &AtomicBool,
     out: &mut impl Write,
 ) -> io::Result<()> {
     let mut next_tick = Instant::now() + TICK;
     loop {
+        sending.store(app.sending(), Ordering::Relaxed);
         for message in app.take_out() {
             match message {
                 Out::Message(message) => write_message(out, &message)?,
@@ -110,6 +125,7 @@ fn main_loop(
             Ok(Event::Host(Frame::Data { stream, bytes })) => app.data(stream, &bytes, now),
             Ok(Event::Player(News::Outputs(outputs))) => app.set_outputs(outputs),
             Ok(Event::Player(News::Playing(id, result))) => app.set_playing(&id, result),
+            Ok(Event::Linked(linked)) => app.set_linked(linked),
             Ok(Event::End) | Err(RecvTimeoutError::Disconnected) => return Ok(()),
             Err(RecvTimeoutError::Timeout) => {}
         }

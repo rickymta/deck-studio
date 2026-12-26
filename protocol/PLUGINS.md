@@ -129,6 +129,9 @@ little-endian.
 - The phone drops sound instead of sending it late: never more than 200 ms wait to be sent.
 - The plugin plays the sound into an output device that programs see as a microphone (VB-CABLE: it plays
   into "CABLE Input", programs record "CABLE Output"). It never picks an ordinary speaker by itself.
+- While [SoundStudio](https://github.com/rickymta/sound-studio) wants the phone, it has the named pipe
+  `\\.\pipe\SoundStudio-phone` open. The plugin then writes there instead of playing: 8 bytes `DSMIC1\0\0`, then
+  16-bit samples, little-endian, one channel at 48 kHz, 10 ms at a time. When the pipe closes, it plays again.
 
 | `method` | `params` | |
 |---|---|---|
@@ -136,6 +139,7 @@ little-endian.
 | `stop` | `{}` | |
 | `settings` | `{output, gain, muted, noiseSuppression}` | saved; all fields required. `output` is a device id or `null` for the virtual cable that was found, `gain` is in percent, 0–400 |
 
-`state`: `{outputs: [{id, name, virtual}], output: null | {id, name, virtual}, error: string | null, source: null |
-{deviceId, name}, level: 0–100, settings}`. `output` is `null` when no virtual cable is installed and none
+`state`: `{outputs: [{id, name, virtual}], output: null | {id, name, virtual}, error: string | null, soundStudio: boolean,
+source: null | {deviceId, name}, level: 0–100, settings}`. `soundStudio` says that the sound goes straight there and
+not to `output`. `output` is `null` when no virtual cable is installed and none
 was chosen. `level` is the loudness now, sent at most 10 times a second and only while sound arrives.
