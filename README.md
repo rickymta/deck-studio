@@ -42,7 +42,7 @@ One tap on the phone can:
   accident), or run a **command** that you confirmed on the computer.
 
 Buttons show the real state: they light up while OBS records or the microphone is muted, also when you change it on the
-computer. Use your own images, short text or the built-in icons, group buttons into pages and folders, and start from ready-made
+computer. Use your own images, short text or the built-in icons, group buttons into sets and folders, and start from ready-made
 sets for Office, streaming, meetings, windows, system and development.
 
 ### Pages of live widgets
@@ -82,8 +82,8 @@ is on, and stays clearly visible for as long as the camera or the microphone is.
 ### Arrange everything on the computer
 
 <p>
-<img src="docs/images/pages-editor.png" width="49%" alt="Page editor with a live preview of the phone">
-<img src="docs/images/buttons-editor.png" width="49%" alt="Button editor">
+<img src="docs/images/pages-editor.png" width="49%" alt="The Phone screen page with a live preview of the phone">
+<img src="docs/images/buttons-editor.png" width="49%" alt="A button and its settings on the Phone screen page">
 </p>
 
 Drag and resize widgets in a live preview of the phone, or start from a template. Press **Save** and every connected phone
@@ -141,17 +141,17 @@ macOS and Linux have been tested much less than Windows.
    [install notes](docs/release.md#bản-không-ký) (in Vietnamese). When Windows Firewall asks, allow **Private networks**.
    macOS also asks for the Accessibility permission, which the buttons need.
 
-2. **Install the app on the phone.** Connect the phone to the same Wi-Fi. In DeckStudio on the computer open **Devices → Get
-   the phone app** and scan the QR code with the phone. Allow installing apps from your browser if Android asks. The APK is also
+2. **Install the app on the phone.** Connect the phone to the same Wi-Fi. In DeckStudio on the computer open **Phones → Add
+   phone → Get the phone app** and scan the QR code with the phone. Allow installing apps from your browser if Android asks. The APK is also
    on the release page.
 
-3. **Pair them.** Choose **Add device** on the computer and **Scan QR to pair** on the phone. From now on the phone connects by
+3. **Pair them.** Choose **Add phone** on the computer and **Scan QR to pair** on the phone. From now on the phone connects by
    itself.
 
-4. **Make it yours.** Change the pages in **Pages** and the buttons in **Buttons**, then press **Save**.
+4. **Make it yours.** Change the pages, widgets and buttons in **Phone screen**, then press **Save**.
 
-5. **Use the phone as webcam or microphone (optional).** Install **Webcam** or **Microphone** in **Plugins**, then start it
-   from the new section or from the bubble on the phone.
+5. **Use the phone as webcam or microphone (optional).** Install **Webcam** or **Microphone** in **Phones**, then start it
+   there or from the bubble on the phone.
 
 Every option is explained in the [guide](docs/guide.md).
 

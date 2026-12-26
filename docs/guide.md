@@ -6,15 +6,15 @@ Every feature in detail: options, files, limits and how things behave. For an ov
 - [Agent settings](#agent-settings)
 - [Pairing and security](#pairing-and-security)
 - [Desktop window](#desktop-window)
-- [Button editor](#button-editor)
+- [Pages and widgets](#pages-and-widgets)
+- [Buttons](#buttons)
 - [OBS, system volume and microphone mute](#obs-system-volume-and-microphone-mute)
 - [More actions: command, power, monitor, timer, brightness](#more-actions-command-power-monitor-timer-brightness)
-- [Pages and widgets](#pages-and-widgets)
 - [The bubble on the phone](#the-bubble-on-the-phone)
 - [Phone as a speaker](#phone-as-a-speaker)
 - [Phone as a webcam](#phone-as-a-webcam)
 - [Phone as a microphone](#phone-as-a-microphone)
-- [Plugins](#plugins)
+- [Features and plugins](#features-and-plugins)
 - [Notifications](#notifications-due-dates-and-low-battery)
 
 ## Agent settings
@@ -24,11 +24,11 @@ Every feature in detail: options, files, limits and how things behave. For an ov
 - The agent listens on port `8787` by default; set `DECKSTUDIO_PORT` to change it.
 - Set `DECKSTUDIO_CONFIG_DIR` to a folder to keep every file of the agent (devices, dashboard, deck, pages, OBS
   settings, icons, sounds) there instead of in `DeckStudio` under the user config folder, e.g. to try a development
-  build next to the installed one (give it its own `DECKSTUDIO_PORT` too). The General section shows the folder in use.
+  build next to the installed one (give it its own `DECKSTUDIO_PORT` too). **Settings → About** shows the folder in use.
   An OBS password in the OS secret store (macOS, Windows) is not a file: both agents share it.
 - Idle timeout is 6 s: clients must send an app-level ping regularly or the connection is dropped.
-- **Plugins** in the desktop window lists the parts of the app that can be turned off (phone audio, OBS, hardware monitor,
-  now playing, weather, planner) and the ones to download. A release downloads a plugin from its own GitHub release and
+- **Settings → Features** in the desktop window lists the parts of the app that can be turned off (phone audio, OBS, hardware monitor,
+  now playing, weather, to-dos) and the ones to download. A release downloads a plugin from its own GitHub release and
   checks its SHA-256; a development build takes the release file from the folder in `DECKSTUDIO_PLUGINS_DIR` instead (see
   "Plugin" in [docs/release.md](release.md)). What is off is kept in `plugins.json`, downloaded plugins in
   `plugins/`, both in the config folder. How plugins talk to the app: [protocol/PLUGINS.md](../protocol/PLUGINS.md).
@@ -39,10 +39,10 @@ Every feature in detail: options, files, limits and how things behave. For an ov
 
 ## Pairing and security
 
-- **Devices → Get the phone app** shows a link and a QR code (`http://<this computer>:<port>/app`) to download the Android
+- **Phones → Add phone → Get the phone app** shows a link and a QR code (`http://<this computer>:<port>/app`) to download the Android
   app straight from the agent, with the address and port really in use. Installers built by the release workflow carry the
   APK; a development build offers the one last built with `./gradlew assembleDebug`.
-- In the desktop window choose **Add device** to show a pairing QR. On the phone tap **Scan QR to pair**,
+- In the desktop window choose **Phones → Add phone** to show a pairing QR. On the phone tap **Scan QR to pair**,
   or paste the `deckstudio://pair?…` link into **Paste pairing link** (useful on emulators without a camera).
 - The pairing secret is valid for 120 s and works once; starting a new pairing cancels the previous one.
 - After pairing, every message is encrypted (AES-256-GCM) and replay-protected; the phone reconnects by
@@ -50,8 +50,8 @@ Every feature in detail: options, files, limits and how things behave. For an ov
 - Paired devices are stored in `devices.json` under the user config folder
   (`~/Library/Application Support/DeckStudio/` on macOS, `%APPDATA%\DeckStudio\` on Windows,
   `~/.config/DeckStudio/` on Linux). It holds the device tokens: keep it private. If the file is
-  corrupt the agent reports an error and does not start (it never overwrites the file). Unpair a device
-  from the device list in the desktop window; delete the file to forget every device.
+  corrupt the agent reports an error and does not start (it never overwrites the file). Unpair a phone
+  from its **⋯** menu in **Phones**; delete the file to forget every device.
 - Tray: closing the window keeps the agent running in the system tray (tooltip shows the connection
   count; menu: Open DeckStudio, Add device…, Quit). Use **Quit** to stop it. An option starts it with the system.
 - Protocol v2 is not compatible with phase 1: after upgrading, the phone app must be **paired again**
@@ -60,92 +60,18 @@ Every feature in detail: options, files, limits and how things behave. For an ov
 
 ## Desktop window
 
-A top bar (version, number of connected phones) and a sidebar with these sections; a dot marks a section with unsaved
-changes, which are kept while you look at another one.
+![The Phone screen page with sample data](images/pages-editor.png)
 
-- **Pages** — the widget pages the phone shows (see [Pages and widgets](#pages-and-widgets)).
-- **Buttons** — the button deck and OBS.
-- **Planner** — the weather city, the to-do list and its reminders.
-- **Devices** — pairing QR, paired devices, addresses to type on the phone, battery warnings.
-- **Phone audio** — who hears this computer, and how (see [Phone as a speaker](#phone-as-a-speaker)).
-- **Webcam** and **Microphone** — only with their plugins (see [Phone as a webcam](#phone-as-a-webcam) and
-  [Phone as a microphone](#phone-as-a-microphone)).
-- **Plugins** — the parts of DeckStudio to turn on or off, and the ones to download (see [Plugins](#plugins)).
-- **General** — start with the system, port, version, configuration folder.
+A top bar (number of connected phones; click it to open **Phones**) and a sidebar with four pages. A dot marks unsaved
+changes, which are kept while you look at another page.
 
-## Button editor
-
-The **Buttons** section of the desktop window edits the deck shown by the **Button grid** widget: several button pages, folders (a folder page gets an
-automatic Back button in slot 0), a 1–8 × 1–8 grid per page, drag-and-drop placement, and an icon for every button — your own
-image, up to four characters of text, or one of the built-in DeckStudio icons. Actions: `hotkey` (tap or hold), `text`,
-`launch`, `url` (http/https only), `media` (play/pause, next, prev, mute, volume; not supported on macOS), `sound` (press to
-play, press again to stop; WAV/MP3/OGG ≤ 10 MB and ≤ 60 s) and `page` (go to a page, open a folder, back). The preset library
-has six groups: Office, Stream, System, Meeting, Window and Dev. Saving pushes the new layout to every connected phone.
-
-- Files live in the user config folder next to `devices.json`: `deck.json` (the deck; written atomically, and if it is
-  corrupt the UI reports the error and the file is never overwritten), `icons/<hash>.png` (images are cropped to a square and
-  scaled to 128×128 PNG) and `sounds/<hash>.<ext>`. Files no button uses are deleted on save.
-- Every phone session has its own current button page (it starts at the home page and is not saved). A `press` for a page the phone
-  is no longer on is ignored, and held keys are released before a new layout is sent.
-- A corrupt `deck.json` keeps the agent from starting (phones cannot connect and no widget data is sent) until the file is fixed
-  or removed.
-- Button ids are readable, deterministic and unique within the deck (`copy`, `copy-2`, …).
-- Dragging image files from Explorer/Finder onto a cell is not supported (the window keeps `dragDropEnabled: false`, which
-  in-app drag-and-drop needs on Windows); use **Choose image…** instead.
-- `launch` on Windows: a bare `name.exe` with no arguments that CreateProcess cannot find (programs registered only under App
-  Paths, e.g. `outlook.exe`) is opened through the shell; a bare name with arguments gets an error asking for the full path.
-- Images only travel inside the encrypted session (`iconGet` → `icon`); the agent opens no HTTP route.
-- Verification: [docs/verification/2026-12-21-button-editor.md](verification/2026-12-21-button-editor.md).
-
-## OBS, system volume and microphone mute
-
-Buttons can control OBS and the computer's sound, and they light up (or dim) with the real state, also when you change
-something on the computer.
-
-- **OBS** (obs-websocket v5, built into OBS 28+): in OBS open **Tools → WebSocket Server Settings**, enable the WebSocket
-  server and set a password. In the DeckStudio window, **Buttons** section → **OBS…** panel: turn OBS on, enter host/port
-  (default `127.0.0.1:4455`) and the password, and press Test. Actions: switch scene, toggle record, toggle stream, mute an
-  input, show/hide a source in a scene. While OBS is not connected (it reconnects by itself after 2 s, 4 s, … up to 30 s)
-  OBS buttons are dimmed and do nothing; other buttons that only show OBS state are dimmed but still run their own
-  action.
-- **System sound**: `volume` (a slider button: touch it and a bar covers the whole row, drag to set 0–100 %), speaker `mute`
-  and microphone mute. A button without a sound device is dimmed. Windows is the main target (Core Audio); macOS works;
-  on Linux system sound reports "not supported".
-- **Two-state buttons**: a button's `state` sets how it looks while on (icon, colour, label). The state comes from the action
-  (record → recording, scene → current scene, mute → muted, …); a source can also be set explicitly (`obs.recording`,
-  `obs.streaming`, `obs.sourceMuted:<input>`, `obs.scene:<scene>`), e.g. a hotkey button that lights while OBS records.
-- **Files and secrets**: the host/port/enabled flag live in `obs.json` next to `deck.json`. The OBS **password is never
-  written there** (nor to `deck.json`, logs, the phone or the UI): it is kept in the OS secret store (macOS Keychain, Windows
-  Credential Manager). Without a usable secret store it falls back to a private file `obs.secret` (0600 on macOS/Linux; on Windows it inherits the config folder's permissions) and the OBS panel
-  shows a warning.
-- Verification: [docs/verification/2026-12-21-wave-b.md](verification/2026-12-21-wave-b.md).
-
-## More actions: command, power, monitor, timer, brightness
-
-The **Buttons** section also offers these actions, and the preset groups **System**, **Meeting**,
-**Window** and **Dev** add ready-made buttons in one click.
-
-- **`monitor`** shows a live number on the button: `CPU 37%`, `RAM 62%`, `GPU 12%` (`GPU —` without a GPU or NVML) or
-  `↓2.1 ↑0.3 Mbps`. The label is refreshed at most once every 2 s.
-- **`timer`** is a Pomodoro of 1–180 min. Press to start, press again to stop and reset. The label counts down as `mm:ss`
-  (the clock lives on the computer, so every phone sees the same time); when it runs out the computer shows a
-  "Pomodoro finished" notification and the button blinks 5 times.
-- **`brightness`** (Windows only) raises or lowers the screen brightness by 10 through WMI. On other systems, or when WMI is
-  not available (checked once, when DeckStudio starts), the button is dimmed.
-- **`power`** (sleep, restart, shut down) uses the button mode **`confirm`**: the button only runs after being **held for
-  1.5 s** on the phone (a ring fills while you hold). The computer measures the hold itself, so a lost or late `release`,
-  or sliding the finger off the button, never runs it. `power` needs `confirm` and `confirm` needs `power`.
-- **`command`** runs a program with separate arguments. **There is no shell**: `program` and every item of `args` reach the
-  process as they are (spaces, quotes, `&`, `|` and Unicode are not interpreted), and the phone never sends a program name
-  or an argument. **Warning:** a command runs with your user's rights, so only add commands you trust. The first time (and
-  after every change to the program, the arguments or the working folder) the desktop app asks you to confirm the exact
-  command; the stored `confirmed` hash must match or the button does nothing (the phone sees a generic error and the
-  computer logs the reason). Only the desktop app can confirm. A run is limited to 10 min; the last 20 output lines and the
-  exit code are kept, and the button shows that it is running.
-- The phone app shows the **phone's own battery** in the **Phone battery** widget (percentage and charging bolt, red at 20 % or
-  less while not charging) and, with the status line on, large beside the time in the **Clock** widget, so on the first page.
-  Where a clock is too small for that, the percentage is in its status line.
-- Verification: [docs/verification/2026-12-22-actions-pack.md](verification/2026-12-22-actions-pack.md).
+- **Phone screen** — what phones show: pages, widgets and buttons (see [Pages and widgets](#pages-and-widgets) and
+  [Buttons](#buttons)).
+- **Phones** — every paired phone with what it can do now: play the computer's sound, be the webcam, be the microphone. Also
+  pairing, and the settings of the three.
+- **To-dos** — the to-do list and its reminders (not shown while To-dos is off in Settings).
+- **Settings** — start with the system, the features to turn on, off or install, OBS, the weather city, battery warnings, port,
+  version and configuration folder.
 
 ## Pages and widgets
 
@@ -153,11 +79,18 @@ The phone shows pages of widgets on a grid of 12 columns × 6 rows, held in land
 (at least 48 dp; page dots at the bottom). A button under the finger is cancelled by a swipe, and while a `hold` button is
 held the page never changes. The phone reopens on the page it showed last, or on the first page if that one is gone.
 
-In the **Pages** section of the desktop window you add, reorder, rename, show or hide, duplicate, clear and delete pages,
-and edit a page in a 2:1 preview of the phone drawn with the computer's live data. Drag a widget to move it, drag its
-bottom-right corner to resize it, or select it and use the arrow keys (Shift + arrows resizes, Delete removes). A move or
-size that would overlap, leave the grid or go below the minimum is refused. **Save** writes `panel.json` and updates every
-connected phone; **Revert** drops the unsaved changes. Every phone shows the same pages.
+**Phone screen** in the desktop window shows the pages as tabs, in the order of the phone, above a 2:1 preview of the open page
+drawn with the computer's live data. Drag a tab to move the page, **+** adds one, and **⋯** has the rest: name and icon, hide on
+the phone, move, duplicate, replace with a template, remove all widgets, delete.
+
+Click a widget under **Add** to put it on the page. Drag a widget to move it, drag its bottom-right corner to resize it, or
+select it and use the arrow keys (Shift + arrows resizes, Delete removes). A move or size that would overlap, leave the grid or
+go below the minimum is refused.
+
+Pages, widgets and buttons are one draft: nothing reaches a phone until you press **Save** (Ctrl+S), which writes `panel.json`
+and `deck.json` and updates every connected phone. **Undo** (Ctrl+Z) and **Redo** (Ctrl+Y) go through all of it, also after
+saving. **Revert** goes back to what was saved, and can be undone. If something is missing, such as the shortcut of a new button,
+Save lists what to fix and saves nothing. Every phone shows the same pages.
 
 | Widget         | Shows                                                                 | Default | Minimum | Options                                                     |
 | -------------- | --------------------------------------------------------------------- | ------- | ------- | ----------------------------------------------------------- |
@@ -175,7 +108,7 @@ connected phone; **Revert** drops the unsaved changes. Every phone shows the sam
 | Top processes  | Up to 10 processes                                                    | 4×3     | 3×2     | sort by CPU or memory                                       |
 | Now playing    | Cover, title, artist, progress, previous / play-pause / next          | 6×3     | 4×2     | —                                                           |
 | Speaker        | Plays the sound of the computer on this phone; tap to start and stop  | 3×2     | 2×1     | —                                                           |
-| Button grid    | One page of your buttons                                              | 12×6    | 2×1     | Which button page it starts on (one grid per page)          |
+| Button grid    | One of your button sets                                               | 12×6    | 2×1     | Which button set it shows (one grid per page)               |
 
 A new page starts blank or from a template:
 
@@ -183,18 +116,15 @@ A new page starts blank or from a template:
 | ------------- | ---------------------------------------------------------------------------------------- |
 | Home          | Clock with status line, weather, Now playing, four metric tiles (CPU, GPU, RAM, network) |
 | System        | CPU, GPU and network charts, Memory & disks                                              |
-| Deck          | Full-page button grid                                                                    |
+| Deck          | Full-page button grid with a new, empty button set                                       |
 | Planner       | Clock, weather with forecast, calendar, to-do list                                       |
 | Music         | Large Now playing, clock, CPU and network tiles                                          |
-| Office & Call | Full-page button grid showing the button page `office`                                   |
-| Dev           | Full-page button grid showing the button page `dev`                                      |
+| Office & Call | Full-page button grid showing the button set `office`                                    |
+| Dev           | Full-page button grid showing the button set `dev`                                       |
 
-To change the buttons of a page, press **Edit buttons** above the phone or double-click a button on it: the button editor
-opens on that page and button.
-
-A new installation starts with Home, System, Planner, Office & Call and Dev. Its deck has the button pages **Office & Call**
+A new installation starts with Home, System, Planner, Office & Call and Dev. It has the button sets **Office & Call**
 (everyday shortcuts, microphone and Microsoft Teams call buttons, volume) and **Dev** (terminal, VS Code shortcuts, window
-snapping, volume) next to the home page **Main**. A phone app that does not know the `page` option yet shows the home page in
+snapping, volume) next to the home set **Main**. A phone app that does not know the `page` option yet shows the home set in
 every button grid.
 
 ### `panel.json`
@@ -220,7 +150,7 @@ System, Deck and Planner pages. The messages are described in [protocol/PROTOCOL
 
 ### Data behind the widgets
 
-- The to-do list and the city are set in the **Planner** section; the city can also be set in the options of a Weather widget in **Pages**. They live in `dashboard.json` next to `devices.json`,
+- The to-do list is on the **To-dos** page. The city is in the options of a Weather widget and in **Settings → Features → Weather**. They live in `dashboard.json` next to `devices.json`,
   written atomically; if it is corrupt the UI reports the error and the file is never overwritten. Ticking an item on a
   phone updates the desktop and the other phones.
 - Computer readings are sent once a second, only to phones on a page with a metric, chart or memory widget; the agent keeps
@@ -237,6 +167,100 @@ System, Deck and Planner pages. The messages are described in [protocol/PROTOCOL
 - Verification: [docs/verification/2026-12-24-widget-pages.md](verification/2026-12-24-widget-pages.md) (the earlier
   slides: [docs/verification/2026-12-21-slides.md](verification/2026-12-21-slides.md)).
 
+## Buttons
+
+![A button selected on the Phone screen page](images/buttons-editor.png)
+
+A **Button grid** on a page shows a **button set**. Click a button in the preview to change it; its settings open beside the
+phone (below it in a narrow window).
+
+- **Add**: click an empty slot, then pick a ready-made button in the **Buttons** tab, or **Empty button** to make your own. You
+  can also drag a ready-made button onto the phone.
+- **Move**: drag a button, or select it and use the arrow keys; it trades places with what is there. Hold Ctrl (Option on a
+  Mac) while dragging to copy it. Delete removes the selected button.
+- **Folders**: double-click a button that opens a folder or another set to go there. The path below the phone shows where you
+  are. The first slot of a folder is its Back button.
+- **Rows and columns** (1–8 each) are below the phone.
+- **The grid itself**: click between two buttons, or the handle at its top left corner, to choose which set it shows, rename the
+  set, move the grid or remove it. A page has at most one grid.
+
+A set belongs to no single page: two pages may show the same one, and then a change shows on both (the settings of the grid say
+so). **Button sets** at the top right lists every set and folder with the pages it is on. There you add, rename, duplicate, move
+and delete them, open one that is on no page, and choose the **home set**, which a grid shows when no other is chosen. A set
+that a page shows or a button opens cannot be deleted; the list says what uses it. When you delete a page, you are asked whether
+to delete its set too, if nothing else uses it.
+
+Every button has an icon — your own
+image, up to four characters of text, or one of the built-in DeckStudio icons. Actions: `hotkey` (tap or hold), `text`,
+`launch`, `url` (http/https only), `media` (play/pause, next, prev, mute, volume; not supported on macOS), `sound` (press to
+play, press again to stop; WAV/MP3/OGG ≤ 10 MB and ≤ 60 s) and `page` (go to a button set, open a folder, back). The ready-made
+buttons are in six groups: Office, Stream, System, Meeting, Window and Dev.
+
+- Files live in the user config folder next to `devices.json`: `deck.json` (all button sets; written atomically, and if it is
+  corrupt the UI reports the error and the file is never overwritten), `icons/<hash>.png` (images are cropped to a square and
+  scaled to 128×128 PNG) and `sounds/<hash>.<ext>`. Files no button uses are deleted on save.
+- Every phone session has its own current button set (it starts at the one its page names and is not saved). A `press` for a set the phone
+  is no longer on is ignored, and held keys are released before a new layout is sent.
+- A corrupt `deck.json` keeps the agent from starting (phones cannot connect and no widget data is sent) until the file is fixed
+  or removed.
+- Button ids are readable, deterministic and unique within the deck (`copy`, `copy-2`, …).
+- Dragging image files from Explorer/Finder onto a cell is not supported (the window keeps `dragDropEnabled: false`, which
+  in-app drag-and-drop needs on Windows); use **Choose image…** instead.
+- `launch` on Windows: a bare `name.exe` with no arguments that CreateProcess cannot find (programs registered only under App
+  Paths, e.g. `outlook.exe`) is opened through the shell; a bare name with arguments gets an error asking for the full path.
+- Images only travel inside the encrypted session (`iconGet` → `icon`); the agent opens no HTTP route.
+- Verification: [docs/verification/2026-12-21-button-editor.md](verification/2026-12-21-button-editor.md).
+
+## OBS, system volume and microphone mute
+
+Buttons can control OBS and the computer's sound, and they light up (or dim) with the real state, also when you change
+something on the computer.
+
+- **OBS** (obs-websocket v5, built into OBS 28+): in OBS open **Tools → WebSocket Server Settings**, enable the WebSocket
+  server and set a password. In the DeckStudio window, **Settings → Features → OBS**: turn OBS on, enter host/port
+  (default `127.0.0.1:4455`) and the password, and press Test. Actions: switch scene, toggle record, toggle stream, mute an
+  input, show/hide a source in a scene. While OBS is not connected (it reconnects by itself after 2 s, 4 s, … up to 30 s)
+  OBS buttons are dimmed and do nothing; other buttons that only show OBS state are dimmed but still run their own
+  action.
+- **System sound**: `volume` (a slider button: touch it and a bar covers the whole row, drag to set 0–100 %), speaker `mute`
+  and microphone mute. A button without a sound device is dimmed. Windows is the main target (Core Audio); macOS works;
+  on Linux system sound reports "not supported".
+- **Two-state buttons**: a button's `state` sets how it looks while on (icon, colour, label). The state comes from the action
+  (record → recording, scene → current scene, mute → muted, …); a source can also be set explicitly (`obs.recording`,
+  `obs.streaming`, `obs.sourceMuted:<input>`, `obs.scene:<scene>`), e.g. a hotkey button that lights while OBS records.
+- **Files and secrets**: the host/port/enabled flag live in `obs.json` next to `deck.json`. The OBS **password is never
+  written there** (nor to `deck.json`, logs, the phone or the UI): it is kept in the OS secret store (macOS Keychain, Windows
+  Credential Manager). Without a usable secret store it falls back to a private file `obs.secret` (0600 on macOS/Linux; on Windows it inherits the config folder's permissions) and the OBS settings
+  show a warning.
+- Verification: [docs/verification/2026-12-21-wave-b.md](verification/2026-12-21-wave-b.md).
+
+## More actions: command, power, monitor, timer, brightness
+
+Buttons can do these, too, and the ready-made groups **System**, **Meeting**,
+**Window** and **Dev** add ready-made buttons in one click.
+
+- **`monitor`** shows a live number on the button: `CPU 37%`, `RAM 62%`, `GPU 12%` (`GPU —` without a GPU or NVML) or
+  `↓2.1 ↑0.3 Mbps`. The label is refreshed at most once every 2 s.
+- **`timer`** is a Pomodoro of 1–180 min. Press to start, press again to stop and reset. The label counts down as `mm:ss`
+  (the clock lives on the computer, so every phone sees the same time); when it runs out the computer shows a
+  "Pomodoro finished" notification and the button blinks 5 times.
+- **`brightness`** (Windows only) raises or lowers the screen brightness by 10 through WMI. On other systems, or when WMI is
+  not available (checked once, when DeckStudio starts), the button is dimmed.
+- **`power`** (sleep, restart, shut down) uses the button mode **`confirm`**: the button only runs after being **held for
+  1.5 s** on the phone (a ring fills while you hold). The computer measures the hold itself, so a lost or late `release`,
+  or sliding the finger off the button, never runs it. `power` needs `confirm` and `confirm` needs `power`.
+- **`command`** runs a program with separate arguments. **There is no shell**: `program` and every item of `args` reach the
+  process as they are (spaces, quotes, `&`, `|` and Unicode are not interpreted), and the phone never sends a program name
+  or an argument. **Warning:** a command runs with your user's rights, so only add commands you trust. The first time (and
+  after every change to the program, the arguments or the working folder) the desktop app asks you to confirm the exact
+  command; the stored `confirmed` hash must match or the button does nothing (the phone sees a generic error and the
+  computer logs the reason). Only the desktop app can confirm. A run is limited to 10 min; the last 20 output lines and the
+  exit code are kept, and the button shows that it is running.
+- The phone app shows the **phone's own battery** in the **Phone battery** widget (percentage and charging bolt, red at 20 % or
+  less while not charging) and, with the status line on, large beside the time in the **Clock** widget, so on the first page.
+  Where a clock is too small for that, the percentage is in its status line.
+- Verification: [docs/verification/2026-12-22-actions-pack.md](verification/2026-12-22-actions-pack.md).
+
 ## The bubble on the phone
 
 One bubble floats above every page of the phone app. Drag it to any edge; it fades after a moment. It shows what is on: the
@@ -246,24 +270,24 @@ Tap it to open it, tap beside it (or wait 10 s) to close it. Open, it has a roun
 the controls of the chosen one:
 
 - **Speaker**: play or pause the computer's sound, and the **volume of the phone** itself (−, + and a slider), which does the
-  same as the phone's volume keys. The volume is there without the Phone audio plugin, too.
+  same as the phone's volume keys. The volume is there with Phone audio off, too.
 - **Webcam** (with the Webcam plugin): start, stop, switch between front and back camera.
 - **Microphone** (with the Microphone plugin): start, stop.
 
 ## Phone as a speaker
 
-![The Phone audio section with sample data](images/phone-audio.png)
+![The Phones page with sample data](images/phones.png)
 
-Windows only for now. In **Phone audio**, click **Play on phone** next to a connected phone. Or add the **Speaker** widget to
-a page (**Pages**, group Media) and tap it on the phone. The phone plays what the computer plays, also with the screen off or another app in front. Tap again, or press Stop in the
+Windows only for now. In **Phones**, click **Play on phone** at **Speaker** of a connected phone. Or add the **Speaker** widget to
+a page (group Media) and tap it on the phone. The phone plays what the computer plays, also with the screen off or another app in front. Tap again, or press Stop in the
 notification, to end it. Several phones can listen at once; the sound is encrypted like everything else the app sends.
 
-The **Phone audio** section shows who is listening, with a volume for each phone and a **Stop** button. While a phone plays,
-the [bubble](#the-bubble-on-the-phone) on it shows a speaker. The section offers:
+While a phone plays, its card in **Phones** has a volume and a **Stop** button, and the [bubble](#the-bubble-on-the-phone) on
+the phone shows a speaker. Below the phones:
 
-- **Send one browser tab** — opens a page in Chrome or Edge (you pick which) where you choose a tab. Phones then play only
+- **What phones play** — all sound of the computer, or one browser tab. For a tab, it opens a page in Chrome or Edge (you pick which) where you choose a tab. Phones then play only
   that tab until you stop it or close the page. Safari and Firefox cannot share the sound of a tab.
-- **Listen in a browser** — off by default. A link and a QR code let any device on the network listen without the app.
+- **Listen without the app** — off by default. A link and a QR code let any device on the network listen without the app.
   Anyone with the link can listen and this sound is **not encrypted**, so use it on your home network only. **New link**
   makes the old one useless.
 
@@ -273,46 +297,44 @@ The idea comes from [RustyRelay](https://github.com/Sujalx77/RustyRelay) (MIT); 
 
 ## Phone as a webcam
 
-![The Webcam section with sample data](images/webcam.png)
-
-Needs Windows 11 and the **Webcam** plugin (**Plugins → Install**). Windows asks for administrator rights to add the
+Needs Windows 11 and the **Webcam** plugin (**Install** in **Phones** or in **Settings → Features**). Windows asks for administrator rights to add the
 camera.
 
-- Start it in the **Webcam** section with **Use as webcam**, or from the [bubble](#the-bubble-on-the-phone) on the phone. The
+- Start it in **Phones** with **Use as webcam**, or from the [bubble](#the-bubble-on-the-phone) on the phone. The
   phone asks for the camera permission the first time.
 - In Zoom, Teams, OBS and other programs choose the camera **DeckStudio Webcam**.
-- Choose front or back camera, up to 1920 × 1080, 15, 24 or 30 pictures per second, and whether to mirror the picture. A phone
+- Under **Webcam settings** choose front or back camera, up to 1920 × 1080, 15, 24 or 30 pictures per second, and whether to mirror the picture. A phone
   that cannot do this sends the nearest it can. The phone can switch cameras, too.
 - The picture is H.264 over the same encrypted connection. If the network is too slow, pictures are left out rather than
   delayed.
 - One phone at a time is the webcam.
 - A small **Webcam preview** window opens on the computer when the camera starts, wherever you started it, and closes about
   5 seconds after it stops. It stays above other windows and remembers its place. Closing it does not stop the camera;
-  **Show preview** in the **Webcam** section brings it back, and a switch there keeps it from opening by itself. The
+  **Show preview** at the phone in **Phones** brings it back, and a switch in **Webcam settings** keeps it from opening by itself. The
   preview comes straight from the phone, so check in your video program that it has chosen **DeckStudio Webcam**.
 
 ## Phone as a microphone
 
 Needs Windows, the **Microphone** plugin and the free [VB-CABLE](https://vb-audio.com/Cable/) driver by VB-Audio, which is not
-part of DeckStudio: Windows programs can only record a phone through such a virtual cable. The **Microphone** section says so
+part of DeckStudio: Windows programs can only record a phone through such a virtual cable. **Phones** says so
 when the cable is missing.
 
 - Start it with **Use as microphone**, or from the bubble on the phone. In your other programs choose the microphone
   **CABLE Output**.
-- Mute, volume (0–400 %) and noise reduction are in the **Microphone** section. How much the noise reduction does depends on
+- Mute, volume (0–400 %) and noise reduction are in **Phones**, at the phone and under **Microphone settings**. How much the noise reduction does depends on
   the phone.
 - Do not use one phone as speaker and microphone at the same time without headphones: the microphone picks up the speaker.
 - With [SoundStudio](https://github.com/rickymta/sound-studio), choose the phone under **Xuyên âm** there: the phone then
   goes straight into your headphones, apart from the music. While it is chosen there, other programs do not hear the phone.
 - If the computer is silent after installing the cable, Windows has made it the output: choose your speakers again.
 
-## Plugins
+## Features and plugins
 
-![The Plugins section](images/plugins.png)
+![The Settings page](images/settings.png)
 
-The **Plugins** section lists the parts of the app that can be turned off (phone audio, OBS, hardware monitor, now playing,
-weather, planner) and the ones to download (webcam, microphone). A part that is off does nothing in the background and phones
-do not get its widgets and buttons; your pages, buttons and settings stay.
+**Settings → Features** lists the parts of the app that can be turned off (phone audio, OBS, hardware monitor, now playing,
+weather, to-dos) and the ones to download (webcam, microphone). A part that is off does nothing in the background and phones
+do not get its widgets and buttons; your pages, buttons and settings stay. OBS and Weather have their settings here, too.
 
 Only official plugins can be installed, always in the version of the app: a release downloads them from its own GitHub
 release and checks their SHA-256. A downloaded plugin runs as a separate program that DeckStudio starts and stops. How they
@@ -329,7 +351,7 @@ DeckStudio shows system notifications on the computer and on the phone for two t
 - **Low phone battery.** When the phone is not charging and drops to the first level (default 20 %) and then the second
   (default 10 %), the phone and the computer each notify once per discharge; plugging in re-arms both.
 
-Settings are in the desktop window, **Planner** section → Reminders (on/off, lead time, day time) and **Devices** section → Battery warnings
+Settings are in the desktop window: **To-dos** → Reminders (on/off, lead time, day time) and **Settings** → Battery warnings
 (on/off and levels). They are stored in `dashboard.json` and sent to every phone. The agent must be running to notify on
 the computer; the first run on macOS asks for notification permission.
 
