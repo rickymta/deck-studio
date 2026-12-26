@@ -26,6 +26,7 @@ fn run() -> Result<(), String> {
         stdin(),
         stdout().lock(),
         deckstudio_microphone::win::WindowsOutputs::default(),
+        deckstudio_microphone::link::connect,
     )
 }
 

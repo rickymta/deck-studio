@@ -34,6 +34,8 @@ export interface MicrophoneState {
   output: Output | null
   /** Why no sound arrives, if so. */
   error: string | null
+  /** The sound goes straight into SoundStudio, not to `output`. Missing in older plugins. */
+  soundStudio?: boolean
   source: MicrophoneSource | null
   /** 0–100. */
   level: number

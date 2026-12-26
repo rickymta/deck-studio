@@ -1,8 +1,9 @@
 //! DeckStudio plugin: a phone is the microphone of the computer. What the phone hears is played
-//! into a virtual cable, where other programs record it. See "Microphone" in `protocol/PLUGINS.md`.
+//! into a virtual cable, where other programs record it, or straight into SoundStudio. See "Microphone" in `protocol/PLUGINS.md`.
 
 pub mod app;
 pub mod buffer;
+pub mod link;
 pub mod outputs;
 pub mod phone;
 pub mod playback;

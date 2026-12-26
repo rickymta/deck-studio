@@ -1,10 +1,12 @@
 //! The whole plugin through its stdin and stdout, with outputs that only pretend.
 
-use std::io::{BufReader, PipeReader, PipeWriter, Write, pipe};
+use std::io::{BufReader, PipeReader, PipeWriter, Read, Write, pipe};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
+use deckstudio_microphone::link::HELLO;
 use deckstudio_microphone::outputs::Output;
 use deckstudio_microphone::playback::{Feed, Playback};
 use deckstudio_microphone::player::{Outputs, Stream};
@@ -30,6 +32,13 @@ struct Device {
 struct Open {
     fake: Fake,
     life: u32,
+    closed: Arc<AtomicBool>,
+}
+
+impl Drop for Open {
+    fn drop(&mut self) {
+        self.closed.store(true, Ordering::Relaxed);
+    }
 }
 
 impl Fake {
@@ -66,6 +75,8 @@ impl Outputs for Fake {
             device.life
         };
         let fake = self.clone();
+        let closed = Arc::<AtomicBool>::default();
+        let ended = closed.clone();
         thread::spawn(move || {
             let mut feed = Feed::new(44_100, 2);
             let start = Instant::now();
@@ -74,7 +85,7 @@ impl Outputs for Fake {
                 let mut sound = [0.0; 882];
                 feed.fill(&playback, &mut sound);
                 let mut device = fake.0.lock().unwrap();
-                if device.life != life {
+                if device.life != life || ended.load(Ordering::Relaxed) {
                     return;
                 }
                 device.heard.extend(sound);
@@ -83,6 +94,7 @@ impl Outputs for Fake {
         Ok(Open {
             fake: self.clone(),
             life,
+            closed,
         })
     }
 }
@@ -104,6 +116,10 @@ struct Host {
 }
 
 fn start() -> Host {
+    start_beside(|| None::<PipeWriter>)
+}
+
+fn start_beside(connect: impl FnMut() -> Option<PipeWriter> + Send + 'static) -> Host {
     let dir = tempfile::tempdir().unwrap();
     let fake = Fake::default();
     fake.plug(true);
@@ -112,7 +128,7 @@ fn start() -> Host {
     let mut host = Host {
         to,
         from: BufReader::new(from),
-        plugin: thread::spawn(move || serve(input, output, outputs)),
+        plugin: thread::spawn(move || serve(input, output, outputs, connect)),
         fake,
         state: Value::Null,
         _dir: dir,
@@ -231,6 +247,42 @@ fn plays_and_survives_a_missing_output() {
 }
 
 #[test]
+fn soundstudio_gets_the_phone_instead_of_the_cable() {
+    let (mut from, to) = pipe().unwrap();
+    let mut way = Some(to);
+    let mut host = start_beside(move || way.take());
+    // Nothing is sent before a phone is there.
+    host.open_phone();
+    let heard = thread::spawn(move || {
+        let mut heard = vec![0; HELLO.len() + 2 * 48_000];
+        from.read_exact(&mut heard).unwrap();
+        // Dropping `from` is SoundStudio closing its end.
+        heard
+    });
+    host.talk(Duration::from_millis(700));
+    host.until(|state| state["soundStudio"] == true);
+    host.fake.loudest();
+    host.talk(Duration::from_millis(300));
+    assert_eq!(host.fake.loudest(), 0.0);
+    // It goes back to the cable by itself.
+    host.talk(Duration::from_millis(1000));
+    host.until(|state| state["soundStudio"] == false);
+    host.fake.loudest();
+    host.talk(Duration::from_millis(800));
+    assert_near(host.fake.loudest(), 0.5);
+
+    let heard = heard.join().unwrap();
+    assert_eq!(heard[..HELLO.len()], HELLO);
+    let samples: Vec<_> = heard[HELLO.len()..]
+        .chunks(2)
+        .map(|b| f32::from(i16::from_le_bytes([b[0], b[1]])) / 32_768.0)
+        .collect();
+    let full = samples.iter().filter(|x| (**x - 0.5).abs() < 0.01).count();
+    assert!(full > 40_000, "only {full} of 48000 samples arrived");
+    host.end();
+}
+
+#[test]
 fn ends_when_it_is_told_to() {
     let mut host = start();
     host.send(&HostMessage::Shutdown {});
@@ -245,7 +297,7 @@ fn a_broken_host_ends_it() {
 
     let (input, mut to) = pipe().unwrap();
     write_message(&mut to, &HostMessage::Shutdown {}).unwrap();
-    assert!(serve(input, Vec::new(), Fake::default()).is_err());
+    assert!(serve(input, Vec::new(), Fake::default(), || None::<PipeWriter>).is_err());
 }
 
 #[test]

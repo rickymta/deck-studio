@@ -94,7 +94,13 @@ export default function MicrophoneSection({ state, devices, call, openLink }: Pr
       )}
 
       <Card title="Phones" description="Use a phone as the microphone of this computer.">
-        {state.output?.virtual && (
+        {state.soundStudio && (
+          <p className="text-sm">
+            SoundStudio plays this phone in your headphones, apart from the music. Other programs do
+            not hear it until you deselect the phone under “Xuyên âm” there.
+          </p>
+        )}
+        {!state.soundStudio && state.output?.virtual && (
           <p className="text-sm">
             In your other programs, choose the microphone{' '}
             <strong className="font-semibold">“{recordingName(state.output)}”</strong>.

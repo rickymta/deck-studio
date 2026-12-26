@@ -298,6 +298,8 @@ when the cable is missing.
 - Mute, volume (0–400 %) and noise reduction are in the **Microphone** section. How much the noise reduction does depends on
   the phone.
 - Do not use one phone as speaker and microphone at the same time without headphones: the microphone picks up the speaker.
+- With [SoundStudio](https://github.com/rickymta/sound-studio), choose the phone under **Xuyên âm** there: the phone then
+  goes straight into your headphones, apart from the music. While it is chosen there, other programs do not hear the phone.
 - If the computer is silent after installing the cable, Windows has made it the output: choose your speakers again.
 
 ## Plugins
