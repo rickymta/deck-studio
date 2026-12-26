@@ -18,6 +18,11 @@ Thay đổi từ v0.0.7.
 - **Settings**: bật, tắt, cài tính năng; OBS; thành phố thời tiết; cảnh báo pin.
 - Cửa sổ thu nhỏ được tới 900 × 600.
 
+Sửa lỗi:
+
+- Micro điện thoại không còn tiếng "tách" khi mạng chập chờn làm tiếng tới trễ rồi có lại ngay.
+- Khởi động plugin vừa cài không còn thỉnh thoảng hỏng trên Linux.
+
 Lưu ý:
 
 - Trang, nút và cài đặt cũ giữ nguyên, không phải làm lại gì.
