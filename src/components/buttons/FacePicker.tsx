@@ -14,7 +14,7 @@ import Button from '../ui/Button'
 import { inputClass } from '../ui/Field'
 
 const KINDS = ['none', 'image', 'glyph', 'builtin'] as const
-const LABELS = { none: 'None', image: 'Image', glyph: 'Glyph', builtin: 'Built-in' }
+const LABELS = { none: 'None', image: 'Image', glyph: 'Text', builtin: 'Icons' }
 
 function BuiltinTile({
   icon,
@@ -53,10 +53,12 @@ function BuiltinTile({
   )
 }
 
+const DEFAULT_LEGEND = 'Icon'
+
 export default function FacePicker({
   face,
   onChange,
-  legend = 'Face',
+  legend = DEFAULT_LEGEND,
 }: {
   face: Face
   onChange: (f: Face) => void
@@ -121,7 +123,7 @@ export default function FacePicker({
     setError(null)
   }
 
-  const prefix = legend === 'Face' ? '' : `${legend}: `
+  const prefix = legend === DEFAULT_LEGEND ? '' : `${legend}: `
   return (
     <fieldset>
       <legend className="text-xs uppercase tracking-wide text-muted">{legend}</legend>
@@ -159,7 +161,7 @@ export default function FacePicker({
       )}
       {face.kind === 'glyph' && (
         <input
-          aria-label={`${prefix}Glyph text`}
+          aria-label={`${prefix}Text to show`}
           value={face.text}
           maxLength={16}
           placeholder="1–4 characters or an emoji"

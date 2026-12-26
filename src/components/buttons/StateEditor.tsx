@@ -69,7 +69,7 @@ export default function StateEditor({
 
   return (
     <fieldset>
-      <legend className="text-xs uppercase tracking-wide text-muted">State</legend>
+      <legend className="text-xs uppercase tracking-wide text-muted">When it is on</legend>
       {slider || system || live ? (
         <div className="mt-1 text-xs text-muted">
           <p>
@@ -134,10 +134,14 @@ export default function StateEditor({
             checked={hasFace}
             onChange={(e) => set({ onFace: e.target.checked ? { kind: 'none' } : null })}
           />
-          Different face when on
+          Different icon when on
         </label>
         {st.onFace && (
-          <FacePicker legend="On face" face={st.onFace} onChange={(onFace) => set({ onFace })} />
+          <FacePicker
+            legend="Icon when on"
+            face={st.onFace}
+            onChange={(onFace) => set({ onFace })}
+          />
         )}
 
         <div className="flex items-center gap-2 text-sm">

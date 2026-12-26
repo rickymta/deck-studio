@@ -50,7 +50,7 @@ Every feature in detail: options, files, limits and how things behave. For an ov
 - Paired devices are stored in `devices.json` under the user config folder
   (`~/Library/Application Support/DeckStudio/` on macOS, `%APPDATA%\DeckStudio\` on Windows,
   `~/.config/DeckStudio/` on Linux). It holds the device tokens: keep it private. If the file is
-  corrupt the agent reports an error and does not start (it never overwrites the file). Revoke a device
+  corrupt the agent reports an error and does not start (it never overwrites the file). Unpair a device
   from the device list in the desktop window; delete the file to forget every device.
 - Tray: closing the window keeps the agent running in the system tray (tooltip shows the connection
   count; menu: Open DeckStudio, Add device…, Quit). Use **Quit** to stop it. An option starts it with the system.

@@ -101,7 +101,7 @@ export default function PageHeader({
           onChange={(e) => onChange({ name: e.target.value })}
           className={`${inputClass} h-9 min-w-40 max-w-80 flex-1`}
         />
-        <Toggle label="Shown" checked={page.enabled} onChange={onShown} />
+        <Toggle label="Show on phone" checked={page.enabled} onChange={onShown} />
         {!page.enabled && <span className="text-xs text-warn">Hidden on the phone</span>}
         <div className="ml-auto flex gap-2">
           <Button

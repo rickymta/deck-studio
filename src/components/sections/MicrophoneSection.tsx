@@ -157,7 +157,7 @@ export default function MicrophoneSection({ state, devices, call, openLink }: Pr
             checked={settings.noiseSuppression}
             onChange={(noiseSuppression) => change({ ...settings, noiseSuppression })}
           />
-          <Field label="Play into">
+          <Field label="Send the sound to">
             <Select
               value={settings.output ?? ''}
               options={outputOptions({ ...state, settings })}

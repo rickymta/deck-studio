@@ -97,8 +97,8 @@ export default function Inspector({
       </div>
       <FacePicker face={button.face} onChange={(face) => onChange({ face })} />
       <fieldset>
-        <legend className="text-xs uppercase tracking-wide text-muted">Mode</legend>
-        <div role="radiogroup" aria-label="Mode" className="mt-1 flex gap-1">
+        <legend className="text-xs uppercase tracking-wide text-muted">Press</legend>
+        <div role="radiogroup" aria-label="Press" className="mt-1 flex gap-1">
           {(button.mode === 'slider'
             ? (['slider'] as const)
             : button.mode === 'confirm'

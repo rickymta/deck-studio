@@ -68,11 +68,11 @@ export default function DeviceList({ devices, now, onChanged }: Props) {
               {pending === device.deviceId ? (
                 <span
                   role="group"
-                  aria-label={`Confirm revoke ${device.name}`}
+                  aria-label={`Confirm unpair ${device.name}`}
                   className="flex items-center gap-2"
                 >
                   <span className="text-sm text-text">
-                    Revoke {device.name}? This phone will need to pair again.
+                    Unpair {device.name}? This phone will need to pair again.
                   </span>
                   <Button onClick={() => void revoke(device)} variant="danger">
                     Confirm
@@ -84,7 +84,7 @@ export default function DeviceList({ devices, now, onChanged }: Props) {
                   variant="danger"
                   onClick={() => setPending(requestRevoke(pending, device.deviceId))}
                 >
-                  Revoke
+                  Unpair
                 </Button>
               )}
             </li>
