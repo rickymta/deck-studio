@@ -106,7 +106,7 @@ describe('validateDeck', () => {
     expect(m.some((x) => x.includes('grid 9x3 is outside 1..=8'))).toBe(true)
     expect(m).toContain('button `h`: hold mode requires a hotkey action')
     expect(m.some((x) => x.startsWith('button `u`: URL'))).toBe(true)
-    expect(m.some((x) => x.startsWith('button `g`: glyph is not allowed'))).toBe(true)
+    expect(m.some((x) => x.startsWith('button `g`: the icon text is not allowed'))).toBe(true)
     expect(m).toContain('button `v`: sound volume 101 is above 100')
     expect(m.some((x) => x.startsWith('button `k`: invalid hotkey'))).toBe(true)
   })
@@ -567,7 +567,7 @@ describe('obs / system / state validation (parity with Rust)', () => {
 
   it('onFace glyph is validated like a face', () => {
     expect(msgs(withBtn(btn('g', 0, { state: { onFace: { kind: 'glyph', text: '' } } })))).toEqual([
-      'button `g`: glyph is not allowed: it must be 1 to 4 characters',
+      'button `g`: the icon text is not allowed: it must be 1 to 4 characters',
     ])
   })
 

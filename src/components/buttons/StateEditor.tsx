@@ -76,19 +76,19 @@ export default function StateEditor({
             {slider
               ? 'A volume slider follows the system volume; it has no on/off source.'
               : live
-                ? 'This button shows its own live label or running state; a state source would override it.'
+                ? 'This button shows its own live label or running state; a condition of your own would override it.'
                 : 'System buttons follow the system audio state; they have no on/off source.'}
           </p>
           {st.source != null && (
             <Button onClick={() => set({ source: null })} className="mt-1">
-              Remove state source
+              Remove the condition
             </Button>
           )}
         </div>
       ) : (
         <div className="mt-1 space-y-2">
           <select
-            aria-label="State source"
+            aria-label="Counts as on when"
             value={src.kind}
             onChange={(e) => {
               const kind = e.target.value as StateSourceKind
@@ -175,7 +175,7 @@ export default function StateEditor({
         </label>
       </div>
 
-      <div className="mt-3 flex gap-3" aria-label="State preview">
+      <div className="mt-3 flex gap-3" aria-label="Off and on preview">
         <Tile caption="Off" label={button.label} face={button.face} bg={button.bg} fg={button.fg} />
         <Tile
           caption="On"

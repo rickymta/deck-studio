@@ -85,7 +85,7 @@ export default function Inspector({
           />
         </label>
         <label>
-          <span className="block text-xs uppercase tracking-wide text-muted">Text</span>
+          <span className="block text-xs uppercase tracking-wide text-muted">Text color</span>
           <input
             type="color"
             aria-label="Text color"

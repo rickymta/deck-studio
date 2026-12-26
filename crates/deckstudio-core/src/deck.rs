@@ -303,7 +303,7 @@ pub enum DeckError {
     },
     #[error("button `{0}`: launch target is empty")]
     EmptyLaunch(String),
-    #[error("button `{button}`: glyph is not allowed: {reason}")]
+    #[error("button `{button}`: the icon text is not allowed: {reason}")]
     BadGlyph {
         button: String,
         reason: &'static str,

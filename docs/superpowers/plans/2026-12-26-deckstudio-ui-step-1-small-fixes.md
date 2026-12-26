@@ -1,6 +1,6 @@
 # UI step 1: small fixes Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [x]`) syntax for tracking.
 
 **Goal:** Remove the small annoyances of the desktop app without moving anything between sections.
 
@@ -27,31 +27,31 @@
 
 **Files:** modify `src/components/pages/PagesSection.tsx`.
 
-- [ ] Add `'clear'` to `OpenDialog`; `onClear` only opens it. In `confirm`: title `Clear page?`, text `All widgets on “<page name>” will be
+- [x] Add `'clear'` to `OpenDialog`; `onClear` only opens it. In `confirm`: title `Clear page?`, text `All widgets on “<page name>” will be
       removed.`, action `Clear page`. Its `run` does what `onClear` does today, then closes the dialog.
-- [ ] In the demo (`pnpm dev`): Clear → Cancel leaves the page as it was and Save stays disabled; Clear → Clear page empties
+- [x] In the demo (`pnpm dev`): Clear → Cancel leaves the page as it was and Save stays disabled; Clear → Clear page empties
       it; Revert brings it back.
-- [ ] Commit `feat(ui): ask before clearing a page`.
+- [x] Commit `feat(ui): ask before clearing a page`.
 
 ### Task 2: Order and repeated texts
 
 **Files:** modify `src/components/sections/{DevicesSection,WebcamSection,MicrophoneSection}.tsx`,
 `src/components/buttons/ButtonsPanel.tsx`.
 
-- [ ] `DevicesSection` order: `Alert`, `DeviceList`, `PairingPanel`, `PhoneAppCard`, manual address, battery warnings. With no paired
+- [x] `DevicesSection` order: `Alert`, `DeviceList`, `PairingPanel`, `PhoneAppCard`, manual address, battery warnings. With no paired
       device: `PhoneAppCard`, `PairingPanel`, manual address, battery warnings, and no empty list.
-- [ ] `WebcamSection`, card Phones: the description is only `In your video program, choose the camera “DeckStudio Webcam”.`
-- [ ] `MicrophoneSection`, card Phones: no description.
-- [ ] `ButtonsPanel`: the card with OBS and the audio status moves below `PresetLibrary`. When OBS is off it still shows the audio status.
-- [ ] Look at the four sections in the demo at 1280×800, with and without paired devices.
-- [ ] Commit `feat(ui): put what is used most first`.
+- [x] `WebcamSection`, card Phones: the description is only `In your video program, choose the camera “DeckStudio Webcam”.`
+- [x] `MicrophoneSection`, card Phones: no description.
+- [x] `ButtonsPanel`: the card with OBS and the audio status moves below `PresetLibrary`. When OBS is off it still shows the audio status.
+- [x] Look at the four sections in the demo at 1280×800, with and without paired devices.
+- [x] Commit `feat(ui): put what is used most first`.
 
 ### Task 3: Plain words
 
 **Files:** modify `src/components/buttons/{FacePicker,StateEditor,Inspector}.tsx`, `src/components/sections/MicrophoneSection.tsx`,
 `src/components/DeviceList.tsx`, `src/components/pages/PageHeader.tsx`, `docs/guide.md`.
 
-- [ ] Replace:
+- [x] Replace:
 
 | Where | Now | New |
 |---|---|---|
@@ -63,11 +63,11 @@
 | DeviceList | `Revoke`, `Revoke <name>? …`, aria `Confirm revoke` | `Unpair`, `Unpair <name>? …`, `Confirm unpair` |
 | PageHeader toggle | `Shown` | `Show on phone` |
 
-- [ ] `FacePicker` compares its legend with `'Face'` to choose the aria prefix: compare with the new default legend.
-- [ ] Only shown texts and aria labels change: names in code, `deck.json` and the protocol stay.
-- [ ] `grep -rn "Glyph\|Built-in\|Play into\|Revoke\|On face" src docs/guide.md`: what is left is code or data, not text for the user.
-- [ ] "Downloads" and "Parts of DeckStudio" stay until step 2 replaces that page.
-- [ ] Commit `feat(ui): plainer words`.
+- [x] `FacePicker` compares its legend with `'Face'` to choose the aria prefix: compare with the new default legend.
+- [x] Only shown texts and aria labels change: names in code, `deck.json` and the protocol stay.
+- [x] `grep -rn "Glyph\|Built-in\|Play into\|Revoke\|On face" src docs/guide.md`: what is left is code or data, not text for the user.
+- [x] "Downloads" and "Parts of DeckStudio" stay until step 2 replaces that page.
+- [x] Commit `feat(ui): plainer words`.
 
 ### Task 4: Finish
 

@@ -330,7 +330,7 @@ export function validateDeck(d: DeckConfig): DeckIssue[] {
       }
       if (b.face.kind === 'glyph') {
         const reason = glyphReason(b.face.text)
-        if (reason) add(`button \`${b.id}\`: glyph is not allowed: ${reason}`, p.id, b.id)
+        if (reason) add(`button \`${b.id}\`: the icon text is not allowed: ${reason}`, p.id, b.id)
       }
       validateModeAndState(b, (m) => add(m, p.id, b.id))
       validateAction(b, pages, (m) => add(m, p.id, b.id))
@@ -496,7 +496,7 @@ function validateModeAndState(b: ButtonDef, add: (m: string) => void) {
   if (st.onFace?.kind === 'glyph') {
     const reason = glyphReason(st.onFace.text)
     if (reason) {
-      add(`button \`${b.id}\`: glyph is not allowed: ${reason}`)
+      add(`button \`${b.id}\`: the icon text is not allowed: ${reason}`)
       return
     }
   }

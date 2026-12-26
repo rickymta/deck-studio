@@ -65,8 +65,8 @@ changes, which are kept while you look at another one.
 
 - **Pages** — the widget pages the phone shows (see [Pages and widgets](#pages-and-widgets)).
 - **Buttons** — the button deck and OBS.
-- **Planner** — the weather city, the to-do list and the notification settings.
-- **Devices** — pairing QR, paired devices, addresses to type on the phone.
+- **Planner** — the weather city, the to-do list and its reminders.
+- **Devices** — pairing QR, paired devices, addresses to type on the phone, battery warnings.
 - **Phone audio** — who hears this computer, and how (see [Phone as a speaker](#phone-as-a-speaker)).
 - **Webcam** and **Microphone** — only with their plugins (see [Phone as a webcam](#phone-as-a-webcam) and
   [Phone as a microphone](#phone-as-a-microphone)).
@@ -76,7 +76,7 @@ changes, which are kept while you look at another one.
 ## Button editor
 
 The **Buttons** section of the desktop window edits the deck shown by the **Button grid** widget: several button pages, folders (a folder page gets an
-automatic Back button in slot 0), a 1–8 × 1–8 grid per page, drag-and-drop placement, and a face for every button — your own
+automatic Back button in slot 0), a 1–8 × 1–8 grid per page, drag-and-drop placement, and an icon for every button — your own
 image, up to four characters of text, or one of the built-in DeckStudio icons. Actions: `hotkey` (tap or hold), `text`,
 `launch`, `url` (http/https only), `media` (play/pause, next, prev, mute, volume; not supported on macOS), `sound` (press to
 play, press again to stop; WAV/MP3/OGG ≤ 10 MB and ≤ 60 s) and `page` (go to a page, open a folder, back). The preset library
@@ -111,7 +111,7 @@ something on the computer.
 - **System sound**: `volume` (a slider button: touch it and a bar covers the whole row, drag to set 0–100 %), speaker `mute`
   and microphone mute. A button without a sound device is dimmed. Windows is the main target (Core Audio); macOS works;
   on Linux system sound reports "not supported".
-- **Two-state buttons**: a button's `state` sets how it looks while on (face, colour, label). The state comes from the action
+- **Two-state buttons**: a button's `state` sets how it looks while on (icon, colour, label). The state comes from the action
   (record → recording, scene → current scene, mute → muted, …); a source can also be set explicitly (`obs.recording`,
   `obs.streaming`, `obs.sourceMuted:<input>`, `obs.scene:<scene>`), e.g. a hotkey button that lights while OBS records.
 - **Files and secrets**: the host/port/enabled flag live in `obs.json` next to `deck.json`. The OBS **password is never
@@ -329,8 +329,8 @@ DeckStudio shows system notifications on the computer and on the phone for two t
 - **Low phone battery.** When the phone is not charging and drops to the first level (default 20 %) and then the second
   (default 10 %), the phone and the computer each notify once per discharge; plugging in re-arms both.
 
-Settings are in the desktop window, **Planner** section → Notifications (reminders on/off, lead time, day time, battery
-on/off and levels). They are stored in `dashboard.json` and sent to every phone. The agent must be running to notify on
+Settings are in the desktop window, **Planner** section → Reminders (on/off, lead time, day time) and **Devices** section → Battery warnings
+(on/off and levels). They are stored in `dashboard.json` and sent to every phone. The agent must be running to notify on
 the computer; the first run on macOS asks for notification permission.
 
 On Android 13+ the app asks for the notification permission once, the first time a switch is on; if you decline,

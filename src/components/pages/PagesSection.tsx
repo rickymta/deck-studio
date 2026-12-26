@@ -329,7 +329,7 @@ export default function PagesSection({ active, off, onActions, onEditButtons }: 
       </div>
 
       <TemplateDialog
-        open={dialog === 'new' || dialog === 'replace'}
+        open={active && (dialog === 'new' || dialog === 'replace')}
         title={dialog === 'replace' ? 'Replace with a template' : 'New page'}
         templates={templates}
         data={data}
@@ -342,7 +342,8 @@ export default function PagesSection({ active, off, onActions, onEditButtons }: 
         onClose={() => setDialog(null)}
       />
       <Dialog
-        open={confirm !== null}
+        // A modal of a hidden section would block the whole window.
+        open={active && confirm !== null}
         title={confirm?.title ?? ''}
         onClose={() => setDialog(null)}
         footer={
