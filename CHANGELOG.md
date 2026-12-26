@@ -2,6 +2,30 @@
 
 Các thay đổi đáng chú ý của DeckStudio. File này do `pnpm release` cập nhật.
 
+## v0.0.8 - 2026-12-26
+
+Thay đổi từ v0.0.7.
+
+**App máy tính có giao diện mới**, 4 mục thay cho 8:
+
+- **Phone screen** gộp Pages và Buttons cũ. Bấm thẳng vào nút hoặc widget trên hình điện thoại để sửa; phần cài đặt mở ngay
+  bên cạnh. Nhấp đúp một nút thư mục để vào trong.
+- Trang, widget và nút dùng chung một lần **Save** (Ctrl+S), cùng **Undo** và **Redo** (Ctrl+Z, Ctrl+Y). Điện thoại chỉ đổi khi
+  bạn bấm Save.
+- **Button sets** liệt kê mọi bộ nút và thư mục, kèm trang đang dùng. Bộ nút đang được dùng thì không xoá được.
+- **Phones**: mỗi điện thoại một thẻ, có công tắc loa, webcam và micro. Cài plugin Webcam và Microphone ngay tại đây.
+- **To-dos**: danh sách việc và nhắc hẹn.
+- **Settings**: bật, tắt, cài tính năng; OBS; thành phố thời tiết; cảnh báo pin.
+- Cửa sổ thu nhỏ được tới 900 × 600.
+
+Lưu ý:
+
+- Trang, nút và cài đặt cũ giữ nguyên, không phải làm lại gì.
+- App điện thoại lần này không có tính năng mới. APK chưa có khoá ký cố định, nên Android có thể bắt gỡ app cũ trước khi cài;
+  khi đó cần ghép nối lại.
+- Plugin Webcam và Microphone tự cập nhật khi mở app bản mới.
+- File cài và plugin chưa được ký số, Windows và macOS có thể cảnh báo khi mở.
+
 ## v0.0.7 - 2026-12-26
 
 Thay đổi từ v0.0.6.
