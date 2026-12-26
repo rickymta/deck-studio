@@ -71,8 +71,10 @@ To-dos remind you on the computer and on the phone, and both warn you when the p
 - **Wireless speaker**: hear the computer on one or several phones at once, or send them only **one tab of Chrome or Edge**.
   Devices without the app can listen in a browser, if you allow it.
 - **Webcam**: programs such as Zoom, Teams and OBS see a camera named **DeckStudio Webcam**. Front or back camera, up to
-  Full HD and 30 pictures per second.
-- **Microphone**: use the phone in calls and recordings, with mute, volume and noise reduction.
+  Full HD and 30 pictures per second. A small **preview window** on the computer opens by itself, so you see what the camera
+  sees.
+- **Microphone**: use the phone in calls and recordings, with mute, volume and noise reduction. With
+  [SoundStudio](https://github.com/rickymta/sound-studio) 0.0.3 or later you can also hear it straight in your headphones.
 
 On the phone all three are in one **bubble** that floats above every page, together with the phone's own volume. It shows what
 is on, and stays clearly visible for as long as the camera or the microphone is.
