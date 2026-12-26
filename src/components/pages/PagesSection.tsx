@@ -39,7 +39,7 @@ import TemplateDialog from './TemplateDialog'
 import WidgetCatalog from './WidgetCatalog'
 import WidgetInspector from './WidgetInspector'
 
-type OpenDialog = 'new' | 'replace' | 'delete' | { replaceWith: PageTemplate }
+type OpenDialog = 'new' | 'replace' | 'clear' | 'delete' | { replaceWith: PageTemplate }
 
 /** Why the last click did nothing, shown in the card that was clicked. */
 interface Notice {
@@ -203,6 +203,11 @@ export default function PagesSection({ active, off, onActions, onEditButtons }: 
     commit(next)
     selectPage(next.pages[index + 1].id)
   }
+  const clearPage = () => {
+    editPage({ ...page, widgets: [] })
+    setWidgetId(null)
+    setDialog(null)
+  }
   const deletePage = () => {
     const pages = draft.pages.filter((p) => p !== page)
     commit({ ...draft, pages })
@@ -219,14 +224,21 @@ export default function PagesSection({ active, off, onActions, onEditButtons }: 
           action: 'Delete page',
           run: deletePage,
         }
-      : dialog !== null && typeof dialog === 'object'
+      : dialog === 'clear'
         ? {
-            title: 'Replace widgets?',
-            text: `The widgets on “${page.name}” will be replaced with the ${dialog.replaceWith.name} template.`,
-            action: 'Replace',
-            run: () => replaceWith(dialog.replaceWith),
+            title: 'Clear page?',
+            text: `All widgets on “${page.name}” will be removed.`,
+            action: 'Clear page',
+            run: clearPage,
           }
-        : null
+        : dialog !== null && typeof dialog === 'object'
+          ? {
+              title: 'Replace widgets?',
+              text: `The widgets on “${page.name}” will be replaced with the ${dialog.replaceWith.name} template.`,
+              action: 'Replace',
+              run: () => replaceWith(dialog.replaceWith),
+            }
+          : null
 
   return (
     <div className="grid gap-4 lg:grid-cols-[15rem_minmax(0,1fr)]">
@@ -253,10 +265,7 @@ export default function PagesSection({ active, off, onActions, onEditButtons }: 
             onMove={(to) => commit(movePage(draft, index, to))}
             onReplace={() => setDialog('replace')}
             onDuplicate={copyPage}
-            onClear={() => {
-              editPage({ ...page, widgets: [] })
-              setWidgetId(null)
-            }}
+            onClear={() => setDialog('clear')}
             onDelete={() => {
               if (isLastShown(draft, page.id)) refuseLastShown()
               else setDialog('delete')
