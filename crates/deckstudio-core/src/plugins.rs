@@ -97,8 +97,8 @@ const KNOWN: [Known; 8] = [
     built_in(WEATHER, "Weather", "The weather widget and its forecast."),
     built_in(
         PLANNER,
-        "Planner",
-        "To-dos and their reminders on the computer and on phones.",
+        "To-dos",
+        "Your to-do list and its reminders on the computer and on phones.",
     ),
 ];
 

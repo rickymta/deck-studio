@@ -577,7 +577,7 @@ export default function ScreenSection({ active, off, onActions }: Props) {
 
         <div
           ref={column}
-          className="min-w-0 scroll-mt-4 space-y-3 min-[1100px]:sticky min-[1100px]:top-0 min-[1100px]:max-h-[calc(100vh-13.5rem)] min-[1100px]:overflow-y-auto"
+          className="min-w-0 scroll-mt-4 space-y-3 min-[1100px]:sticky min-[1100px]:top-0 min-[1100px]:max-h-[calc(100vh-15.75rem)] min-[1100px]:overflow-y-auto"
         >
           <Alert message={notice} />
           {button && set && slot !== null ? (

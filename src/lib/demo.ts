@@ -688,7 +688,7 @@ const samplePlugins = (): Plugin[] => [
   ),
   builtIn('media', 'Now playing', 'The widget with the song that is playing and its controls.'),
   builtIn('weather', 'Weather', 'The weather widget and its forecast.'),
-  builtIn('planner', 'Planner', 'To-dos and their reminders on the computer and on phones.'),
+  builtIn('planner', 'To-dos', 'Your to-do list and its reminders on the computer and on phones.'),
 ]
 
 // The first `state` of the downloaded plugins; see protocol/PLUGINS.md.

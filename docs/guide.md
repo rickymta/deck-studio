@@ -278,11 +278,11 @@ the controls of the chosen one:
 
 ![The Phones page with sample data](images/phones.png)
 
-Windows only for now. In **Phones**, click **Play on phone** at **Speaker** of a connected phone. Or add the **Speaker** widget to
+Windows only for now. In **Phones**, turn on **Speaker** at a connected phone. Or add the **Speaker** widget to
 a page (group Media) and tap it on the phone. The phone plays what the computer plays, also with the screen off or another app in front. Tap again, or press Stop in the
 notification, to end it. Several phones can listen at once; the sound is encrypted like everything else the app sends.
 
-While a phone plays, its card in **Phones** has a volume and a **Stop** button, and the [bubble](#the-bubble-on-the-phone) on
+While a phone plays, its card in **Phones** has a volume, and the [bubble](#the-bubble-on-the-phone) on
 the phone shows a speaker. Below the phones:
 
 - **What phones play** — all sound of the computer, or one browser tab. For a tab, it opens a page in Chrome or Edge (you pick which) where you choose a tab. Phones then play only
@@ -300,7 +300,7 @@ The idea comes from [RustyRelay](https://github.com/Sujalx77/RustyRelay) (MIT); 
 Needs Windows 11 and the **Webcam** plugin (**Install** in **Phones** or in **Settings → Features**). Windows asks for administrator rights to add the
 camera.
 
-- Start it in **Phones** with **Use as webcam**, or from the [bubble](#the-bubble-on-the-phone) on the phone. The
+- Turn on **Webcam** at the phone in **Phones**, or start it from the [bubble](#the-bubble-on-the-phone) on the phone. The
   phone asks for the camera permission the first time.
 - In Zoom, Teams, OBS and other programs choose the camera **DeckStudio Webcam**.
 - Under **Webcam settings** choose front or back camera, up to 1920 × 1080, 15, 24 or 30 pictures per second, and whether to mirror the picture. A phone
@@ -319,7 +319,7 @@ Needs Windows, the **Microphone** plugin and the free [VB-CABLE](https://vb-audi
 part of DeckStudio: Windows programs can only record a phone through such a virtual cable. **Phones** says so
 when the cable is missing.
 
-- Start it with **Use as microphone**, or from the bubble on the phone. In your other programs choose the microphone
+- Turn on **Microphone** at the phone in **Phones**, or start it from the bubble on the phone. In your other programs choose the microphone
   **CABLE Output**.
 - Mute, volume (0–400 %) and noise reduction are in **Phones**, at the phone and under **Microphone settings**. How much the noise reduction does depends on
   the phone.
