@@ -165,7 +165,7 @@ export default function MicrophoneSection({ state, devices, call, openLink }: Pr
               className="max-w-full"
             />
           </Field>
-          {state.output && !state.output.virtual && (
+          {!state.soundStudio && state.output && !state.output.virtual && (
             <p className="text-sm text-warn">
               This does not look like a virtual cable. Other programs may not be able to record it,
               and a phone that hears itself from a speaker makes a loud howl.

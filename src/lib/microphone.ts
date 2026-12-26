@@ -71,7 +71,8 @@ export function recordingName(output: Output): string {
   return name.replace(/ in(put)?\b.*$/i, '') + ' Output'
 }
 
-/** Whether to say that a virtual cable is missing. */
+/** Whether to say that a virtual cable is missing. SoundStudio gets the sound without one. */
 export function needsCable(state: MicrophoneState): boolean {
+  if (state.soundStudio) return false
   return state.settings.output === null && state.output === null && state.error === null
 }

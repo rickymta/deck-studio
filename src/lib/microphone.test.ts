@@ -68,5 +68,6 @@ describe('microphone', () => {
     expect(needsCable(none)).toBe(true)
     expect(needsCable({ ...none, error: 'Windows does not list its sound devices' })).toBe(false)
     expect(needsCable({ ...none, settings: withOutput('gone') })).toBe(false)
+    expect(needsCable({ ...none, soundStudio: true })).toBe(false)
   })
 })
