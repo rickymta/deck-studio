@@ -54,7 +54,15 @@ describe('demo', () => {
 
   it('rejects what needs the real computer', () => {
     const demo = createDemo(vi.fn())
-    expect(() => demo('start_pairing')).toThrow('Not available in demo')
+    expect(() => demo('import_icon')).toThrow('Not available in demo')
+  })
+
+  it('starts in the state that the address asks for', () => {
+    const demo = createDemo(vi.fn(), { webcam: 'failed', cable: 'none', phones: 'none' })
+    const plugin = (id: string) => (demo('plugins') as Plugin[]).find((p) => p.id === id)!
+    expect(plugin('webcam')).toMatchObject({ installed: true, status: 'failed' })
+    expect(plugin('microphone')).toMatchObject({ status: 'running', state: { output: null } })
+    expect(demo('list_devices')).toEqual([])
   })
 
   it('installs, turns off and removes the webcam', () => {

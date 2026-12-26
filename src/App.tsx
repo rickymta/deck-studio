@@ -1,23 +1,23 @@
 import { getVersion } from '@tauri-apps/api/app'
 import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import Alert from './components/Alert'
 import ButtonsPanel from './components/buttons/ButtonsPanel'
 import PagesSection from './components/pages/PagesSection'
-import DevicesSection from './components/sections/DevicesSection'
-import GeneralSection from './components/sections/GeneralSection'
-import PhoneAudioSection from './components/sections/PhoneAudioSection'
-import PlannerSection from './components/sections/PlannerSection'
-import PluginsSection from './components/sections/PluginsSection'
-import MicrophonePage from './components/sections/MicrophonePage'
-import WebcamPage from './components/sections/WebcamPage'
+import AddPhoneDialog, { type AddStep } from './components/phones/AddPhoneDialog'
+import PhonesSection from './components/sections/PhonesSection'
+import SettingsSection from './components/sections/SettingsSection'
+import TodosSection from './components/sections/TodosSection'
+import type { Wanted } from './components/settings/FeatureList'
 import AppShell from './components/shell/AppShell'
+import Button from './components/ui/Button'
 import type { DeckTarget } from './lib/deck'
 import type { SectionActions, SectionId } from './lib/dirty'
 import type { DevicesChanged, DeviceView } from './lib/pairing'
 import { offPlugins, usePlugins, visibleSections } from './lib/plugins'
-import type { ServerInfo } from './lib/serverInfo'
+import { endpoints, type ServerInfo } from './lib/serverInfo'
+import { OpenSettings, type SettingsTarget } from './lib/settingsLink'
 
 const POLL_MS = 2000
 
@@ -25,26 +25,37 @@ export default function App() {
   const [info, setInfo] = useState<ServerInfo | null>(null)
   const [failure, setFailure] = useState<string | null>(null)
   const [version, setVersion] = useState<string | null>(null)
-  const [devices, setDevices] = useState<DeviceView[]>([])
+  const [devices, setDevices] = useState<DeviceView[] | null>(null)
   const [deviceFailure, setDeviceFailure] = useState<string | null>(null)
   const [now, setNow] = useState(() => Date.now())
-  const [wanted, setSection] = useState<SectionId>('pages')
+  /** Null until the user has chosen a section. */
+  const [chosen, setSection] = useState<SectionId | null>(null)
+  /** Without any phone, the first thing to do is to add one. Decided once. */
+  const [start, setStart] = useState<SectionId>('pages')
+  const [adding, setAdding] = useState<AddStep | null>(null)
+  const [wantedSettings, setWantedSettings] = useState<Wanted | null>(null)
   const [pagesActions, setPagesActions] = useState<SectionActions>({ dirty: false })
   const [buttonsDirty, setButtonsDirty] = useState(false)
   const [deckTarget, setDeckTarget] = useState<DeckTarget | null>(null)
   const { plugins, failure: pluginFailure } = usePlugins()
   const off = useMemo(() => offPlugins(plugins), [plugins])
-  const webcam = plugins?.find((p) => p.id === 'webcam')
-  const microphone = plugins?.find((p) => p.id === 'microphone')
 
   const sections = visibleSections(plugins)
   const has = (id: SectionId) => sections.some((s) => s.id === id)
-  // The open page goes when its plugin does; the list of plugins then says why.
-  const section = has(wanted) ? wanted : 'plugins'
+  // The open page goes when its plugin does; the settings then say why.
+  const wanted = chosen ?? start
+  const section = has(wanted) ? wanted : 'settings'
+  const openSettings = useCallback((target: SettingsTarget) => {
+    setSection('settings')
+    setWantedSettings((last) => ({ target, turn: (last?.turn ?? 0) + 1 }))
+  }, [])
 
+  const first = useRef(true)
   const refreshDevices = useCallback(() => {
     invoke<DeviceView[]>('list_devices')
       .then((next) => {
+        if (first.current && next.length === 0) setStart('phones')
+        first.current = false
         setDevices(next)
         setDeviceFailure(null)
       })
@@ -69,10 +80,13 @@ export default function App() {
   }, [refreshDevices])
 
   useEffect(() => {
-    // The tray's "Add device" starts pairing in the Devices section: bring it to the front.
+    // The tray's "Add device" starts pairing in the Phones section.
     let active = true
     let unlisten: (() => void) | undefined
-    void listen('tray-add-device', () => setSection('devices')).then((fn) => {
+    void listen('tray-add-device', () => {
+      setSection('phones')
+      setAdding('pair')
+    }).then((fn) => {
       if (active) unlisten = fn
       else fn()
     })
@@ -113,82 +127,82 @@ export default function App() {
 
   // Every section stays mounted while its plugin is on, so unsaved edits survive switching.
   return (
-    <AppShell
-      sections={sections}
-      section={section}
-      onSection={setSection}
-      info={{ version, connected: info?.connected ?? 0 }}
-      actions={section === 'pages' ? pagesActions : null}
-      dirty={{
-        pages: pagesActions.dirty,
-        buttons: buttonsDirty,
-        planner: false,
-        devices: false,
-        audio: false,
-        webcam: false,
-        microphone: false,
-        plugins: false,
-        general: false,
-      }}
-    >
-      {error && (
-        <div className="mb-4">
-          <Alert message={error} />
+    <OpenSettings value={openSettings}>
+      <AppShell
+        sections={sections}
+        section={section}
+        onSection={setSection}
+        info={{ connected: info?.connected ?? 0 }}
+        actions={section === 'pages' ? pagesActions : null}
+        dirty={{
+          pages: pagesActions.dirty,
+          buttons: buttonsDirty,
+          phones: false,
+          todos: false,
+          settings: false,
+        }}
+        headerAction={
+          section === 'phones' &&
+          devices !== null &&
+          devices.length > 0 && (
+            <Button variant="primary" onClick={() => setAdding('pair')}>
+              Add phone
+            </Button>
+          )
+        }
+      >
+        {error && (
+          <div className="mb-4">
+            <Alert message={error} />
+          </div>
+        )}
+        <div hidden={section !== 'pages'}>
+          <PagesSection
+            active={section === 'pages'}
+            off={off}
+            onActions={setPagesActions}
+            onEditButtons={(target) => {
+              setDeckTarget(target)
+              setSection('buttons')
+            }}
+          />
         </div>
-      )}
-      <div hidden={section !== 'pages'}>
-        <PagesSection
-          active={section === 'pages'}
-          off={off}
-          onActions={setPagesActions}
-          onEditButtons={(target) => {
-            setDeckTarget(target)
-            setSection('buttons')
-          }}
+        <div hidden={section !== 'buttons'}>
+          <ButtonsPanel onDirtyChange={setButtonsDirty} target={deckTarget} off={off} />
+        </div>
+        <div hidden={section !== 'phones'}>
+          <PhonesSection
+            active={section === 'phones'}
+            plugins={plugins}
+            devices={devices}
+            failure={deviceFailure}
+            now={now}
+            onAdd={() => setAdding('app')}
+            onChanged={refreshDevices}
+          />
+        </div>
+        {has('todos') && (
+          <div hidden={section !== 'todos'}>
+            <TodosSection />
+          </div>
+        )}
+        <div hidden={section !== 'settings'}>
+          <SettingsSection
+            port={info?.port ?? null}
+            version={version}
+            folder={info?.configDir ?? null}
+            plugins={plugins}
+            failure={pluginFailure}
+            wanted={wantedSettings}
+          />
+        </div>
+        <AddPhoneDialog
+          step={adding}
+          onStep={setAdding}
+          devices={devices ?? []}
+          addresses={info ? endpoints(info) : []}
         />
-      </div>
-      <div hidden={section !== 'buttons'}>
-        <ButtonsPanel onDirtyChange={setButtonsDirty} target={deckTarget} off={off} />
-      </div>
-      {has('planner') && (
-        <div hidden={section !== 'planner'}>
-          <PlannerSection off={off} />
-        </div>
-      )}
-      <div hidden={section !== 'devices'}>
-        <DevicesSection
-          info={info}
-          devices={devices}
-          failure={deviceFailure}
-          now={now}
-          onChanged={refreshDevices}
-        />
-      </div>
-      {has('audio') && (
-        <div hidden={section !== 'audio'}>
-          <PhoneAudioSection active={section === 'audio'} />
-        </div>
-      )}
-      {has('webcam') && webcam && (
-        <div hidden={section !== 'webcam'}>
-          <WebcamPage plugin={webcam} devices={devices} />
-        </div>
-      )}
-      {has('microphone') && microphone && (
-        <div hidden={section !== 'microphone'}>
-          <MicrophonePage plugin={microphone} devices={devices} />
-        </div>
-      )}
-      <div hidden={section !== 'plugins'}>
-        <PluginsSection plugins={plugins} failure={pluginFailure} />
-      </div>
-      <div hidden={section !== 'general'}>
-        <GeneralSection
-          port={info?.port ?? null}
-          version={version}
-          folder={info?.configDir ?? null}
-        />
-      </div>
-    </AppShell>
+      </AppShell>
+    </OpenSettings>
   )
 }

@@ -91,27 +91,10 @@ export function offPlugins(plugins: Plugin[] | null): OffPlugins {
   return new Map(off.map((p) => [p.id, p.name]))
 }
 
-/** The sidebar. Until the plugins are known, all parts of the app are there. */
+/** The sidebar. Until the plugins are known, all of it is there. */
 export function visibleSections(plugins: Plugin[] | null): Section[] {
   const off = offPlugins(plugins)
-  const works = (id: string) =>
-    plugins?.some((p) => p.id === id && ['starting', 'running'].includes(p.status))
-  return SECTIONS.flatMap((section) => {
-    switch (section.id) {
-      case 'audio':
-        return off.has('phone-audio') ? [] : [section]
-      case 'planner':
-        if (!off.has('planner')) return [section]
-        // The city of the weather is chosen there too.
-        if (off.has('weather')) return []
-        return [{ ...section, label: 'Weather', description: 'The city your phone shows.' }]
-      case 'webcam':
-      case 'microphone':
-        return works(section.id) ? [section] : []
-      default:
-        return [section]
-    }
-  })
+  return SECTIONS.filter((section) => section.id !== 'todos' || !off.has('planner'))
 }
 
 /** The plugin that a button with this action belongs to (`ActionDef::plugin` of the agent). */

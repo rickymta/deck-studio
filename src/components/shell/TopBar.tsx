@@ -4,7 +4,6 @@ import Button from '../ui/Button'
 import Pill from '../ui/Pill'
 
 export interface ShellInfo {
-  version: string | null
   /** Phones connected right now. */
   connected: number
 }
@@ -25,21 +24,30 @@ function Logo() {
 export default function TopBar({
   info,
   actions,
+  onPhones,
 }: {
   info: ShellInfo
   actions: SectionActions | null
+  /** Shows the phones. */
+  onPhones: () => void
 }) {
   const idle = !actions?.dirty || actions.saving
   return (
     <header className="flex h-14 shrink-0 items-center gap-3 border-b border-line px-5">
       <Logo />
       <span className="font-semibold">DeckStudio</span>
-      {info.version && <span className="text-xs text-muted">v{info.version}</span>}
-      <span role="status">
-        <Pill dot={info.connected > 0}>
-          {info.connected} {info.connected === 1 ? 'phone' : 'phones'} connected
-        </Pill>
-      </span>
+      <button
+        type="button"
+        onClick={onPhones}
+        title="Show phones"
+        className="rounded-full hover:brightness-125"
+      >
+        <span role="status">
+          <Pill dot={info.connected > 0}>
+            {info.connected} {info.connected === 1 ? 'phone' : 'phones'} connected
+          </Pill>
+        </span>
+      </button>
       {!isTauri && <Pill>Demo data</Pill>}
       <div className="ml-auto flex gap-2">
         {actions?.revert && (

@@ -36,51 +36,23 @@ const microphone = (patch: Partial<Plugin>): Plugin => ({
 const labels = (plugins: Plugin[] | null) => visibleSections(plugins).map((s) => s.label)
 
 describe('sections', () => {
+  const all = ['Pages', 'Buttons', 'Phones', 'To-dos', 'Settings']
+
   it('are all there until the plugins are known', () => {
-    expect(labels(null)).toEqual([
-      'Pages',
-      'Buttons',
-      'Planner',
-      'Devices',
-      'Phone audio',
-      'Plugins',
-      'General',
-    ])
+    expect(labels(null)).toEqual(all)
   })
 
-  it('go away with their plugin', () => {
-    const plugins = [
-      builtIn('phone-audio', 'Phone audio', false),
-      builtIn('planner', 'Planner', false),
-      builtIn('weather', 'Weather', false),
-    ]
-    expect(labels(plugins)).toEqual(['Pages', 'Buttons', 'Devices', 'Plugins', 'General'])
+  it.each([true, false])('lose the to-dos with the planner (weather on: %s)', (weather) => {
+    const plugins = [builtIn('planner', 'Planner', false), builtIn('weather', 'Weather', weather)]
+    expect(labels(plugins)).toEqual(['Pages', 'Buttons', 'Phones', 'Settings'])
   })
 
-  it('keep the weather city reachable without the planner', () => {
-    const plugins = [builtIn('planner', 'Planner', false), builtIn('weather', 'Weather')]
-    const section = visibleSections(plugins).find((s) => s.id === 'planner')
-    expect(section?.label).toBe('Weather')
-    expect(section?.description).not.toMatch(/to-do/)
-  })
-
-  it.each([
-    ['Webcam', webcam],
-    ['Microphone', microphone],
-  ])('show %s while it runs or comes back, not when it is off or has given up', (name, plugin) => {
-    const shown = (patch: Partial<Plugin>) => labels([plugin(patch)]).includes(name)
-    expect(shown({ status: 'running' })).toBe(true)
-    expect(shown({ status: 'starting' })).toBe(true)
-    expect(shown({ status: 'off', enabled: false })).toBe(false)
-    expect(shown({ status: 'installing' })).toBe(false)
-    expect(shown({ status: 'failed' })).toBe(false)
-    expect(labels(null)).not.toContain(name)
-  })
-
-  it('show the webcam and the microphone apart from each other', () => {
-    const off = { enabled: false, status: 'off' } as const
-    expect(labels([webcam({}), microphone(off)])).not.toContain('Microphone')
-    expect(labels([webcam(off), microphone({})])).not.toContain('Webcam')
+  it('do not follow the other plugins', () => {
+    const off = { installed: false, enabled: false, status: 'off' } as const
+    expect(labels([webcam({}), microphone({})])).toEqual(all)
+    expect(labels([webcam(off), microphone(off), builtIn('phone-audio', 'Audio', false)])).toEqual(
+      all,
+    )
   })
 })
 

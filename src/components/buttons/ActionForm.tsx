@@ -25,8 +25,9 @@ import {
   runPowerConfirmed,
   type CommandOutput,
 } from '../../lib/deckApi'
-import { obsLists, type ObsLists } from '../../lib/obsApi'
+import { obsLists, obsStatus, statusLabel, useLive, type ObsLists } from '../../lib/obsApi'
 import { offeredActions, type OffPlugins } from '../../lib/plugins'
+import { useOpenSettings } from '../../lib/settingsLink'
 import Alert from '../Alert'
 import HotkeyRecorder from './HotkeyRecorder'
 import Button from '../ui/Button'
@@ -485,6 +486,8 @@ function ObsFields({
   const [lists, setLists] = useState<{ status: 'loading' | 'ready' | 'offline'; data?: ObsLists }>({
     status: 'loading',
   })
+  const status = useLive(obsStatus, 'obs-status')
+  const openSettings = useOpenSettings()
   const box = useRef<HTMLDivElement>(null)
   const focused = useRef(false)
   const alive = useRef(true)
@@ -570,6 +573,14 @@ function ObsFields({
 
   return (
     <div ref={box} className="space-y-2">
+      {status && status.state !== 'connected' && (
+        <div className="flex flex-wrap items-center gap-2 text-sm text-warn">
+          <span role="status">OBS: {statusLabel(status)}</span>
+          <Button size="xs" onClick={() => openSettings('obs')}>
+            OBS settings
+          </Button>
+        </div>
+      )}
       <select
         aria-label="OBS operation"
         value={action.op}

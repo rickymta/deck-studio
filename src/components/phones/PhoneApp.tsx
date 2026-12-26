@@ -1,11 +1,10 @@
 import { invoke } from '@tauri-apps/api/core'
 import { useEffect, useState } from 'react'
-import type { AppDownload } from '../lib/pairing'
-import Alert from './Alert'
-import Card from './ui/Card'
+import type { AppDownload } from '../../lib/pairing'
+import Alert from '../Alert'
 
 /** Links to download the Android app from this computer; `addresses` changing refreshes them. */
-export default function PhoneAppCard({ addresses }: { addresses: string }) {
+export default function PhoneApp({ addresses }: { addresses: string }) {
   const [download, setDownload] = useState<AppDownload | null>(null)
   const [loaded, setLoaded] = useState(false)
   const [failure, setFailure] = useState<string | null>(null)
@@ -29,10 +28,11 @@ export default function PhoneAppCard({ addresses }: { addresses: string }) {
   }, [addresses])
 
   return (
-    <Card
-      title="Get the phone app"
-      description="On an Android phone (5.0 or newer) on the same network, scan the code or open the link in the browser, then install the downloaded file."
-    >
+    <div className="space-y-4">
+      <p className="text-sm text-muted">
+        On an Android phone (5.0 or newer) on the same network, scan the code or open the link in
+        the browser, then install the downloaded file.
+      </p>
       <Alert message={failure} />
       {download && (
         <div className="flex flex-wrap items-center gap-5">
@@ -68,6 +68,6 @@ export default function PhoneAppCard({ addresses }: { addresses: string }) {
           page on GitHub.
         </p>
       )}
-    </Card>
+    </div>
   )
 }

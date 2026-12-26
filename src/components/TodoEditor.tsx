@@ -106,8 +106,12 @@ export default function TodoEditor() {
     void run(invoke('remove_todo', { id }))
   }
 
+  /** The rest of the form appears once there is something to add. */
+  const writing =
+    draft.title.trim() !== '' || draft.note !== '' || draft.due !== '' || draft.dueTime !== ''
+
   return (
-    <Card title="To-dos">
+    <Card>
       <Alert message={failure} />
       <Alert message={loadError} />
       <Alert message={liveError} />
@@ -118,47 +122,53 @@ export default function TodoEditor() {
           add()
         }}
       >
-        <input
-          aria-label="Title"
-          placeholder="Title"
-          value={draft.title}
-          onChange={(e) => setDraft({ ...draft, title: e.target.value })}
-          className={input}
-        />
-        <textarea
-          aria-label="Note"
-          placeholder="Note (optional)"
-          rows={2}
-          value={draft.note}
-          onChange={(e) => setDraft({ ...draft, note: e.target.value })}
-          className={input}
-        />
         <div className="flex items-center gap-3">
           <input
-            type="date"
-            aria-label="Due date"
-            value={draft.due}
-            onChange={(e) =>
-              setDraft({
-                ...draft,
-                due: e.target.value,
-                dueTime: e.target.value ? draft.dueTime : '',
-              })
-            }
-            className={inputClass}
+            aria-label="New to-do"
+            placeholder="New to-do"
+            value={draft.title}
+            onChange={(e) => setDraft({ ...draft, title: e.target.value })}
+            className={`min-w-0 flex-1 ${inputClass}`}
           />
-          <input
-            type="time"
-            aria-label="Due time"
-            value={draft.dueTime}
-            disabled={draft.due === ''}
-            onChange={(e) => setDraft({ ...draft, dueTime: e.target.value })}
-            className={inputClass}
-          />
-          <Button type="submit" disabled={busy}>
+          <Button type="submit" variant="primary" disabled={busy || !writing}>
             Add
           </Button>
         </div>
+        {writing && (
+          <>
+            <textarea
+              aria-label="Note"
+              placeholder="Note (optional)"
+              rows={2}
+              value={draft.note}
+              onChange={(e) => setDraft({ ...draft, note: e.target.value })}
+              className={input}
+            />
+            <div className="flex items-center gap-3">
+              <input
+                type="date"
+                aria-label="Due date"
+                value={draft.due}
+                onChange={(e) =>
+                  setDraft({
+                    ...draft,
+                    due: e.target.value,
+                    dueTime: e.target.value ? draft.dueTime : '',
+                  })
+                }
+                className={inputClass}
+              />
+              <input
+                type="time"
+                aria-label="Due time"
+                value={draft.dueTime}
+                disabled={draft.due === ''}
+                onChange={(e) => setDraft({ ...draft, dueTime: e.target.value })}
+                className={inputClass}
+              />
+            </div>
+          </>
+        )}
       </form>
       {sorted.length === 0 ? (
         <p className="mt-4 text-sm text-muted">No to-dos yet.</p>
@@ -225,7 +235,7 @@ export default function TodoEditor() {
                   </div>
                 </div>
               ) : (
-                <div className="flex items-center gap-3">
+                <div className="group flex min-h-9 items-center gap-3">
                   <input
                     type="checkbox"
                     aria-label={`Done: ${todo.title}`}
@@ -244,52 +254,60 @@ export default function TodoEditor() {
                       </p>
                     )}
                   </div>
-                  <Button
-                    aria-label={`Move ${todo.title} up`}
-                    disabled={!canMove(sorted, i, -1)}
-                    onClick={() => move(i, -1)}
+                  <div
+                    className={`flex items-center gap-2 ${
+                      pendingDelete === todo.id
+                        ? ''
+                        : 'opacity-0 group-focus-within:opacity-100 group-hover:opacity-100'
+                    }`}
                   >
-                    ↑
-                  </Button>
-                  <Button
-                    aria-label={`Move ${todo.title} down`}
-                    disabled={!canMove(sorted, i, 1)}
-                    onClick={() => move(i, 1)}
-                  >
-                    ↓
-                  </Button>
-                  <Button
-                    onClick={() => {
-                      setPendingDelete(null)
-                      setEditing({
-                        id: todo.id,
-                        draft: {
-                          title: todo.title,
-                          note: todo.note,
-                          due: todo.due ?? '',
-                          dueTime: todo.dueTime ?? '',
-                        },
-                      })
-                    }}
-                  >
-                    Edit
-                  </Button>
-                  {pendingDelete === todo.id ? (
-                    <span
-                      role="group"
-                      aria-label={`Confirm delete ${todo.title}`}
-                      className="flex gap-2"
+                    <Button
+                      aria-label={`Move ${todo.title} up`}
+                      disabled={!canMove(sorted, i, -1)}
+                      onClick={() => move(i, -1)}
                     >
-                      <Button onClick={() => remove(todo.id)} variant="danger">
-                        Confirm
-                      </Button>
-                      <Button onClick={() => setPendingDelete(null)}>Cancel</Button>
-                    </span>
-                  ) : (
-                    <Button variant="danger" onClick={() => remove(todo.id)}>
-                      Delete
+                      ↑
                     </Button>
-                  )}
+                    <Button
+                      aria-label={`Move ${todo.title} down`}
+                      disabled={!canMove(sorted, i, 1)}
+                      onClick={() => move(i, 1)}
+                    >
+                      ↓
+                    </Button>
+                    <Button
+                      onClick={() => {
+                        setPendingDelete(null)
+                        setEditing({
+                          id: todo.id,
+                          draft: {
+                            title: todo.title,
+                            note: todo.note,
+                            due: todo.due ?? '',
+                            dueTime: todo.dueTime ?? '',
+                          },
+                        })
+                      }}
+                    >
+                      Edit
+                    </Button>
+                    {pendingDelete === todo.id ? (
+                      <span
+                        role="group"
+                        aria-label={`Confirm delete ${todo.title}`}
+                        className="flex gap-2"
+                      >
+                        <Button onClick={() => remove(todo.id)} variant="danger">
+                          Confirm
+                        </Button>
+                        <Button onClick={() => setPendingDelete(null)}>Cancel</Button>
+                      </span>
+                    ) : (
+                      <Button variant="danger" onClick={() => remove(todo.id)}>
+                        Delete
+                      </Button>
+                    )}
+                  </div>
                 </div>
               )}
             </li>

@@ -9,7 +9,7 @@ import {
 } from '../../lib/pagesEdit'
 import { deckPageChoices, type DeckConfig } from '../../lib/deck'
 import type { Widget } from '../../lib/panel'
-import PlacePicker from '../PlacePicker'
+import WeatherCity from '../WeatherCity'
 import Button from '../ui/Button'
 import Field, { inputClass } from '../ui/Field'
 import Icon from '../ui/Icon'
@@ -188,10 +188,7 @@ export default function OptionsForm({
         <>
           <div>
             <h3 className="mb-1 text-xs uppercase tracking-wide text-muted">City</h3>
-            <PlacePicker />
-            <p className="mt-2 text-xs text-muted">
-              Used by every weather widget. Saved right away.
-            </p>
+            <WeatherCity />
           </div>
           <Flag {...form} name="forecast" label="Forecast" fallback={true} />
         </>

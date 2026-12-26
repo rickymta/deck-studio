@@ -39,10 +39,8 @@ import {
 } from '../../lib/deckApi'
 import { buttonOff, type OffPlugins } from '../../lib/plugins'
 import Alert from '../Alert'
-import AudioStatus from './AudioStatus'
 import GridEditor from './GridEditor'
 import Inspector from './Inspector'
-import ObsSettings from './ObsSettings'
 import PageTree from './PageTree'
 import PresetLibrary from './PresetLibrary'
 import Button from '../ui/Button'
@@ -524,10 +522,6 @@ export default function ButtonsPanel({
           presets={presets.filter((p) => !buttonOff(p.action, off))}
           onPlace={(p) => void placePreset(p, null)}
         />
-      </div>
-      <div className="mt-4 space-y-2 rounded-card border border-line bg-card p-4">
-        {!off.has('obs') && <ObsSettings />}
-        <AudioStatus />
       </div>
     </div>
   )

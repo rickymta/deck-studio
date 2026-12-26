@@ -6,8 +6,8 @@ import { mockIPC, mockWindows } from '@tauri-apps/api/mocks'
 import { version } from '../../package.json'
 import type { AlertSettings, PlaceView, SavedPlace, Todo, WeatherMessage } from './dashboard'
 import type { ButtonDef, DeckConfig, Preset } from './deck'
-import type { AudioStatus, ObsLists, ObsSettings, ObsStatus } from './obsApi'
-import type { DeviceView } from './pairing'
+import type { ObsLists, ObsSettings, ObsStatus } from './obsApi'
+import type { DeviceView, PairingView } from './pairing'
 import type { PhoneAudio, TabBrowser } from './phoneAudio'
 import type { Plugin } from './plugins'
 import type { ServerInfo } from './serverInfo'
@@ -18,9 +18,13 @@ const MINUTE = 60_000
 const HOUR = 60 * MINUTE
 const DAY = 24 * HOUR
 const PORT = 8787
+/** Not a real code: nothing can be scanned in the demo. */
+const DEMO_QR =
+  '<svg viewBox="0 0 7 7" xmlns="http://www.w3.org/2000/svg"><path d="M0 0h3v3H0zM4 0h3v3H4zM0 4h3v3H0zM4 4h1v1H4zM6 4h1v1H6zM5 5h1v1H5zM4 6h1v1H4zM6 6h1v1H6z"/></svg>'
+
 const DEMO_LINK: PhoneAudio['browser'] = {
   urls: [`http://192.168.1.24:${PORT}/listen#k=demo`],
-  qrSvg: null,
+  qrSvg: DEMO_QR,
 }
 
 // ---------------------------------------------------------------- pages
@@ -717,8 +721,24 @@ const unavailable = () => {
   throw 'Not available in demo'
 }
 
-/** A fresh in-memory backend; `emit` sends the events the agent would send. */
-export function createDemo(emit: Emit): (cmd: string, args?: unknown) => unknown {
+/** What to show, from the address of the page: `?webcam=ready&cable=none`. */
+export interface DemoOptions {
+  webcam?: string | null
+  microphone?: string | null
+  cable?: string | null
+  phones?: string | null
+}
+
+/** A fresh in-memory backend; `send` sends the events the agent would send. */
+export function createDemo(
+  send: Emit,
+  options: DemoOptions = {},
+): (cmd: string, args?: unknown) => unknown {
+  // Nobody listens while the first state is made.
+  let made = false
+  const emit: Emit = (event, payload) => {
+    if (made) send(event, payload)
+  }
   const startedAt = Date.now()
   let panel: unknown = {
     version: 1,
@@ -776,17 +796,36 @@ export function createDemo(emit: Emit): (cmd: string, args?: unknown) => unknown
     if (id === 'obs') emit('obs-status', obsStatus())
     return null
   }
+  for (const id of ['webcam', 'microphone'] as const) {
+    const wanted = options[id]
+    if (!wanted) continue
+    const on = wanted !== 'off'
+    changePlugin(id, { installed: true, enabled: on })
+    if (wanted === 'failed') {
+      Object.assign(pluginOf(id), { status: 'failed', error: 'It stopped too often.', state: null })
+    }
+  }
+  if (options.cable === 'none') {
+    const state = { ...MICROPHONE_READY, outputs: MICROPHONE_READY.outputs.slice(1), output: null }
+    changePlugin('microphone', { installed: true, enabled: true, state })
+  }
   const phoneAudio: PhoneAudio = {
     supported: true,
     error: null,
     listeners: [
-      { kind: 'phone', id: 1, deviceId: 'demo-phone-1', name: devices[0].name, volume: 80 },
+      { kind: 'phone', id: 1, deviceId: 'demo-phone-1', name: 'Pixel 8', volume: 80 },
       { kind: 'browser', id: 2, ip: '192.168.1.31' },
     ],
     idlePhones: [],
     browser: null,
     tabShared: false,
   }
+  if (options.phones === 'none') {
+    devices = []
+    phoneAudio.listeners = []
+    phoneAudio.idlePhones = []
+  }
+  made = true
 
   const obsStatus = (): ObsStatus => ({
     state: obs.enabled && pluginOf('obs').enabled ? 'connected' : 'disabled',
@@ -811,7 +850,13 @@ export function createDemo(emit: Emit): (cmd: string, args?: unknown) => unknown
     }),
 
     app_download: () => null,
-    start_pairing: unavailable,
+    start_pairing: (): PairingView => ({
+      uri: 'deckstudio://demo',
+      qrSvg: DEMO_QR,
+      host: '192.168.1.24',
+      port: PORT,
+      expiresInMs: 120_000,
+    }),
     cancel_pairing: () => null,
     list_devices: () => devices,
     revoke_device: ({ deviceId }: { deviceId: string }) => {
@@ -980,19 +1025,12 @@ export function createDemo(emit: Emit): (cmd: string, args?: unknown) => unknown
       obs = { ...obs, hasPassword: password !== null }
       return null
     },
-    test_obs: unavailable,
+    test_obs: () => ({ ok: true, version: '31.0.0' }),
     obs_lists: () => {
       if (!obs.enabled) throw 'OBS is not connected.'
       return OBS_LISTS
     },
     obs_status: obsStatus,
-    audio_status: (): AudioStatus => ({
-      available: true,
-      micAvailable: true,
-      volume: 42,
-      muted: false,
-      micMuted: true,
-    }),
 
     'plugin:app|version': () => version,
     'plugin:autostart|is_enabled': () => autostart,
@@ -1018,7 +1056,10 @@ export function createDemo(emit: Emit): (cmd: string, args?: unknown) => unknown
 export function installDemo(): void {
   mockWindows('main')
   mockIPC(
-    createDemo((event, payload) => void emit(event, payload)),
+    createDemo(
+      (event, payload) => void emit(event, payload),
+      Object.fromEntries(new URLSearchParams(location.search)),
+    ),
     { shouldMockEvents: true },
   )
 }

@@ -25,14 +25,6 @@ export interface ObsLists {
   items: { scene: string; source: string }[]
 }
 
-export interface AudioStatus {
-  available: boolean
-  micAvailable: boolean
-  volume: number
-  muted: boolean
-  micMuted: boolean
-}
-
 export const getObsSettings = () => invoke<ObsSettings>('get_obs_settings')
 export const saveObsSettings = (enabled: boolean, host: string, port: number) =>
   invoke<void>('save_obs_settings', { enabled, host, port })
@@ -49,7 +41,6 @@ export const testObs = (enabled: boolean, host: string, port: number, password?:
   })
 export const obsLists = () => invoke<ObsLists>('obs_lists')
 export const obsStatus = () => invoke<ObsStatus>('obs_status')
-export const audioStatus = () => invoke<AudioStatus>('audio_status')
 
 export function statusLabel(s: ObsStatus | null): string {
   switch (s?.state) {

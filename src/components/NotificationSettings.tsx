@@ -140,7 +140,7 @@ export default function NotificationSettings({ about }: { about: 'todos' | 'batt
   const battery = alerts && (
     <div className="max-w-md space-y-3 text-sm">
       <Toggle
-        label="Low phone battery"
+        label="Warn when the battery of a phone is low"
         checked={alerts.batteryAlerts}
         onChange={(batteryAlerts) => edit({ batteryAlerts })}
       />
@@ -160,7 +160,7 @@ export default function NotificationSettings({ about }: { about: 'todos' | 'batt
   )
 
   return (
-    <Card title={about === 'todos' ? 'Reminders' : 'Battery warnings'}>
+    <Card title={about === 'todos' ? 'Reminders' : 'Notifications'}>
       <Alert message={shown} />
       <Alert message={loadError} />
       <Alert message={liveError} />
