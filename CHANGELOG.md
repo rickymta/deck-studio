@@ -2,6 +2,26 @@
 
 Các thay đổi đáng chú ý của DeckStudio. File này do `pnpm release` cập nhật.
 
+## v0.0.7 - 2026-12-26
+
+Thay đổi từ v0.0.6.
+
+- **Cửa sổ xem trước webcam**: khi camera của điện thoại bật, từ điện thoại hay từ máy tính, một cửa sổ nhỏ tự mở và luôn nổi
+  trên cùng để bạn thấy hình đang gửi. Đóng cửa sổ thì camera vẫn chạy; tắt tự mở trong mục Webcam.
+- **Micro điện thoại vào thẳng SoundStudio**: với SoundStudio 0.0.3 trở lên, chọn điện thoại ở mục Xuyên âm để nghe thẳng
+  trong tai nghe. Khi đang chọn ở đó, các chương trình khác không nghe được điện thoại.
+- **App máy tính dễ dùng hơn**: hỏi lại trước khi Clear xoá hết widget của một trang; danh sách điện thoại đã ghép lên đầu mục
+  Devices; OBS xuống cuối mục Buttons; nhiều chữ khó hiểu được thay (Glyph thành Text, Revoke thành Unpair...).
+- Sửa lỗi cửa sổ có thể không bấm được khi chọn "Add device…" ở khay hệ thống lúc một hộp hỏi đang mở.
+- README và hướng dẫn được viết lại, có ảnh mới.
+
+Lưu ý:
+
+- Cập nhật cả app máy tính và app điện thoại. App điện thoại lần này không có tính năng mới so với 0.0.6. APK chưa có khoá ký
+  cố định, nên Android có thể bắt gỡ app cũ trước khi cài; khi đó cần ghép nối lại.
+- Plugin Webcam và Microphone tự cập nhật khi mở app bản mới.
+- File cài và plugin chưa được ký số, Windows và macOS có thể cảnh báo khi mở.
+
 ## v0.0.6 - 2026-12-25
 
 Thay đổi từ v0.0.5.
