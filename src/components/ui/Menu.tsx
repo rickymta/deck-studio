@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import Button from './Button'
 
 export interface MenuItem {
@@ -23,6 +23,14 @@ export default function Menu({ children, label, items }: Props) {
   const root = useRef<HTMLDivElement>(null)
   const button = useRef<HTMLButtonElement>(null)
   const list = useRef<HTMLDivElement>(null)
+
+  // Below the button to the left, or to the right where the page would cut it off.
+  useLayoutEffect(() => {
+    const menu = list.current
+    if (!open || !menu) return
+    const edge = menu.closest('main')?.getBoundingClientRect().left ?? 0
+    if (menu.getBoundingClientRect().left < edge) menu.style.inset = 'auto auto auto 0'
+  }, [open])
 
   const entries = () => [...(list.current?.querySelectorAll<HTMLElement>('[role=menuitem]') ?? [])]
   useEffect(() => {

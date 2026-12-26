@@ -109,6 +109,17 @@ export function firstFree(page: PanelPage, w: number, h: number): { x: number; y
   return null
 }
 
+/** The largest free size for a widget, up to its usual one; null when not even the least fits. */
+export function largestFree(page: PanelPage, spec: WidgetSpec): { w: number; h: number } | null {
+  let best: { w: number; h: number } | null = null
+  for (let w = spec.w; w >= spec.minW; w--) {
+    for (let h = spec.h; h >= spec.minH; h--) {
+      if ((!best || w * h > best.w * best.h) && firstFree(page, w, h)) best = { w, h }
+    }
+  }
+  return best
+}
+
 // ---------------------------------------------------------------- editing
 
 function place(page: PanelPage, id: string, change: Partial<Rect>, specs: WidgetSpec[]): PanelPage {

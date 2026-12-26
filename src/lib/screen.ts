@@ -9,9 +9,10 @@ import {
   type DeckConfig,
   type PageConfig,
 } from './deck'
-import { MAX_NAME, blankPage, replaceWidgets, setOptions, slugId } from './pagesEdit'
+import { MAX_NAME, blankPage, replaceWidgets, slugId } from './pagesEdit'
 import {
   addWidget,
+  largestFree,
   allIds,
   pageFromTemplate,
   removeWidget,
@@ -254,7 +255,11 @@ export function chooseSet(screen: Screen, pageId: string, setId: string): Screen
   const page = screen.panel.pages.find((p) => p.id === pageId)
   const grid = page && gridOf(page)
   if (!grid) return screen
-  return { ...screen, panel: putPage(screen.panel, setOptions(page, grid.id, { page: setId })) }
+  // The agent leaves out an empty choice, too: choosing it again is then no change.
+  const options = { ...grid.options, page: setId }
+  if (setId === '') delete (options as Record<string, unknown>).page
+  const widgets = page.widgets.map((w) => (w === grid ? { ...grid, options } : w))
+  return { ...screen, panel: putPage(screen.panel, { ...page, widgets }) }
 }
 
 /** Gives the grid of a page a new empty set, named after the page. */
@@ -268,7 +273,8 @@ export function newSetFor(screen: Screen, pageId: string): Screen {
 /** Adds a button grid with a set of its own; null when the page has no place for one. */
 export function addGrid(screen: Screen, pageId: string, spec: WidgetSpec): Screen | null {
   const page = screen.panel.pages.find((p) => p.id === pageId)
-  const next = page && addWidget(page, spec, allIds(screen.panel))
+  const size = page && largestFree(page, spec)
+  const next = size && addWidget(page, { ...spec, ...size }, allIds(screen.panel))
   return next ? newSetFor({ ...screen, panel: putPage(screen.panel, next) }, pageId) : null
 }
 
@@ -371,11 +377,16 @@ export function addPageForSet(
 
 // ---------------------------------------------------------------- buttons
 
+/** Whether a button can be put in a slot without replacing one. */
+export const isEmptySlot = (set: PageConfig, slot: number) =>
+  slot < set.rows * set.cols &&
+  !(set.parent !== null && slot === 0) &&
+  !set.buttons.some((b) => b.slot === slot)
+
 /** The first slot a new button can go to, or null. */
 export function firstEmptySlot(set: PageConfig): number | null {
-  const used = new Set(set.buttons.map((b) => b.slot))
-  for (let slot = set.parent === null ? 0 : 1; slot < set.rows * set.cols; slot++) {
-    if (!used.has(slot)) return slot
+  for (let slot = 0; slot < set.rows * set.cols; slot++) {
+    if (isEmptySlot(set, slot)) return slot
   }
   return null
 }

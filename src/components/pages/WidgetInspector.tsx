@@ -53,7 +53,8 @@ interface Props {
   off: string | null
   /** What it has instead of options. */
   children?: ReactNode
-  onOptions: (patch: Record<string, unknown>) => void
+  /** `typing` names the field while text is typed in it. */
+  onOptions: (patch: Record<string, unknown>, typing?: string) => void
   onMove: (x: number, y: number) => void
   onResize: (w: number, h: number) => void
   onDuplicate: () => void

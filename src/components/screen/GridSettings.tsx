@@ -1,8 +1,9 @@
 import type { DeckConfig, PageConfig } from '../../lib/deck'
 import { namedSet, setChoices } from '../../lib/screen'
 import type { Widget } from '../../lib/panel'
-import Field, { inputClass } from '../ui/Field'
+import Field from '../ui/Field'
 import Select from '../ui/Select'
+import SetName from './SetName'
 import SetSize from './SetSize'
 
 const NEW = '+'
@@ -41,13 +42,7 @@ export default function GridSettings({
           onChange={(id) => (id === NEW ? onNew() : onChoose(id))}
         />
       </Field>
-      <Field label="Name of the set">
-        <input
-          value={set.name}
-          onChange={(e) => onRename(e.target.value)}
-          className={`${inputClass} w-full`}
-        />
-      </Field>
+      <SetName key={set.id} label="Name of the set" name={set.name} onRename={onRename} />
       <SetSize set={set} onChange={onSize} />
       {alsoOn.length > 0 && (
         <p className="text-sm text-warn">

@@ -21,9 +21,10 @@ import {
 } from '../../lib/screen'
 import Alert from '../Alert'
 import Button from '../ui/Button'
-import Field, { inputClass } from '../ui/Field'
+import Field from '../ui/Field'
 import Icon from '../ui/Icon'
 import Select from '../ui/Select'
+import SetName from './SetName'
 
 interface Props {
   screen: Screen
@@ -110,13 +111,12 @@ export default function ButtonSets({ screen, open, onCommit, onOpen }: Props) {
         aria-label={`Button set ${set.name}`}
         className="space-y-3 border-t border-line pt-4"
       >
-        <Field label="Name">
-          <input
-            value={set.name}
-            onChange={(e) => commitDeck(renamePage(deck, set.id, e.target.value), `set:${set.id}`)}
-            className={`${inputClass} w-full`}
-          />
-        </Field>
+        <SetName
+          key={set.id}
+          label="Name"
+          name={set.name}
+          onRename={(name) => commitDeck(renamePage(deck, set.id, name), `set:${set.id}`)}
+        />
         {set.id !== deck.home && (
           <Field label="Inside">
             <Select

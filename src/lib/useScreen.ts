@@ -52,25 +52,29 @@ export function useScreen() {
     setSaved(next)
   }, [])
 
+  /** Starts over from what is stored. */
+  const adopt = useCallback(
+    (next: Screen) => {
+      history.reset(next)
+      show(next)
+      rebase(next)
+      lastDeck.current = null
+      setLoadError(null)
+      setSaveError(null)
+      setConflict(null)
+      setChecking(false)
+    },
+    [history, show, rebase],
+  )
   const load = useCallback(() => {
     Promise.all([getPanel(), getDeck()])
-      .then(([panel, deck]) => {
-        const next = { panel, deck }
-        history.reset(next)
-        show(next)
-        rebase(next)
-        lastDeck.current = null
-        setLoadError(null)
-        setSaveError(null)
-        setConflict(null)
-        setChecking(false)
-      })
+      .then(([panel, deck]) => adopt({ panel, deck }))
       .catch((e: unknown) => {
         newest.current = null
         setScreen(null)
         setLoadError(String(e))
       })
-  }, [history, show, rebase])
+  }, [adopt])
   useEffect(load, [load])
 
   // The agent changed deck.json: a save of ours, or another writer. Never save in response.
@@ -89,7 +93,7 @@ export function useScreen() {
             lastDeck.current,
           )
           if (action === 'conflict') setConflict(remote)
-          else if (action === 'reload') load()
+          else if (action === 'reload') adopt({ ...stored.current, deck: remote })
         })
         .catch((e: unknown) => {
           if (active) setSaveError(`The buttons changed elsewhere and cannot be read: ${String(e)}`)
@@ -104,7 +108,7 @@ export function useScreen() {
       active = false
       unlisten?.()
     }
-  }, [load])
+  }, [adopt])
 
   const dirty = useMemo(() => screen !== null && !same(screen, saved), [screen, saved])
   useEffect(() => {
@@ -140,6 +144,10 @@ export function useScreen() {
   const save = useCallback(async (): Promise<boolean> => {
     const sent = newest.current
     if (!sent || pendingDeck.current !== null) return false
+    if (conflict) {
+      setSaveError('The buttons were changed elsewhere. Choose Reload or Keep mine first.')
+      return false
+    }
     setSaveError(null)
     const refused = validateDeck(sent.deck).length > 0
     setChecking(refused)
@@ -171,7 +179,7 @@ export function useScreen() {
       pendingDeck.current = null
       setSaving(false)
     }
-  }, [history, show, rebase])
+  }, [history, show, rebase, conflict])
 
   /** Saves first, then lets a button run its command from phones. Rejects with a message. */
   const allowCommand = useCallback(
@@ -218,6 +226,7 @@ export function useScreen() {
     keepMine: () => {
       if (conflict && stored.current) rebase({ ...stored.current, deck: conflict })
       setConflict(null)
+      setSaveError(null)
     },
   }
 }

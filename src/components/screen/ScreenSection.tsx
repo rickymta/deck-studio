@@ -51,6 +51,7 @@ import {
   deleteSet,
   editPage,
   firstEmptySlot,
+  isEmptySlot,
   newSetFor,
   openSet,
   orphanedSet,
@@ -85,7 +86,12 @@ interface Library {
   templateSets: DeckConfig['pages']
 }
 
-type Selection = { kind: 'widget'; id: string } | { kind: 'slot'; slot: number } | null
+/** Buttons are kept by id: after an undo another one may be in their slot. */
+type Selection =
+  | { kind: 'widget'; id: string }
+  | { kind: 'button'; set: string; id: string }
+  | { kind: 'empty'; set: string; slot: number }
+  | null
 
 /** A change that asks first. */
 interface Question {
@@ -94,7 +100,10 @@ interface Question {
   action: string
   /** The page whose grid may go. */
   page: string
-  next: Screen
+  /** Applied to the draft of the moment of the answer. */
+  apply: (screen: Screen) => Screen
+  /** The page to open afterwards. */
+  open?: string
 }
 
 type OpenDialog = 'new' | 'replace' | 'rename' | 'sets' | Question
@@ -212,8 +221,16 @@ export default function ScreenSection({ active, off, onActions }: Props) {
   const { specs, templates, templateSets } = library
   const { panel, deck } = screen
   const { page, grid, set, crumbs } = resolveView(screen, view)
-  const slot = selection?.kind === 'slot' && set ? selection.slot : null
-  const button = set?.buttons.find((b) => b.slot === slot)
+  const here = selection && selection.kind !== 'widget' && selection.set === set?.id
+  const button =
+    here && selection.kind === 'button'
+      ? set?.buttons.find((b) => b.id === selection.id)
+      : undefined
+  const empty =
+    here && selection.kind === 'empty' && set && isEmptySlot(set, selection.slot)
+      ? selection.slot
+      : null
+  const slot = button?.slot ?? empty
   const widget =
     selection?.kind === 'widget' ? page?.widgets.find((w) => w.id === selection.id) : undefined
   const spec = specs.find((s) => s.type === widget?.type)
@@ -233,15 +250,18 @@ export default function ScreenSection({ active, off, onActions }: Props) {
     clearTimeout(scrolling.current)
   }
   const showSet = (id: string, on: Screen = screen) => go(openSet(on, id, page?.id ?? null))
-  const selectSlot = (next: number) => {
-    select({ kind: 'slot', slot: next })
+  /** Selects what is in a slot of the newest draft. */
+  const selectSlot = (at: number, setId = set?.id) => {
+    if (setId === undefined) return
+    const id = findPage(newestDeck(), setId)?.buttons.find((b) => b.slot === at)?.id
+    select(id ? { kind: 'button', set: setId, id } : { kind: 'empty', set: setId, slot: at })
     setTab('buttons')
   }
   const showIssue = ({ pageId, buttonId }: DeckIssue) => {
     if (!pageId) return
     showSet(pageId)
     const at = findPage(deck, pageId)?.buttons.find((b) => b.id === buttonId)
-    if (at) selectSlot(at.slot)
+    if (at) selectSlot(at.slot, pageId)
   }
 
   // ------------------------------------------------------------- pages and widgets
@@ -293,10 +313,14 @@ export default function ScreenSection({ active, off, onActions }: Props) {
     setDialog(question)
   }
   const orphan =
-    dialog && typeof dialog === 'object' ? orphanedSet(screen, dialog.next, dialog.page) : null
-  const answer = ({ next }: Question) => {
+    dialog && typeof dialog === 'object'
+      ? orphanedSet(screen, dialog.apply(screen), dialog.page)
+      : null
+  const answer = ({ apply, open }: Question) => {
+    const next = apply(newest.current ?? screen)
     change(alsoSet && orphan ? deleteSet(next, orphan.id) : next)
-    select(null)
+    if (open) go({ page: open, set: null })
+    else select(null)
     setDialog(null)
   }
 
@@ -341,7 +365,7 @@ export default function ScreenSection({ active, off, onActions }: Props) {
               text: `All widgets on “${page.name}” will be removed.`,
               action: 'Remove all',
               page: page.id,
-              next: remove(screen, { kind: 'widgets', page: page.id }),
+              apply: (now) => remove(now, { kind: 'widgets', page: page.id }),
             }),
         },
         {
@@ -354,7 +378,8 @@ export default function ScreenSection({ active, off, onActions }: Props) {
               text: `“${page.name}” and its widgets will be removed.`,
               action: 'Delete page',
               page: page.id,
-              next: remove(screen, { kind: 'page', page: page.id }),
+              apply: (now) => remove(now, { kind: 'page', page: page.id }),
+              open: (panel.pages[index + 1] ?? panel.pages[index - 1])?.id,
             }),
         },
       ]
@@ -374,7 +399,7 @@ export default function ScreenSection({ active, off, onActions }: Props) {
     const next = (copy ? copyButton : moveButton)(base, set.id, from, to)
     if (next === base) return setNotice('That button cannot go there.')
     changeDeck(next)
-    select({ kind: 'slot', slot: to })
+    selectSlot(to)
   }
   const deleteButton = (at: number) => {
     if (!set) return
@@ -384,7 +409,7 @@ export default function ScreenSection({ active, off, onActions }: Props) {
   /** Puts a new button on the phone, in `target` or in the selected or first empty slot. */
   const place = async (from: ButtonDef, target: number | null, edit: boolean) => {
     if (!set) return
-    const at = target ?? (slot !== null && !button ? slot : firstEmptySlot(set))
+    const at = target ?? empty ?? firstEmptySlot(set)
     if (at === null)
       return setNotice(
         'Every slot is taken. Drag it onto a button to replace that one, or add rows or columns below the phone.',
@@ -420,13 +445,13 @@ export default function ScreenSection({ active, off, onActions }: Props) {
 
   // ------------------------------------------------------------- the column below the phone
 
-  /** In a narrow window, brings the settings of what was clicked into view. */
+  /** In a narrow window, brings the settings of what was selected into view. */
   const followClick = (e: MouseEvent) => {
     clearTimeout(scrolling.current)
     const { x, y } = pressed.current
     if (e.detail > 1 || (e.detail === 1 && isDrag(e.clientX - x, e.clientY - y))) return
     if (window.matchMedia(BESIDE).matches) return
-    if (!(e.target instanceof Element) || !e.target.closest('button')) return
+    if (!(e.target instanceof Element) || !e.target.closest('[aria-pressed], [data-handle]')) return
     scrolling.current = setTimeout(
       () => column.current?.scrollIntoView({ block: 'start', behavior: 'smooth' }),
       SCROLL_MS,
@@ -586,7 +611,7 @@ export default function ScreenSection({ active, off, onActions }: Props) {
               focusField={focusField}
               onAllowCommand={allow}
               saved={savedButtons.has(button.id)}
-              busy={allowing || saving}
+              busy={allowing}
               button={button}
               deck={deck}
               off={off}
@@ -609,7 +634,7 @@ export default function ScreenSection({ active, off, onActions }: Props) {
               widget={widget}
               spec={spec}
               off={widgetOff(spec, off)}
-              onOptions={(patch) =>
+              onOptions={(patch, typing) =>
                 change(
                   {
                     ...screen,
@@ -620,7 +645,7 @@ export default function ScreenSection({ active, off, onActions }: Props) {
                       ),
                     },
                   },
-                  `${widget.id}:${Object.keys(patch).join()}`,
+                  typing && `${widget.id}:${typing}`,
                 )
               }
               onMove={(x, y) => move(widget.id, x, y)}
@@ -631,7 +656,7 @@ export default function ScreenSection({ active, off, onActions }: Props) {
               onRemove={() => removeOne(widget.id)}
               onClose={() => select(null)}
             >
-              {widget === grid && (
+              {widget === grid ? (
                 <GridSettings
                   grid={grid}
                   set={crumbs[0]}
@@ -650,7 +675,7 @@ export default function ScreenSection({ active, off, onActions }: Props) {
                   }
                   onSize={(rows, cols) => changeDeck(setGrid(deck, crumbs[0].id, rows, cols))}
                 />
-              )}
+              ) : undefined}
             </WidgetInspector>
           ) : (
             <AddPanel
@@ -663,7 +688,7 @@ export default function ScreenSection({ active, off, onActions }: Props) {
                 else if (page) placeWidget(addWidget(page, s, allIds(panel)), s.type)
               }}
               grid={set !== null}
-              slot={slot}
+              slot={empty}
               presets={presets.filter((p) => !buttonOff(p.action, off))}
               onGrid={addGridHere}
               onEmpty={() => void place(EMPTY_BUTTON, null, true)}
@@ -682,13 +707,12 @@ export default function ScreenSection({ active, off, onActions }: Props) {
         blank={dialog !== 'replace'}
         onPick={(template) => {
           if (dialog !== 'replace' || !template || !page) return addNewPage(template)
-          const next = replaceWith(screen, page.id, template, templateSets)
-          const question = {
+          const question: Question = {
             title: 'Replace widgets?',
             text: `The widgets on “${page.name}” will be replaced with the ${template.name} template.`,
             action: 'Replace',
             page: page.id,
-            next,
+            apply: (now) => replaceWith(now, page.id, template, templateSets),
           }
           if (page.widgets.length > 0) ask(question)
           else answer(question)

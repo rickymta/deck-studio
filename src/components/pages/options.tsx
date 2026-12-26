@@ -16,9 +16,12 @@ import Select, { type SelectOption } from '../ui/Select'
 import Toggle from '../ui/Toggle'
 import { flag, text } from '../widgets/options'
 
+/** `typing` names the field while text is typed in it, which is one step to undo. */
+type Change = (patch: Record<string, unknown>, typing?: string) => void
+
 interface FormProps {
   options: Record<string, unknown>
-  onChange: (patch: Record<string, unknown>) => void
+  onChange: Change
 }
 
 function Flag({
@@ -63,7 +66,7 @@ function Title({ options, onChange }: FormProps) {
       <input
         value={text(options, 'title')}
         maxLength={MAX_NAME}
-        onChange={(e) => onChange({ title: e.target.value })}
+        onChange={(e) => onChange({ title: e.target.value }, 'title')}
         className={`${inputClass} w-full`}
       />
     </Field>
@@ -76,8 +79,8 @@ const ZONES = [...new Set(['UTC', ...Intl.supportedValuesOf('timeZone')])].map(z
 
 function Zones({ options, onChange }: FormProps) {
   const zones = Array.isArray(options.zones) ? (options.zones as Zone[]) : []
-  const set = (index: number, zone: Zone) =>
-    onChange({ zones: zones.map((z, i) => (i === index ? zone : z)) })
+  const set = (index: number, zone: Zone, typing?: string) =>
+    onChange({ zones: zones.map((z, i) => (i === index ? zone : z)) }, typing)
   const add = () => {
     const tz = localZone()
     onChange({ zones: [...zones, { label: cityOf(tz), tz }] })
@@ -91,7 +94,7 @@ function Zones({ options, onChange }: FormProps) {
             aria-label={`Label of zone ${i + 1}`}
             value={zone.label}
             maxLength={MAX_ZONE_LABEL}
-            onChange={(e) => set(i, { ...zone, label: e.target.value })}
+            onChange={(e) => set(i, { ...zone, label: e.target.value }, `zone${i}`)}
             // A zone needs a label: an emptied one gets the name of its city.
             onBlur={() => {
               if (!zone.label.trim()) set(i, { ...zone, label: cityOf(zone.tz) })
@@ -142,13 +145,7 @@ const WEEK_STARTS: SelectOption[] = [
 ]
 
 /** The options of a widget's type; the defaults are those of the agent. */
-export default function OptionsForm({
-  widget,
-  onChange,
-}: {
-  widget: Widget
-  onChange: (patch: Record<string, unknown>) => void
-}) {
+export default function OptionsForm({ widget, onChange }: { widget: Widget; onChange: Change }) {
   const form = { options: widget.options, onChange }
   switch (widget.type) {
     case 'clock':
@@ -171,7 +168,7 @@ export default function OptionsForm({
               type="datetime-local"
               max="9999-12-31T23:59"
               value={text(widget.options, 'target')}
-              onChange={(e) => onChange({ target: e.target.value })}
+              onChange={(e) => onChange({ target: e.target.value }, 'target')}
               className={`${inputClass} w-full`}
             />
           </Field>
@@ -200,7 +197,7 @@ export default function OptionsForm({
               rows={5}
               value={text(widget.options, 'text')}
               maxLength={MAX_NOTE}
-              onChange={(e) => onChange({ text: e.target.value })}
+              onChange={(e) => onChange({ text: e.target.value }, 'text')}
               className={`${inputClass} w-full`}
             />
           </Field>

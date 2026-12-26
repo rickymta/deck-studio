@@ -222,6 +222,7 @@ export default function PhoneCanvas({
               {isGrid && !locked && (
                 <div
                   aria-hidden
+                  data-handle
                   title="Click to select the grid, drag to move it"
                   onPointerDown={(e) => press(e, widget.id, 'move')}
                   className={`absolute -top-1.5 -left-1.5 grid size-6 cursor-grab touch-none place-items-center rounded-lg border bg-card text-xs ${isSelected ? 'border-accent text-accent' : 'border-line text-muted opacity-0 group-hover:opacity-100'}`}

@@ -260,3 +260,30 @@ describe('a new button', () => {
     expect(place('main', 2)).toMatchObject({ version: 1 })
   })
 })
+
+describe('a grid on a page with widgets', () => {
+  const page = { ...screen.panel.pages[0], id: 'busy', widgets: [] }
+  const clock = { id: 'c', type: 'clock' as const, x: 0, y: 0, w: 6, h: 3, options: {} }
+  const on = (widgets: (typeof clock)[]) =>
+    addGrid(
+      { ...screen, panel: { ...screen.panel, pages: [{ ...page, widgets }] } },
+      'busy',
+      gridSpec,
+    )?.panel.pages[0].widgets.at(-1)
+
+  it('takes the largest free place', () => {
+    expect(on([clock])).toMatchObject({ type: 'deck', x: 0, y: 3, w: 12, h: 3 })
+  })
+  it('is refused only when nothing is free', () => {
+    expect(on([{ ...clock, w: 12, h: 6 }])).toBeUndefined()
+  })
+})
+
+describe('the home set', () => {
+  it('chosen again is no change', () => {
+    const before = screen.panel.pages.find((p) => p.widgets.some((w) => !w.options.page))!
+    const other = chooseSet(screen, before.id, 'loose')
+    const back = chooseSet(other, before.id, '')
+    expect(back.panel.pages.find((p) => p.id === before.id)?.widgets[0].options).toEqual({})
+  })
+})
