@@ -79,7 +79,7 @@ export default function WebcamSection({ state, devices, call }: Props) {
 
       <Card
         title="Phones"
-        description="Use the camera of a phone as the webcam of this computer. In your video program, choose the camera “DeckStudio Webcam”."
+        description="In your video program, choose the camera “DeckStudio Webcam”."
       >
         {state.camera === 'ready' && (
           <Pill dot={state.inUse}>

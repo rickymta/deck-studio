@@ -395,10 +395,6 @@ export default function ButtonsPanel({
 
   return (
     <div>
-      <div className="mb-4 space-y-2 rounded-card border border-line bg-card p-4">
-        {!off.has('obs') && <ObsSettings />}
-        <AudioStatus />
-      </div>
       <div className="flex flex-wrap items-center gap-2">
         <Button onClick={undo} disabled={!history.canUndo}>
           Undo
@@ -528,6 +524,10 @@ export default function ButtonsPanel({
           presets={presets.filter((p) => !buttonOff(p.action, off))}
           onPlace={(p) => void placePreset(p, null)}
         />
+      </div>
+      <div className="mt-4 space-y-2 rounded-card border border-line bg-card p-4">
+        {!off.has('obs') && <ObsSettings />}
+        <AudioStatus />
       </div>
     </div>
   )

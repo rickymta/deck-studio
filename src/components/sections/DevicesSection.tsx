@@ -18,13 +18,14 @@ interface Props {
 
 export default function DevicesSection({ info, devices, failure, now, onChanged }: Props) {
   const list = info ? endpoints(info) : []
+  const app = <PhoneAppCard key="app" addresses={list.join()} />
+  // The key keeps "Paired: …" on screen when the first phone moves this card.
+  const pairing = <PairingPanel key="pairing" devices={devices} />
   return (
     <div className="space-y-4">
-      <PhoneAppCard addresses={list.join()} />
-      <PairingPanel devices={devices} />
       <Alert message={failure} />
-      <DeviceList devices={devices} now={now} onChanged={onChanged} />
-      <NotificationSettings about="battery" />
+      {devices.length > 0 && <DeviceList devices={devices} now={now} onChanged={onChanged} />}
+      {devices.length > 0 ? [pairing, app] : [app, pairing]}
       <Card title="Manual address" description="Or enter one of these addresses on your phone.">
         {list.length > 0 ? (
           <ul className="space-y-1 font-mono text-lg">
@@ -36,6 +37,7 @@ export default function DevicesSection({ info, devices, failure, now, onChanged 
           <p className="text-sm text-muted">No network address found.</p>
         )}
       </Card>
+      <NotificationSettings about="battery" />
     </div>
   )
 }

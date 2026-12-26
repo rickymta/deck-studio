@@ -93,7 +93,7 @@ export default function MicrophoneSection({ state, devices, call, openLink }: Pr
         </Card>
       )}
 
-      <Card title="Phones" description="Use a phone as the microphone of this computer.">
+      <Card title="Phones">
         {state.soundStudio && (
           <p className="text-sm">
             SoundStudio plays this phone in your headphones, apart from the music. Other programs do
