@@ -286,6 +286,10 @@ camera.
 - The picture is H.264 over the same encrypted connection. If the network is too slow, pictures are left out rather than
   delayed.
 - One phone at a time is the webcam.
+- A small **Webcam preview** window opens on the computer when the camera starts, wherever you started it, and closes about
+  5 seconds after it stops. It stays above other windows and remembers its place. Closing it does not stop the camera;
+  **Show preview** in the **Webcam** section brings it back, and a switch there keeps it from opening by itself. The
+  preview comes straight from the phone, so check in your video program that it has chosen **DeckStudio Webcam**.
 
 ## Phone as a microphone
 

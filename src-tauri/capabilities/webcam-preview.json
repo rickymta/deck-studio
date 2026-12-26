@@ -1,0 +1,11 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "webcam-preview",
+  "description": "The small window with the camera of the phone: it only listens to events",
+  "windows": [
+    "webcam-preview"
+  ],
+  "permissions": [
+    "core:event:default"
+  ]
+}

@@ -83,13 +83,19 @@ impl Backlog {
         self.lock().drop_pictures();
     }
 
-    /// Whether a program has the camera open.
+    /// Whether somebody looks: a program or the preview.
     pub fn set_in_use(&self, in_use: bool) {
         let mut waiting = self.lock();
         waiting.in_use = in_use;
         if !in_use {
             waiting.drop_pictures();
         }
+    }
+
+    /// Whether nothing waits.
+    #[cfg(test)]
+    pub fn is_empty(&self) -> bool {
+        self.lock().jobs.is_empty()
     }
 
     /// Waits for the next one.

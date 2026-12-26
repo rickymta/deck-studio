@@ -52,6 +52,7 @@ mod secret_store;
 mod test_state;
 mod tray;
 mod weather_task;
+mod webcam_preview;
 mod window_shown;
 
 use config_dir::config_dir;
@@ -548,6 +549,7 @@ pub fn run() {
     init_tracing();
     tauri::Builder::default()
         .manage(window_shown::Reported::default())
+        .manage(webcam_preview::Preview::load(config_dir().as_deref()))
         .setup(|app| {
             size_main_window(app.handle());
             let port = port_from_env();
@@ -584,6 +586,7 @@ pub fn run() {
                             weather_task::spawn(app.handle().clone(), state.clone(), client);
                         }
                         if let Some(plugins) = state.plugins() {
+                            webcam_preview::spawn(app.handle().clone(), plugins.clone());
                             plugins_cmd::spawn(
                                 app.handle().clone(),
                                 plugins.clone(),
@@ -628,6 +631,12 @@ pub fn run() {
             None,
         ))
         .on_window_event(|window, event| match event {
+            // This one really closes; the camera goes on.
+            tauri::WindowEvent::CloseRequested { .. }
+                if window.label() == webcam_preview::WINDOW =>
+            {
+                webcam_preview::keep_place(window.app_handle());
+            }
             // Closing the window keeps the agent running in the tray; "Quit" exits.
             tauri::WindowEvent::CloseRequested { api, .. } => {
                 api.prevent_close();
@@ -666,6 +675,9 @@ pub fn run() {
             plugins_cmd::uninstall_plugin,
             plugins_cmd::enable_plugin,
             plugins_cmd::open_link,
+            webcam_preview::show_webcam_preview,
+            webcam_preview::webcam_preview_auto,
+            webcam_preview::set_webcam_preview_auto,
             dashboard_cmd::search_places,
             dashboard_cmd::set_place,
             dashboard_cmd::get_place,
@@ -713,6 +725,7 @@ pub fn run() {
                     .is_some_and(|agent| !agent.exit_ready.load(Ordering::SeqCst))
             {
                 api.prevent_exit();
+                webcam_preview::keep_place(app);
                 begin_shutdown(app);
             }
             // macOS: clicking the Dock icon while the window is hidden brings it back.

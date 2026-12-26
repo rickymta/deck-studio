@@ -267,6 +267,56 @@ fn pictures_arrive_in_time_and_the_waiting_picture_comes_back() {
     program.join().unwrap();
 }
 
+/// No program has the camera open here.
+#[test]
+fn the_preview_shows_the_phone_by_itself() {
+    if let Err(e) = check_windows() {
+        eprintln!("skipped: {e}");
+        return;
+    }
+    let mut host = Host::start(Key::from_bytes([0x77; 32]));
+    host.open(1);
+    host.phone(1, &format(1280, 720, FPS, 0));
+    let mut encoder = Encoder::new(1280, 720, FPS, 4_000_000);
+    let ask = |host: &mut Host, seen: Value| {
+        host.send(&HostMessage::Call {
+            id: 3,
+            method: "preview".to_owned(),
+            params: json!({ "seen": seen }),
+        });
+    };
+    ask(&mut host, Value::Null);
+    let end = Instant::now() + Duration::from_secs(20);
+    let image = loop {
+        assert!(Instant::now() < end, "no picture");
+        write_data(&mut host.to, 1, &encoder.message(&picture(1280, 720, 9))).unwrap();
+        thread::sleep(FRAME);
+        let mut answer = None;
+        while let Ok(frame) = host.from.try_recv() {
+            match frame {
+                Frame::Message(PluginMessage::Reply { result, error, .. }) => {
+                    assert_eq!(error, None);
+                    answer = Some(result);
+                }
+                Frame::Message(PluginMessage::State { state }) => host.state = state,
+                Frame::Data { bytes, .. } if bytes.ends_with(br#"{"type":"keyframe"}"#) => {
+                    encoder.force_key_frame();
+                }
+                _ => {}
+            }
+        }
+        if let Some(answer) = answer {
+            if let Some(image) = answer["image"].as_str() {
+                break image.to_owned();
+            }
+            ask(&mut host, answer["number"].clone());
+        }
+    };
+    // A JPEG file, in Base64.
+    assert!(image.starts_with("/9j/") && image.len() > 2000);
+    assert_eq!(host.state["inUse"], false);
+}
+
 #[test]
 fn survives_garbage_and_a_phone_that_is_too_fast() {
     if let Err(e) = check_windows() {

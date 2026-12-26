@@ -102,11 +102,12 @@ Plugin data on `/plugin/webcam`. The first byte is the kind; numbers are big-end
 | `start` | `{deviceId}` | ask this phone for its camera; another one sending is stopped |
 | `stop` | `{}` | |
 | `settings` | `{width, height, fps, bitrate, facing, mirror}` | saved; all fields required |
+| `preview` | `{seen: number \| null}` | a small picture as programs get it, for the preview window: `{number, image}`. `image` is a JPEG in Base64, or `null` when there is none. `seen` is the `number` of the picture before; the result is `null` when there is no other one within 500 ms |
 
 `state`: `{camera: "ready" | "error", error: string | null, source: null | {deviceId, name, width, height,
 fps, facing}, inUse: bool, settings}`. `fps` is measured. `source.facing` is the camera that the phone uses,
 `null` until it says so; it can be switched on the phone, which leaves `settings` as they are.
-`inUse` says whether a program has the camera open.
+`inUse` says whether a program has the camera open; the preview does not count.
 
 ## Microphone (`microphone`)
 

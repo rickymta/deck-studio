@@ -11,6 +11,7 @@ import {
   type WebcamSettings,
   type WebcamState,
 } from '../../lib/webcam'
+import { previewAuto, setPreviewAuto, showPreview } from '../../lib/webcamPreview'
 import Alert from '../Alert'
 import Button from '../ui/Button'
 import Card from '../ui/Card'
@@ -40,6 +41,14 @@ export default function WebcamSection({ state, devices, call }: Props) {
   const [failure, setFailure] = useState<string | null>(null)
   /** What the user chose: only the camera can also be changed elsewhere, on the phone. */
   const [edit, setEdit] = useState<WebcamSettings | null>(null)
+
+  /** Null until it is known. */
+  const [auto, setAuto] = useState<boolean | null>(null)
+  useEffect(() => {
+    previewAuto()
+      .then(setAuto)
+      .catch((e: unknown) => setFailure(String(e)))
+  }, [])
 
   const run = async (command: Promise<unknown>) => {
     try {
@@ -92,6 +101,7 @@ export default function WebcamSection({ state, devices, call }: Props) {
                       {receivedText(state.source)}
                     </span>
                   </span>
+                  <Button onClick={() => void run(showPreview())}>Show preview</Button>
                   <Button onClick={() => void run(call('stop', {}))}>Stop</Button>
                 </li>
               ) : (
@@ -104,6 +114,19 @@ export default function WebcamSection({ state, devices, call }: Props) {
             )}
           </ul>
         )}
+        <div className="mt-3">
+          <Toggle
+            label="Open the preview when the camera starts"
+            checked={auto ?? true}
+            disabled={auto === null}
+            onChange={(on) => {
+              setAuto(on)
+              void run(setPreviewAuto(on)).then((ok) => {
+                if (!ok) setAuto(!on)
+              })
+            }}
+          />
+        </div>
       </Card>
 
       <Card

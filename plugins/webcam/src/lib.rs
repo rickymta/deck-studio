@@ -3,12 +3,14 @@
 //!
 //! ```text
 //! phone ─ DeckStudio ─ stdin ─ app ─ backlog ─ decoder ─ screen ─ pipe ─ media source ─ programs
+//!                                                         └─ preview ─ stdout ─ DeckStudio
 //! ```
 
 pub mod app;
 pub mod backlog;
 pub mod phone;
 pub mod picture;
+pub mod preview;
 pub mod screen;
 pub mod settings;
 

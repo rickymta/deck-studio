@@ -762,6 +762,7 @@ export function createDemo(emit: Emit): (cmd: string, args?: unknown) => unknown
   }
   let autostart = true
   const plugins = samplePlugins()
+  let previewAuto = true
   const pluginOf = (id: string): Plugin => {
     const plugin = plugins.find((p) => p.id === id)
     if (!plugin) throw `unknown plugin ${id}`
@@ -867,6 +868,7 @@ export function createDemo(emit: Emit): (cmd: string, args?: unknown) => unknown
     plugin_call: ({ id, method, params }: { id: string; method: string; params: object }) => {
       const state = pluginOf(id).state
       if (!state) throw `${pluginOf(id).name} is not running`
+      if (method === 'preview') return { number: 0, image: null }
       const change = (patch: object) => changePlugin(id, { state: { ...state, ...patch } })
       const found = devices.find((d) => 'deviceId' in params && d.deviceId === params.deviceId)
       const phone = found && { deviceId: found.deviceId, name: found.name }
@@ -880,6 +882,12 @@ export function createDemo(emit: Emit): (cmd: string, args?: unknown) => unknown
       return change({ source: phone ? { ...phone, width: 1280, height: 720, fps: 30 } : null })
     },
     open_link: unavailable,
+    show_webcam_preview: unavailable,
+    webcam_preview_auto: () => previewAuto,
+    set_webcam_preview_auto: ({ on }: { on: boolean }) => {
+      previewAuto = on
+      return null
+    },
 
     search_places: ({ query }: { query: string }) =>
       PLACES.filter((p) => p.name.toLowerCase().startsWith(query.trim().toLowerCase())),

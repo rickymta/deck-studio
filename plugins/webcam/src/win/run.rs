@@ -11,6 +11,7 @@ use deckstudio_plugin::{
     Frame, HostMessage, PROTOCOL, PluginMessage, read_frame, write_data, write_message,
 };
 use deckstudio_webcam_source::link::Key;
+use serde_json::Value;
 
 use super::camera::Camera;
 use super::decoder::{Decoder, Graphics};
@@ -18,6 +19,7 @@ use super::pipe::Server;
 use crate::app::{App, Out, TICK};
 use crate::backlog::{Backlog, Job};
 use crate::phone::PICTURE_HEADER;
+use crate::preview::Request;
 use crate::screen::Screen;
 use crate::settings::Settings;
 
@@ -35,6 +37,8 @@ enum Event {
     Looks(bool),
     /// The decoder needs a key frame.
     Lost,
+    /// The answer to a call.
+    Reply(PluginMessage),
 }
 
 pub fn run() -> Result<(), String> {
@@ -78,6 +82,7 @@ pub fn serve<C>(
     );
     // Short: when this thread is slow, DeckStudio notices it at stdin.
     let (events, incoming) = sync_channel(64);
+    let previews = start_preview(screen.clone(), events.clone());
     let camera = match prepare(&key) {
         Ok(server) => Some(start_threads(
             server,
@@ -110,7 +115,7 @@ pub fn serve<C>(
         }
     });
 
-    let result = main_loop(&mut app, &incoming, &mut out).map_err(|e| e.to_string());
+    let result = main_loop(&mut app, &incoming, &previews, &mut out).map_err(|e| e.to_string());
     if let Some((stop, removed)) = camera {
         drop(stop);
         // Its thread may be waiting for a place in the channel.
@@ -120,7 +125,12 @@ pub fn serve<C>(
     result
 }
 
-fn main_loop(app: &mut App, incoming: &Receiver<Event>, out: &mut impl Write) -> io::Result<()> {
+fn main_loop(
+    app: &mut App,
+    incoming: &Receiver<Event>,
+    previews: &Sender<Request>,
+    out: &mut impl Write,
+) -> io::Result<()> {
     let mut next_tick = Instant::now() + TICK;
     let mut lookers = 0_usize;
     loop {
@@ -128,6 +138,10 @@ fn main_loop(app: &mut App, incoming: &Receiver<Event>, out: &mut impl Write) ->
             match message {
                 Out::Message(message) => write_message(out, &message)?,
                 Out::ToPhone { stream, bytes } => write_data(out, stream, &bytes)?,
+                Out::Preview(request) => {
+                    // Its thread never ends before this one.
+                    let _ = previews.send(request);
+                }
             }
         }
         let event = incoming.recv_timeout(next_tick.saturating_duration_since(Instant::now()));
@@ -147,6 +161,7 @@ fn main_loop(app: &mut App, incoming: &Receiver<Event>, out: &mut impl Write) ->
                 }
             }
             Ok(Event::Lost) => app.need_key_frame(now),
+            Ok(Event::Reply(message)) => write_message(out, &message)?,
             Ok(Event::End) | Err(RecvTimeoutError::Disconnected) => return Ok(()),
             Err(RecvTimeoutError::Timeout) => {}
         }
@@ -155,6 +170,25 @@ fn main_loop(app: &mut App, incoming: &Receiver<Event>, out: &mut impl Write) ->
             next_tick = now + TICK;
         }
     }
+}
+
+/// Making the small pictures must not hold up what comes from DeckStudio.
+fn start_preview(screen: Arc<Screen>, events: SyncSender<Event>) -> Sender<Request> {
+    let (requests, waiting) = channel::<Request>();
+    thread::spawn(move || {
+        for request in waiting {
+            let (result, error) = match request.answer(&screen) {
+                Ok(result) => (result, None),
+                Err(e) => (Value::Null, Some(e)),
+            };
+            let id = request.call;
+            let reply = PluginMessage::Reply { id, result, error };
+            if events.send(Event::Reply(reply)).is_err() {
+                return;
+            }
+        }
+    });
+    requests
 }
 
 fn prepare(key: &Key) -> Result<Server, String> {

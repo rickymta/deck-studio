@@ -10,6 +10,7 @@ use serde_json::{Value, json};
 
 use crate::backlog::Backlog;
 use crate::phone::{self, Format, FromPhone};
+use crate::preview::Request;
 use crate::screen::Screen;
 use crate::settings::{Facing, Settings};
 
@@ -25,11 +26,18 @@ const FROZEN: Duration = Duration::from_secs(5);
 const CAMERA: Duration = Duration::from_secs(8);
 /// A phone that was asked for its other camera uses it by then, or has none.
 const SWITCH: Duration = Duration::from_secs(3);
+/// The preview window is gone when it has not asked for a picture for so long.
+const PREVIEW: Duration = Duration::from_secs(3);
 
 #[derive(Debug, PartialEq)]
 pub enum Out {
     Message(PluginMessage),
-    ToPhone { stream: u32, bytes: Vec<u8> },
+    ToPhone {
+        stream: u32,
+        bytes: Vec<u8>,
+    },
+    /// To be answered as soon as there is a picture.
+    Preview(Request),
 }
 
 struct Sender {
@@ -52,7 +60,10 @@ pub struct App {
     screen: Arc<Screen>,
     /// `None` until Windows has answered.
     camera: Option<Result<(), String>>,
+    /// Whether a program shows the camera.
     in_use: bool,
+    /// When the preview window last asked, while it is there.
+    previewed: Option<Instant>,
     /// The phone whose camera is shown, by its stream.
     sender: Option<(u32, Sender)>,
     /// Phones that were told to stop.
@@ -81,6 +92,7 @@ impl App {
             screen,
             camera: None,
             in_use: false,
+            previewed: None,
             sender: None,
             leaving: HashMap::new(),
             needs_key_frame: false,
@@ -122,6 +134,11 @@ impl App {
 
     pub fn host(&mut self, message: HostMessage, now: Instant) {
         match message {
+            HostMessage::Call { id, method, params } if method == "preview" => {
+                let request = Request::new(id, &params, &self.settings);
+                self.look(|app| app.previewed = Some(now), now);
+                self.out.push(Out::Preview(request));
+            }
             HostMessage::Call { id, method, params } => {
                 let error = self.call(&method, params, now).err();
                 let result = Value::Null;
@@ -290,13 +307,24 @@ impl App {
 
     /// Whether a program shows the camera.
     pub fn set_in_use(&mut self, in_use: bool, now: Instant) {
-        self.in_use = in_use;
-        self.backlog.set_in_use(in_use);
-        if in_use {
+        self.look(|app| app.in_use = in_use, now);
+    }
+
+    /// Pictures are decoded only while a program or the preview window shows them.
+    fn look(&mut self, change: impl FnOnce(&mut Self), now: Instant) {
+        let looks = |app: &Self| app.in_use || app.previewed.is_some();
+        let before = looks(self);
+        change(self);
+        let after = looks(self);
+        if before == after {
+            return;
+        }
+        self.backlog.set_in_use(after);
+        if after {
             self.need_key_frame(now);
         } else {
             self.needs_key_frame = false;
-            // It would be old when the next program comes.
+            // It would be old when somebody looks again.
             self.screen.clear();
         }
     }
@@ -317,6 +345,9 @@ impl App {
             // The phone only speaks when something changes.
             sender.facing = sender.format.as_ref().map(|f| f.facing);
             sender.switching = None;
+        }
+        if (self.previewed).is_some_and(|at| now.duration_since(at) >= PREVIEW) {
+            self.look(|app| app.previewed = None, now);
         }
         if self.needs_key_frame {
             self.need_key_frame(now);
@@ -544,6 +575,58 @@ mod tests {
         assert_eq!(t.backlog.next(), Job::Reset);
         assert_eq!(t.backlog.next(), Job::Rotation(0));
         assert!(matches!(t.backlog.next(), Job::Picture(_)));
+    }
+
+    #[test]
+    fn the_preview_is_not_a_program() {
+        let mut t = test();
+        t.open(1, "a");
+        t.format(1, 0);
+        t.out();
+        let ask = |t: &mut Test| {
+            let (method, params) = ("preview".to_owned(), json!({ "seen": 7 }));
+            let id = 5;
+            t.app.host(HostMessage::Call { id, method, params }, t.now);
+        };
+        let request = Request {
+            call: 5,
+            seen: Some(7),
+            width: 640,
+            height: 360,
+        };
+        ask(&mut t);
+        // No new state: `inUse` is about programs.
+        let key_frame = to_phone(1, phone::key_frame());
+        assert_eq!(t.out(), (None, vec![key_frame, Out::Preview(request)]));
+        t.picture(1, true);
+        ask(&mut t);
+        assert_eq!(t.out(), (None, vec![Out::Preview(request)]));
+
+        let decodes = |t: &mut Test| {
+            while !matches!(t.backlog.next(), Job::Picture(_)) {}
+            t.picture(1, true);
+            !t.backlog.is_empty()
+        };
+        assert!(decodes(&mut t));
+        // A program comes and goes; the window goes on.
+        t.app.set_in_use(true, t.now);
+        t.app.set_in_use(false, t.now);
+        assert!(decodes(&mut t));
+        // The window is closed while a program looks.
+        t.app.set_in_use(true, t.now);
+        t.pass(PREVIEW);
+        assert!(decodes(&mut t));
+        // Now nobody looks.
+        t.app.set_in_use(false, t.now);
+        assert!(t.backlog.is_empty());
+        t.picture(1, true);
+        assert!(t.backlog.is_empty());
+        // The window alone, closed.
+        ask(&mut t);
+        t.picture(1, true);
+        assert!(!t.backlog.is_empty());
+        t.pass(PREVIEW);
+        assert!(t.backlog.is_empty());
     }
 
     #[test]
