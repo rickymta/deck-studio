@@ -36,6 +36,8 @@ pub struct Buffer {
     /// How much of the fade-in is done.
     faded: usize,
     last: f32,
+    /// What still ended when the sound came back; it goes on below the fade-in.
+    tail: f32,
     /// How long nothing has been there to play; `None` before the first sound.
     dry: Option<usize>,
     average: f64,
@@ -51,6 +53,7 @@ impl Default for Buffer {
             playing: false,
             faded: 0,
             last: 0.0,
+            tail: 0.0,
             dry: None,
             average: 0.0,
             lowest: usize::MAX,
@@ -120,6 +123,7 @@ impl Buffer {
         if !self.playing && self.queue.len() >= self.enough(count) {
             self.playing = true;
             self.faded = 0;
+            self.tail = self.last;
             self.average = self.queue.len().saturating_sub(count) as f64;
             (self.lowest, self.watched) = (usize::MAX, 0);
         }
@@ -130,7 +134,9 @@ impl Buffer {
         if self.playing {
             if let Some(sample) = self.queue.pop_front() {
                 self.faded = (self.faded + 1).min(FADE);
-                self.last = sample * self.faded as f32 / FADE as f32;
+                self.tail *= DECAY;
+                let new = self.faded as f32 / FADE as f32;
+                self.last = sample * new + self.tail * (1.0 - new);
                 return self.last;
             }
             self.playing = false;
@@ -240,6 +246,21 @@ mod tests {
         all.extend(take(&mut buffer, 960));
         let jump = |w: &[f32]| (w[1] - w[0]).abs();
         assert!(all.windows(2).map(jump).fold(0.0, f32::max) <= 0.021);
+    }
+
+    #[test]
+    fn sound_that_is_back_at_once_does_not_click() {
+        for gap in [1, 3, 20, 100] {
+            let mut buffer = Buffer::default();
+            buffer.push(&[1.0; 40 * MS]);
+            let mut all = take(&mut buffer, 40 * MS + gap);
+            buffer.push(&[1.0; 60 * MS]);
+            all.extend(take(&mut buffer, 960));
+            let jump = |w: &[f32]| (w[1] - w[0]).abs();
+            let most = all.windows(2).map(jump).fold(0.0, f32::max);
+            assert!(most <= 0.021, "{gap}: {most}");
+            assert!(all.iter().all(|s| *s <= 1.0), "{gap}");
+        }
     }
 
     #[test]
