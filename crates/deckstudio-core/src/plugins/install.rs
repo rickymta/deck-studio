@@ -15,7 +15,7 @@ use deckstudio_plugin::{Manifest, PROTOCOL};
 use sha2::{Digest, Sha256};
 use zip::ZipArchive;
 
-use super::process::no_window;
+use super::process::{no_window, start};
 use crate::runner::read_lines;
 
 const MANIFEST: &str = "plugin.json";
@@ -319,8 +319,7 @@ fn run_setup(folder: &Path, manifest: &Manifest, step: &str) -> Result<(), Strin
         .stdout(Stdio::null())
         .stderr(Stdio::piped());
     no_window(&mut command);
-    let mut child = command
-        .spawn()
+    let mut child = start(&mut command)
         .map_err(|e| format!("The setup of {name} could not be started: {e}"))?;
     if let Some(stderr) = child.stderr.take() {
         let line_of = format!("plugin {} {step}", manifest.id);

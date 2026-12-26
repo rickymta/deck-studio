@@ -27,6 +27,8 @@ use crate::runner::read_lines;
 const MAX_WAITING: usize = 8 * 1024 * 1024;
 /// How often a silent process is asked whether it still runs. Usually the end of its stdout says so.
 const LOOK_EVERY: Duration = Duration::from_millis(500);
+/// How long to wait for a new program that is still open for writing.
+const BUSY_LIMIT: Duration = Duration::from_secs(2);
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(PoisonError::into_inner)
@@ -313,7 +315,22 @@ fn spawn(launch: &Launch) -> std::io::Result<Child> {
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     no_window(&mut command);
-    command.spawn()
+    start(&mut command)
+}
+
+/// Starts a program that may just have been written. While another thread is starting a program,
+/// that one holds a copy of every open file for a moment, and Linux runs no file that somebody
+/// still has open for writing ("Text file busy").
+pub(super) fn start(command: &mut Command) -> std::io::Result<Child> {
+    let until = Instant::now() + BUSY_LIMIT;
+    loop {
+        match command.spawn() {
+            Err(e) if e.kind() == ErrorKind::ExecutableFileBusy && Instant::now() < until => {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            other => return other,
+        }
+    }
 }
 
 /// Keeps a console program from opening a window.
@@ -696,5 +713,33 @@ impl PhoneStream {
 impl Drop for PhoneStream {
     fn drop(&mut self) {
         self.link.close(self.stream);
+    }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+    use super::*;
+    use std::os::unix::fs::PermissionsExt;
+
+    #[test]
+    fn a_program_that_is_still_being_written_is_waited_for() {
+        let dir = tempfile::tempdir().unwrap();
+        let program = dir.path().join("program");
+        std::fs::copy("/bin/true", &program).unwrap();
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let open = std::fs::OpenOptions::new()
+            .append(true)
+            .open(&program)
+            .unwrap();
+        let busy = Command::new(&program).spawn().unwrap_err();
+        assert_eq!(busy.kind(), ErrorKind::ExecutableFileBusy);
+
+        let writer = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(100));
+            drop(open);
+        });
+        let mut child = start(&mut Command::new(&program)).unwrap();
+        assert!(child.wait().unwrap().success());
+        writer.join().unwrap();
     }
 }
