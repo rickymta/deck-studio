@@ -8,7 +8,6 @@ export interface BuiltinIcon {
 }
 
 export const getDeck = () => invoke<DeckConfig>('get_deck')
-export const saveDeck = (deck: DeckConfig) => invoke<void>('save_deck', { deck })
 export const importIcon = (path: string) => invoke<string>('import_icon', { path })
 export const importSound = (path: string) => invoke<string>('import_sound', { path })
 export const listPresets = () => invoke<Preset[]>('list_presets')

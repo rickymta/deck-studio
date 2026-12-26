@@ -502,15 +502,19 @@ fn init_tracing() {
 }
 
 /// The window never opens smaller than this (logical pixels).
-const MIN_WINDOW: (f64, f64) = (720.0, 480.0);
+const MIN_WINDOW: (f64, f64) = (900.0, 600.0);
 
-/// 80 % of the screen (logical pixels), but not below [`MIN_WINDOW`].
-fn default_window_size(screen_width: f64, screen_height: f64, scale: f64) -> (f64, f64) {
+/// The first and the smallest size of the window (logical pixels): 80 % of the screen, and
+/// [`MIN_WINDOW`] or the whole screen where that is smaller.
+fn window_sizes(screen_width: f64, screen_height: f64, scale: f64) -> [(f64, f64); 2] {
     let scale = if scale > 0.0 { scale } else { 1.0 };
-    (
-        (screen_width / scale * 0.8).round().max(MIN_WINDOW.0),
-        (screen_height / scale * 0.8).round().max(MIN_WINDOW.1),
-    )
+    let (width, height) = (screen_width / scale, screen_height / scale);
+    let least = (MIN_WINDOW.0.min(width), MIN_WINDOW.1.min(height));
+    let first = (
+        (width * 0.8).round().max(least.0),
+        (height * 0.8).round().max(least.1),
+    );
+    [first, least]
 }
 
 /// Sizes the main window to 80 % of its screen, centres it and shows it. The window is created
@@ -527,13 +531,14 @@ fn size_main_window(app: &tauri::AppHandle) {
         .or_else(|| window.primary_monitor().ok().flatten());
     if let Some(monitor) = monitor {
         let size = monitor.size();
-        let (w, h) = default_window_size(
+        let [(w, h), (min_w, min_h)] = window_sizes(
             f64::from(size.width),
             f64::from(size.height),
             monitor.scale_factor(),
         );
         if let Err(e) = window
-            .set_size(LogicalSize::new(w, h))
+            .set_min_size(Some(LogicalSize::new(min_w, min_h)))
+            .and_then(|()| window.set_size(LogicalSize::new(w, h)))
             .and_then(|()| window.center())
         {
             tracing::warn!("cannot size window: {e}");
@@ -691,12 +696,12 @@ pub fn run() {
             alerts_task::get_alerts,
             alerts_task::set_alerts,
             panel_cmd::get_panel,
-            panel_cmd::save_panel,
             panel_cmd::widget_catalog,
             panel_cmd::panel_templates,
             panel_cmd::preview_data,
             deck_cmd::get_deck,
-            deck_cmd::save_deck,
+            deck_cmd::save_screen,
+            deck_cmd::template_button_sets,
             deck_cmd::import_icon,
             deck_cmd::import_sound,
             deck_cmd::icon_data,
@@ -738,19 +743,28 @@ pub fn run() {
 
 #[cfg(test)]
 mod window_size_tests {
-    use super::default_window_size;
+    use super::{MIN_WINDOW, window_sizes};
 
     #[test]
     fn is_eighty_percent_of_the_logical_screen() {
-        assert_eq!(default_window_size(1920.0, 1080.0, 1.0), (1536.0, 864.0));
+        assert_eq!(
+            window_sizes(1920.0, 1080.0, 1.0),
+            [(1536.0, 864.0), MIN_WINDOW]
+        );
         // 4K at 200 %: logical 1920x1080.
-        assert_eq!(default_window_size(3840.0, 2160.0, 2.0), (1536.0, 864.0));
+        assert_eq!(
+            window_sizes(3840.0, 2160.0, 2.0),
+            [(1536.0, 864.0), MIN_WINDOW]
+        );
     }
 
     #[test]
     fn never_below_the_minimum() {
-        assert_eq!(default_window_size(800.0, 600.0, 1.0), (720.0, 480.0));
-        assert_eq!(default_window_size(1000.0, 500.0, 0.0), (800.0, 480.0));
+        assert_eq!(window_sizes(1000.0, 700.0, 1.0), [MIN_WINDOW, MIN_WINDOW]);
+        assert_eq!(
+            window_sizes(1000.0, 500.0, 0.0),
+            [(900.0, 500.0), (900.0, 500.0)]
+        );
     }
 }
 

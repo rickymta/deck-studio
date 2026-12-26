@@ -736,7 +736,7 @@ export function reparentPage(
       return { message: `Cannot move \`${page.name}\` into itself or one of its folders`, pageId }
     }
     if (pageId === d.home) {
-      return { message: 'The home page cannot be moved into a folder', pageId }
+      return { message: 'The home set cannot be moved into a folder', pageId }
     }
     if (page.buttons.some((b) => b.slot === 0)) {
       return {
@@ -771,25 +771,6 @@ export function setGrid(
   return mapPage(d, pageId, (p) => ({ ...p, rows, cols }))
 }
 
-export function addPage(
-  d: DeckConfig,
-  parent: string | null,
-  name: string,
-): { deck: DeckConfig; id: string } {
-  const taken = new Set(d.pages.map((p) => p.id))
-  const id = freshId(taken, parent === null ? 'page' : 'folder')
-  const page: PageConfig = { id, name, parent, rows: 2, cols: 3, buttons: [] }
-  return { deck: { ...d, pages: [...d.pages, page] }, id }
-}
-
-/** Removes a page and its sub-folders. The home page cannot be deleted. */
-export function deletePage(d: DeckConfig, pageId: string): DeckConfig | DeckIssue {
-  if (pageId === d.home) return { message: 'The home page cannot be deleted', pageId }
-  const gone = descendants(d, pageId)
-  gone.add(pageId)
-  return { ...d, pages: d.pages.filter((p) => !gone.has(p.id)) }
-}
-
 export function renamePage(d: DeckConfig, pageId: string, name: string): DeckConfig {
   return mapPage(d, pageId, (p) => ({ ...p, name }))
 }
@@ -797,7 +778,7 @@ export function renamePage(d: DeckConfig, pageId: string, name: string): DeckCon
 export function setHome(d: DeckConfig, pageId: string): DeckConfig | DeckIssue {
   const p = findPage(d, pageId)
   if (!p) return { message: `page \`${pageId}\` does not exist`, pageId }
-  if (p.parent !== null) return { message: 'A folder cannot be the home page', pageId }
+  if (p.parent !== null) return { message: 'A folder cannot be the home set', pageId }
   return { ...d, home: pageId }
 }
 
@@ -893,13 +874,13 @@ export function canonical(v: unknown): string {
 
 // -------------------------------------------------------------------- history
 
-export class History {
-  private stack: DeckConfig[] = []
+export class History<T = DeckConfig> {
+  private stack: T[] = []
   private index = -1
   private lastKey: string | null = null
 
   /** Records a new state. Pushes with the same `coalesceKey` in a row replace the top entry. */
-  push(d: DeckConfig, coalesceKey?: string): void {
+  push(d: T, coalesceKey?: string): void {
     if (
       coalesceKey &&
       coalesceKey === this.lastKey &&
@@ -916,13 +897,13 @@ export class History {
     this.lastKey = coalesceKey ?? null
   }
 
-  undo(): DeckConfig | null {
+  undo(): T | null {
     if (!this.canUndo) return null
     this.lastKey = null
     return this.stack[--this.index]
   }
 
-  redo(): DeckConfig | null {
+  redo(): T | null {
     if (!this.canRedo) return null
     this.lastKey = null
     return this.stack[++this.index]
@@ -936,7 +917,12 @@ export class History {
     return this.index >= 0 && this.index < this.stack.length - 1
   }
 
-  reset(d: DeckConfig): void {
+  /** Puts `d` in the place of the state on top, which means the same. */
+  replaceTop(d: T): void {
+    this.stack[this.index] = d
+  }
+
+  reset(d: T): void {
     this.stack = [d]
     this.index = 0
     this.lastKey = null
@@ -950,7 +936,7 @@ export const ACTION_TYPES: { type: ActionDef['type']; label: string }[] = [
   { type: 'url', label: 'Open URL' },
   { type: 'media', label: 'Media key' },
   { type: 'sound', label: 'Play sound' },
-  { type: 'page', label: 'Page / folder' },
+  { type: 'page', label: 'Button set / folder' },
   { type: 'obs', label: 'OBS' },
   { type: 'system', label: 'System audio' },
   { type: 'command', label: 'Run command' },
@@ -1020,28 +1006,4 @@ export function updateButtonById(
   const b = findPage(d, pageId)?.buttons.find((x) => x.id === buttonId)
   if (!b) return d
   return updateButton(d, pageId, b.slot, typeof patch === 'function' ? patch(b) : patch)
-}
-
-/** A request to open a page of the deck in the button editor, on one of its slots if given. */
-export interface DeckTarget {
-  pageId: string
-  slot: number | null
-}
-
-/** The page a button grid shows for its `page` option: the home page when empty or gone. */
-export const deckPageOf = (deck: DeckConfig, id: string) =>
-  deck.pages.find((p) => p.id === id) ?? deck.pages.find((p) => p.id === deck.home)
-
-/** Choices for the `page` option of a button grid; `current` stays listed when it is gone. */
-export function deckPageChoices(deck: DeckConfig | null, current: string) {
-  const pages = deck?.pages ?? []
-  const home = pages.find((p) => p.id === deck?.home)
-  const choices = [
-    { value: '', label: home ? `Home page (${home.name})` : 'Home page' },
-    ...pages.filter((p) => p !== home).map((p) => ({ value: p.id, label: p.name })),
-  ]
-  if (deck && current === deck.home) choices[0].value = current
-  else if (!choices.some((c) => c.value === current))
-    choices.push({ value: current, label: deck ? `${current} (missing)` : current })
-  return choices
 }

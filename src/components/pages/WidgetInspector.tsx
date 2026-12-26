@@ -1,11 +1,10 @@
-import { useState } from 'react'
-import type { DeckConfig } from '../../lib/deck'
+import { useState, type ReactNode } from 'react'
 import { GRID, type Widget, type WidgetSpec } from '../../lib/panel'
-import Alert from '../Alert'
 import OffNote from '../OffNote'
 import Button from '../ui/Button'
 import Card from '../ui/Card'
 import Field, { inputClass } from '../ui/Field'
+import Icon from '../ui/Icon'
 import OptionsForm from './options'
 
 interface NumberProps {
@@ -50,44 +49,45 @@ function NumberField({ label, value, max, onChange }: NumberProps) {
 interface Props {
   widget: Widget
   spec: WidgetSpec
-  notice: string | null
   /** The plugin that takes it away from phones, if one does. */
   off: string | null
-  deck: DeckConfig | null
-  /** Opens the buttons of a button grid in the button editor. */
-  onEditButtons: () => void
+  /** What it has instead of options. */
+  children?: ReactNode
   onOptions: (patch: Record<string, unknown>) => void
   onMove: (x: number, y: number) => void
   onResize: (w: number, h: number) => void
   onDuplicate: () => void
   onRemove: () => void
+  onClose: () => void
 }
 
 /** Options and place of the selected widget. Columns and rows count from 1. */
 export default function WidgetInspector({
   widget,
   spec,
-  notice,
   off,
-  deck,
-  onEditButtons,
+  children,
   onOptions,
   onMove,
   onResize,
   onDuplicate,
   onRemove,
+  onClose,
 }: Props) {
   const { x, y, w, h } = widget
   return (
-    <Card title={spec.name} description={spec.description}>
+    <Card
+      title={spec.name}
+      description={spec.description}
+      action={
+        <Button size="xs" aria-label="Close" title="Close" onClick={onClose}>
+          <Icon name="close" />
+        </Button>
+      }
+    >
       <div className="space-y-3">
         {off && <OffNote what="widget" plugin={off} />}
-        <OptionsForm widget={widget} deck={deck} onChange={onOptions} />
-        {widget.type === 'deck' && (
-          <Button variant="primary" onClick={onEditButtons}>
-            Edit these buttons
-          </Button>
-        )}
+        {children ?? <OptionsForm widget={widget} onChange={onOptions} />}
       </div>
       <div className="mt-4 grid grid-cols-4 gap-2">
         <NumberField
@@ -104,12 +104,11 @@ export default function WidgetInspector({
         Smallest size {spec.minW} × {spec.minH}
       </p>
       <div className="mt-4 flex gap-2">
-        <Button onClick={onDuplicate}>Duplicate</Button>
+        {widget.type !== 'deck' && <Button onClick={onDuplicate}>Duplicate</Button>}
         <Button variant="danger" onClick={onRemove}>
           Remove
         </Button>
       </div>
-      <Alert message={notice} />
     </Card>
   )
 }

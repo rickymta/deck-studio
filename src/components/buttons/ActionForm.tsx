@@ -885,7 +885,7 @@ export default function ActionForm({
         {action.type === 'page' && (
           <>
             <select
-              aria-label="Page operation"
+              aria-label="Set operation"
               value={action.op}
               onChange={(e) => {
                 const op = e.target.value as 'goto' | 'open' | 'back'
@@ -902,19 +902,19 @@ export default function ActionForm({
               }}
               className={field}
             >
-              <option value="goto">Go to page</option>
+              <option value="goto">Go to button set</option>
               <option value="open">Open folder</option>
               <option value="back">Back</option>
             </select>
             {action.op !== 'back' && (
               <select
-                aria-label="Target page"
+                aria-label="Target set"
                 value={action.target ?? ''}
                 onChange={(e) => onChange({ ...action, target: e.target.value })}
                 className={field}
               >
                 <option value="" disabled>
-                  Choose a {action.op === 'open' ? 'folder' : 'page'}…
+                  Choose a {action.op === 'open' ? 'folder' : 'button set'}…
                 </option>
                 {deck.pages
                   .filter((p) => action.op === 'goto' || p.parent !== null)
@@ -925,7 +925,7 @@ export default function ActionForm({
                   ))}
               </select>
             )}
-            <p className="text-xs text-muted">Page actions only work on the phone.</p>
+            <p className="text-xs text-muted">This works only on the phone.</p>
           </>
         )}
       </div>

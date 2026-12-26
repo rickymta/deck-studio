@@ -73,7 +73,7 @@ const CATALOG = [
   spec('speaker', 'Speaker', 'Media', [3, 2], [2, 1],
     "Plays this computer's sound on the phone; tap to turn on or off.", 'phone-audio'),
   spec('deck', 'Button grid', 'Controls', [12, 6], [2, 1],
-    'One page of your buttons.'),
+    'One of your button sets.'),
 ]
 
 type Cell = [
@@ -133,7 +133,8 @@ const TEMPLATES = [
   template('dev', 'Dev', 'code', [[0, 0, 12, 6, 'deck', { page: 'dev' }]]),
 ]
 /** The pages of a new installation. */
-const DEFAULT_PAGES = ['home', 'system', 'planner', 'office', 'dev']
+// The page "deck" follows the home set.
+const DEFAULT_PAGES = ['home', 'system', 'planner', 'deck', 'office', 'dev']
 
 // ---------------------------------------------------------------- buttons
 
@@ -340,6 +341,17 @@ const DECK: DeckConfig = {
           { type: 'system', op: 'volume' },
           { mode: 'slider' },
         ),
+      ],
+    },
+    // On no page, and no button leads to it.
+    {
+      id: 'travel',
+      name: 'Travel',
+      parent: null,
+      rows: 2,
+      cols: 3,
+      buttons: [
+        button('sleep-now', 0, 'Lock', 'moon', '#1F2937', { type: 'hotkey', chord: 'meta+l' }),
       ],
     },
   ],
@@ -727,6 +739,8 @@ export interface DemoOptions {
   microphone?: string | null
   cable?: string | null
   phones?: string | null
+  /** `many`: a set on two pages, and a page that starts in a folder. */
+  sets?: string | null
 }
 
 /** A fresh in-memory backend; `send` sends the events the agent would send. */
@@ -740,9 +754,16 @@ export function createDemo(
     if (made) send(event, payload)
   }
   const startedAt = Date.now()
-  let panel: unknown = {
+  let panel: { version: number; pages: unknown[] } = {
     version: 1,
     pages: DEFAULT_PAGES.map((id) => ({ ...TEMPLATES.find((t) => t.id === id)!, enabled: true })),
+  }
+  if (options.sets === 'many') {
+    const show = (id: string, name: string, set: string) => ({
+      ...template(id, name, 'star', [[0, 0, 12, 6, 'deck', { page: set }]]),
+      enabled: true,
+    })
+    panel.pages.push(show('second', 'Second desk', 'office'), show('live', 'Live', 'stream'))
   }
   let deck = DECK
   let devices: DeviceView[] = [
@@ -978,10 +999,14 @@ export function createDemo(
     },
 
     get_panel: () => panel,
-    save_panel: (args: { panel: unknown }) => {
+    save_screen: (args: { panel: typeof panel; deck: DeckConfig }) => {
+      const changed = JSON.stringify(args.deck) !== JSON.stringify(deck)
       panel = args.panel
-      return null
+      deck = args.deck
+      if (changed) emit('deck-changed', null)
+      return { panel, deck }
     },
+    template_button_sets: () => DECK.pages.filter((p) => ['office', 'dev'].includes(p.id)),
     widget_catalog: () => CATALOG,
     panel_templates: () => TEMPLATES,
     preview_data: () => {
@@ -999,11 +1024,6 @@ export function createDemo(
     },
 
     get_deck: () => deck,
-    save_deck: (args: { deck: DeckConfig }) => {
-      deck = args.deck
-      emit('deck-changed', null)
-      return null
-    },
     import_icon: unavailable,
     import_sound: unavailable,
     icon_data: ({ hash }: { hash: string }) => iconPng(hash),

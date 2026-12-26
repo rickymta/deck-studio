@@ -86,15 +86,6 @@ pub fn get_panel(agent: State<'_, Agent>) -> Result<PanelConfig, String> {
     Ok(running(&agent)?.panel().get())
 }
 
-/// Validates, stores and pushes `panel` to the phones.
-#[tauri::command]
-pub fn save_panel(agent: State<'_, Agent>, panel: PanelConfig) -> Result<(), String> {
-    running(&agent)?
-        .panel()
-        .save(panel)
-        .map_err(|e| e.to_string())
-}
-
 #[tauri::command]
 pub fn widget_catalog() -> Vec<WidgetSpec> {
     catalog()

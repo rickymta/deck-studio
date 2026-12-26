@@ -1,22 +1,19 @@
 import { useState } from 'react'
 import { catalogGroups } from '../../lib/pagesEdit'
 import type { WidgetSpec } from '../../lib/panel'
-import Alert from '../Alert'
-import Card from '../ui/Card'
 import { inputClass } from '../ui/Field'
 
 interface Props {
   specs: WidgetSpec[]
-  notice: string | null
   onAdd: (spec: WidgetSpec) => void
 }
 
 /** Every widget type; a click adds one to the open page. */
-export default function WidgetCatalog({ specs, notice, onAdd }: Props) {
+export default function WidgetCatalog({ specs, onAdd }: Props) {
   const [query, setQuery] = useState('')
   const groups = catalogGroups(specs, query)
   return (
-    <Card title="Add a widget" description="Click one to put it in the first free spot.">
+    <>
       <input
         type="search"
         aria-label="Search widgets"
@@ -25,12 +22,11 @@ export default function WidgetCatalog({ specs, notice, onAdd }: Props) {
         onChange={(e) => setQuery(e.target.value)}
         className={`${inputClass} w-full`}
       />
-      <Alert message={notice} />
       {groups.length === 0 && <p className="mt-4 text-sm text-muted">No widget matches.</p>}
       {groups.map((group) => (
         <section key={group.name} aria-label={group.name} className="mt-4">
           <h3 className="mb-2 text-xs uppercase tracking-wide text-muted">{group.name}</h3>
-          <div className="grid grid-cols-[repeat(auto-fill,minmax(11rem,1fr))] gap-2">
+          <div className="grid grid-cols-[repeat(auto-fill,minmax(13rem,1fr))] gap-2">
             {group.specs.map((spec) => (
               <button
                 key={spec.type}
@@ -50,6 +46,6 @@ export default function WidgetCatalog({ specs, notice, onAdd }: Props) {
           </div>
         </section>
       ))}
-    </Card>
+    </>
   )
 }

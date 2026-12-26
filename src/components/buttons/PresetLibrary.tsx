@@ -7,7 +7,7 @@ import {
   type PresetGroup,
 } from '../../lib/deck'
 import FaceThumb from './FaceThumb'
-import { PRESET_MIME } from './GridEditor'
+import { PRESET_MIME } from '../screen/ButtonCells'
 import { inputClass } from '../ui/Field'
 
 const GROUPS: { group: PresetGroup; label: string }[] = [
@@ -31,9 +31,9 @@ export default function PresetLibrary({
   const [q, setQ] = useState('')
   const shown = filterPresets(presets, group, q, app)
   return (
-    <section aria-label="Preset library" className="rounded-card border border-line bg-card p-4">
+    <section aria-label="Preset library">
       <div className="flex flex-wrap items-center gap-3">
-        <div role="tablist" className="flex gap-1">
+        <div role="tablist" className="flex flex-wrap gap-1">
           {GROUPS.map(({ group: g, label }) => (
             <button
               key={g}
@@ -41,7 +41,7 @@ export default function PresetLibrary({
               role="tab"
               aria-selected={group === g}
               onClick={() => setGroup(g)}
-              className={`rounded-lg px-3 py-1 text-sm ${group === g ? 'bg-white/10 text-text' : 'text-muted hover:bg-white/5 hover:text-text'}`}
+              className={`rounded-lg px-2.5 py-1 text-sm ${group === g ? 'bg-white/10 text-text' : 'text-muted hover:bg-white/5 hover:text-text'}`}
             >
               {label}
             </button>
@@ -67,13 +67,10 @@ export default function PresetLibrary({
           placeholder="Search presets"
           value={q}
           onChange={(e) => setQ(e.target.value)}
-          className={`w-56 ${inputClass}`}
+          className={`w-full ${inputClass}`}
         />
-        <span className="text-xs text-muted">
-          Drag onto a slot, or click to place in the selected / first empty slot.
-        </span>
       </div>
-      <ul className="mt-3 flex flex-wrap gap-2">
+      <ul className="mt-3 grid grid-cols-[repeat(auto-fill,minmax(4.75rem,1fr))] gap-2">
         {shown.map((p) => (
           <li key={p.id}>
             <button
@@ -85,14 +82,16 @@ export default function PresetLibrary({
               }}
               onClick={() => onPlace(p)}
               style={{ backgroundColor: p.bg }}
-              className="flex h-20 w-24 flex-col items-center justify-center gap-1 rounded-lg p-1 text-xs text-[#E8ECF4] hover:brightness-125"
+              className="flex h-20 w-full flex-col items-center justify-center gap-1 rounded-lg p-1 text-xs text-[#E8ECF4] hover:brightness-125"
             >
               <FaceThumb face={p.face} size={32} />
               <span className="max-w-full truncate">{p.name}</span>
             </button>
           </li>
         ))}
-        {shown.length === 0 && <li className="text-sm text-muted">No presets match.</li>}
+        {shown.length === 0 && (
+          <li className="col-span-full text-sm text-muted">No presets match.</li>
+        )}
       </ul>
     </section>
   )

@@ -23,7 +23,7 @@ function usedCommands(): string[] {
   )
   return [
     ...new Set(names),
-    ...['get_panel', 'save_panel', 'widget_catalog', 'panel_templates', 'preview_data'],
+    ...['get_panel', 'save_screen', 'widget_catalog', 'panel_templates', 'preview_data'],
     ...['plugin:autostart|is_enabled', 'plugin:autostart|enable', 'plugin:autostart|disable'],
     ...['plugin:app|version', 'plugin:dialog|open'],
   ]
@@ -126,13 +126,14 @@ describe('demo', () => {
     const emit = vi.fn()
     const demo = createDemo(emit)
     const panel = { version: 1, pages: [{ id: 'x', name: 'X' }] }
-    demo('save_panel', { panel })
+    const deck = demo('get_deck') as DeckConfig
+    demo('save_screen', { panel, deck })
+    expect(emit).not.toHaveBeenCalled()
     panel.pages[0].name = 'changed later'
     expect(demo('get_panel')).toEqual({ version: 1, pages: [{ id: 'x', name: 'X' }] })
-    const deck = demo('get_deck') as DeckConfig
     deck.pages[0].name = 'Renamed'
     expect((demo('get_deck') as DeckConfig).pages[0].name).not.toBe('Renamed')
-    demo('save_deck', { deck })
+    demo('save_screen', { panel, deck })
     expect((demo('get_deck') as DeckConfig).pages[0].name).toBe('Renamed')
     expect(emit).toHaveBeenCalledWith('deck-changed', null)
   })

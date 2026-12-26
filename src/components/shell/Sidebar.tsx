@@ -1,8 +1,7 @@
 import type { Section, SectionId } from '../../lib/dirty'
 
 const ICONS: Record<SectionId, string> = {
-  pages: 'M4 5h16v14H4zM4 10h16M12 10v9',
-  buttons: 'M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z',
+  screen: 'M3 6h18v12H3zM7 6v12M11 9.5h2.5v2H11zM16 9.5h2v2h-2zM11 14h2.5v1H11zM16 14h2v1h-2z',
   phones: 'M7 3h10v18H7zM11 18h2',
   todos: 'M4 6l1.5 1.5L8 5M4 12l1.5 1.5L8 11M4 18l1.5 1.5L8 17M12 6h8M12 12h8M12 18h8',
   settings: 'M4 7h10M18 7h2M14 5v4M4 17h2M10 17h10M6 15v4M4 12h4M12 12h8M8 10v4',

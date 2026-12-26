@@ -1,10 +1,13 @@
-export type SectionId = 'pages' | 'buttons' | 'phones' | 'todos' | 'settings'
+export type SectionId = 'screen' | 'phones' | 'todos' | 'settings'
 
-/** What a section offers to the top bar; without `save`/`revert` it shows no buttons. */
+/** What a section offers to the top bar; what is missing has no button there. */
 export interface SectionActions {
   dirty: boolean
   save?: () => void
   revert?: () => void
+  /** Null when there is nothing to undo or redo. */
+  undo?: (() => void) | null
+  redo?: (() => void) | null
   saving?: boolean
 }
 
@@ -16,11 +19,10 @@ export interface Section {
 
 /** Sidebar order, with the heading text of each section. See `visibleSections` in plugins.ts. */
 export const SECTIONS: Section[] = [
-  { id: 'pages', label: 'Pages', description: 'Arrange the widget pages your phone shows.' },
   {
-    id: 'buttons',
-    label: 'Buttons',
-    description: 'Design the buttons of your deck and choose what each one does.',
+    id: 'screen',
+    label: 'Phone screen',
+    description: 'Arrange the pages, widgets and buttons that your phone shows.',
   },
   {
     id: 'phones',

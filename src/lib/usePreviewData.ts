@@ -1,8 +1,6 @@
 import { useEffect, useState } from 'react'
-import type { DeckConfig } from './deck'
-import { getDeck } from './deckApi'
 import { previewData } from './panelApi'
-import { shouldPoll, type PreviewData, type PreviewPayload } from './preview'
+import { shouldPoll, type PreviewPayload } from './preview'
 import { useWindowShown } from './useWindowShown'
 
 const POLL_MS = 2000
@@ -20,9 +18,8 @@ const NOTHING_YET: PreviewPayload = {
 }
 
 /** Live data for the page preview, refreshed only while `active` and the window is on screen. */
-export function usePreviewData(active: boolean): PreviewData {
+export function usePreviewData(active: boolean): PreviewPayload & { now: number } {
   const [payload, setPayload] = useState(NOTHING_YET)
-  const [deck, setDeck] = useState<DeckConfig | null>(null)
   const [now, setNow] = useState(() => Date.now())
   const polling = shouldPoll({ active, ...useWindowShown() })
 
@@ -30,15 +27,6 @@ export function usePreviewData(active: boolean): PreviewData {
     if (!polling) return
     let current = true
     let busy = false
-    // The deck changes only in the Buttons section, so once per activation is enough.
-    let deckLoaded = false
-    const loadDeck = () =>
-      getDeck()
-        .then((next) => {
-          deckLoaded = true
-          if (current) setDeck(next)
-        })
-        .catch((e: unknown) => console.error('cannot load the deck for the preview', e))
     const loadPayload = () =>
       previewData()
         .then((next) => {
@@ -49,7 +37,7 @@ export function usePreviewData(active: boolean): PreviewData {
     const poll = () => {
       if (busy) return
       busy = true
-      void Promise.all([loadPayload(), deckLoaded ? null : loadDeck()]).then(() => {
+      void loadPayload().then(() => {
         busy = false
       })
     }
@@ -65,5 +53,5 @@ export function usePreviewData(active: boolean): PreviewData {
     }
   }, [polling])
 
-  return { ...payload, deck, now }
+  return { ...payload, now }
 }

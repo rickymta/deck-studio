@@ -49,14 +49,29 @@ export default function TopBar({
         </span>
       </button>
       {!isTauri && <Pill>Demo data</Pill>}
-      <div className="ml-auto flex gap-2">
+      <div className="ml-auto flex items-center gap-2">
+        {actions?.dirty && (
+          <span role="status" className="mr-2 hidden text-sm text-warn min-[1100px]:block">
+            Not on the phone until you save
+          </span>
+        )}
+        {actions?.undo !== undefined && (
+          <Button onClick={actions.undo ?? undefined} disabled={!actions.undo} title="Ctrl+Z">
+            Undo
+          </Button>
+        )}
+        {actions?.redo !== undefined && (
+          <Button onClick={actions.redo ?? undefined} disabled={!actions.redo} title="Ctrl+Y">
+            Redo
+          </Button>
+        )}
         {actions?.revert && (
           <Button onClick={actions.revert} disabled={idle}>
             Revert
           </Button>
         )}
         {actions?.save && (
-          <Button variant="primary" onClick={actions.save} disabled={idle}>
+          <Button variant="primary" onClick={actions.save} disabled={idle} title="Ctrl+S">
             {actions.saving ? 'Saving…' : 'Save'}
           </Button>
         )}

@@ -3,16 +3,14 @@ import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import Alert from './components/Alert'
-import ButtonsPanel from './components/buttons/ButtonsPanel'
-import PagesSection from './components/pages/PagesSection'
 import AddPhoneDialog, { type AddStep } from './components/phones/AddPhoneDialog'
+import ScreenSection from './components/screen/ScreenSection'
 import PhonesSection from './components/sections/PhonesSection'
 import SettingsSection from './components/sections/SettingsSection'
 import TodosSection from './components/sections/TodosSection'
 import type { Wanted } from './components/settings/FeatureList'
 import AppShell from './components/shell/AppShell'
 import Button from './components/ui/Button'
-import type { DeckTarget } from './lib/deck'
 import type { SectionActions, SectionId } from './lib/dirty'
 import type { DevicesChanged, DeviceView } from './lib/pairing'
 import { offPlugins, usePlugins, visibleSections } from './lib/plugins'
@@ -31,12 +29,10 @@ export default function App() {
   /** Null until the user has chosen a section. */
   const [chosen, setSection] = useState<SectionId | null>(null)
   /** Without any phone, the first thing to do is to add one. Decided once. */
-  const [start, setStart] = useState<SectionId>('pages')
+  const [start, setStart] = useState<SectionId>('screen')
   const [adding, setAdding] = useState<AddStep | null>(null)
   const [wantedSettings, setWantedSettings] = useState<Wanted | null>(null)
-  const [pagesActions, setPagesActions] = useState<SectionActions>({ dirty: false })
-  const [buttonsDirty, setButtonsDirty] = useState(false)
-  const [deckTarget, setDeckTarget] = useState<DeckTarget | null>(null)
+  const [screenActions, setScreenActions] = useState<SectionActions>({ dirty: false })
   const { plugins, failure: pluginFailure } = usePlugins()
   const off = useMemo(() => offPlugins(plugins), [plugins])
 
@@ -133,10 +129,9 @@ export default function App() {
         section={section}
         onSection={setSection}
         info={{ connected: info?.connected ?? 0 }}
-        actions={section === 'pages' ? pagesActions : null}
+        actions={section === 'screen' ? screenActions : null}
         dirty={{
-          pages: pagesActions.dirty,
-          buttons: buttonsDirty,
+          screen: screenActions.dirty,
           phones: false,
           todos: false,
           settings: false,
@@ -156,19 +151,8 @@ export default function App() {
             <Alert message={error} />
           </div>
         )}
-        <div hidden={section !== 'pages'}>
-          <PagesSection
-            active={section === 'pages'}
-            off={off}
-            onActions={setPagesActions}
-            onEditButtons={(target) => {
-              setDeckTarget(target)
-              setSection('buttons')
-            }}
-          />
-        </div>
-        <div hidden={section !== 'buttons'}>
-          <ButtonsPanel onDirtyChange={setButtonsDirty} target={deckTarget} off={off} />
+        <div hidden={section !== 'screen'}>
+          <ScreenSection active={section === 'screen'} off={off} onActions={setScreenActions} />
         </div>
         <div hidden={section !== 'phones'}>
           <PhonesSection

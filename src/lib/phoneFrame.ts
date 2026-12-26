@@ -1,6 +1,7 @@
 // Geometry of the phone frame in the page preview: where the grid sits in it, and which
 // rect a drag points at.
 
+import type { PageConfig } from './deck'
 import { GRID, type Rect } from './panel'
 
 /** Pixels between two neighbouring widgets. */
@@ -52,3 +53,12 @@ export function emptyCells(rects: Rect[]): { x: number; y: number }[] {
     (c) => !rects.some((r) => c.x >= r.x && c.x < r.x + r.w && c.y >= r.y && c.y < r.y + r.h),
   )
 }
+
+/** CSS grid of a button set, whose children are its slots in order. */
+export const setGridStyle = ({ rows, cols }: PageConfig) => ({
+  gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))`,
+  gridTemplateRows: `repeat(${rows}, minmax(0, 1fr))`,
+})
+
+/** The first slot of a folder leads back; the phone puts that button there. */
+export const isBack = (set: PageConfig, slot: number) => set.parent !== null && slot === 0

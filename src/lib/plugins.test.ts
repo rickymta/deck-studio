@@ -36,7 +36,7 @@ const microphone = (patch: Partial<Plugin>): Plugin => ({
 const labels = (plugins: Plugin[] | null) => visibleSections(plugins).map((s) => s.label)
 
 describe('sections', () => {
-  const all = ['Pages', 'Buttons', 'Phones', 'To-dos', 'Settings']
+  const all = ['Phone screen', 'Phones', 'To-dos', 'Settings']
 
   it('are all there until the plugins are known', () => {
     expect(labels(null)).toEqual(all)
@@ -44,7 +44,7 @@ describe('sections', () => {
 
   it.each([true, false])('lose the to-dos with the planner (weather on: %s)', (weather) => {
     const plugins = [builtIn('planner', 'Planner', false), builtIn('weather', 'Weather', weather)]
-    expect(labels(plugins)).toEqual(['Pages', 'Buttons', 'Phones', 'Settings'])
+    expect(labels(plugins)).toEqual(['Phone screen', 'Phones', 'Settings'])
   })
 
   it('do not follow the other plugins', () => {

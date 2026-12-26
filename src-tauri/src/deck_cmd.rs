@@ -13,7 +13,8 @@ use std::sync::{Arc, Mutex};
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use deckstudio_core::deck::{
-    ActionDef, DeckConfig, Face, PowerOp, check_http_url, command_hash, current_os,
+    ActionDef, DeckConfig, Face, PageConfig, PowerOp, check_http_url, command_hash, current_os,
+    preset_pages,
 };
 use deckstudio_core::deck_store::{DeckSaveError, DeckStore};
 use deckstudio_core::devices::StoreError;
@@ -23,6 +24,8 @@ use deckstudio_core::input::{InputBackend, InputError};
 use deckstudio_core::keys::{Chord, Key, parse_chord};
 use deckstudio_core::launcher::Launcher;
 use deckstudio_core::live::LiveHub;
+use deckstudio_core::panel::PanelConfig;
+use deckstudio_core::panel_store::PanelStore;
 use deckstudio_core::presets::{Preset, presets};
 use deckstudio_core::runner::{
     BrightnessControl, CommandRunner, NoBrightness, NoPower, NoRunner, PowerControl,
@@ -33,6 +36,7 @@ use serde::Serialize;
 use tauri::State;
 
 use crate::Agent;
+use crate::pairing_cmd::running;
 
 const NOT_RUNNING: &str = "The DeckStudio agent is not running.";
 /// Playback channel used by "try it" presses (a second press stops the sound).
@@ -46,6 +50,13 @@ const TEST_BUTTON: &str = "__desktop_test";
 pub struct CommandOutput {
     pub exit_code: i32,
     pub lines: Vec<String>,
+}
+
+/// What phones show: the pages and the buttons.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Screen {
+    pub panel: PanelConfig,
+    pub deck: DeckConfig,
 }
 
 /// The message shown in the UI when the deck store cannot be opened.
@@ -173,9 +184,40 @@ impl DeckApi {
         self.deck.get()
     }
 
-    /// Validates and stores the deck, then deletes images and sounds no button uses.
-    pub fn save_deck(&self, deck: DeckConfig) -> Result<(), String> {
+    /// Stores the pages and the buttons, and returns what is stored then. Nothing is written
+    /// unless both are valid. A half that did not change is left alone, so phones do not get
+    /// it again: a new button layout lets go of the keys they hold.
+    pub fn save_screen(
+        &self,
+        panels: &PanelStore,
+        panel: PanelConfig,
+        deck: DeckConfig,
+    ) -> Result<Screen, String> {
         let _gate = lock(&self.gate);
+        panel.validate().map_err(|e| e.to_string())?;
+        if deck != self.deck.get() {
+            self.store_deck(deck)?;
+        }
+        if panel != panels.get() {
+            panels
+                .save(panel)
+                .map_err(|e| format!("The buttons are saved, but not the pages: {e}"))?;
+        }
+        Ok(Screen {
+            panel: panels.get(),
+            deck: self.deck.get(),
+        })
+    }
+
+    #[cfg(test)]
+    fn save_deck(&self, deck: DeckConfig) -> Result<(), String> {
+        let _gate = lock(&self.gate);
+        self.store_deck(deck)
+    }
+
+    /// Validates and stores the deck, then deletes images and sounds no button uses. The
+    /// caller holds the gate.
+    fn store_deck(&self, deck: DeckConfig) -> Result<(), String> {
         self.check_files(&deck)?;
         // Undo can bring back buttons of the deck being replaced: keep their files
         // for the rest of the session.
@@ -460,10 +502,23 @@ pub fn get_deck(agent: State<'_, Agent>) -> Result<DeckConfig, String> {
     Ok(api(&agent)?.get_deck())
 }
 
+/// Stores what the editor holds and pushes what changed to the phones.
 #[tauri::command]
-pub async fn save_deck(agent: State<'_, Agent>, deck: DeckConfig) -> Result<(), String> {
+pub async fn save_screen(
+    agent: State<'_, Agent>,
+    panel: PanelConfig,
+    deck: DeckConfig,
+) -> Result<Screen, String> {
+    let panels = running(&agent)?.panel().clone();
     let api = api(&agent)?;
-    blocking(move || api.save_deck(deck)).await
+    blocking(move || api.save_screen(&panels, panel, deck)).await
+}
+
+/// The button sets that the page templates "Office & Call" and "Dev" show.
+#[tauri::command]
+pub async fn template_button_sets() -> Result<Vec<PageConfig>, String> {
+    // Looks for the programs of this computer.
+    blocking(|| Ok(preset_pages(current_os()).into())).await
 }
 
 #[tauri::command]
@@ -667,6 +722,81 @@ mod tests {
 
     fn text(t: &str) -> ActionDef {
         ActionDef::Text { text: t.into() }
+    }
+
+    // -- save_screen
+
+    /// A panel store with one page called `name`, and what to save in it.
+    fn panel_named(name: &str) -> PanelConfig {
+        serde_json::from_value(serde_json::json!({
+            "version": 1,
+            "pages": [{
+                "id": "home", "name": name, "icon": "home", "enabled": true, "widgets": []
+            }]
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn save_screen_writes_nothing_unless_both_are_valid() {
+        let r = rig();
+        let panels = PanelStore::in_memory(panel_named("Old"));
+        let before = r.api.get_deck();
+        let deck = || deck_of(vec![button("t", Face::None, text("hi"))]);
+
+        assert!(r.api.save_screen(&panels, panel_named(""), deck()).is_err());
+        assert_eq!(r.api.get_deck(), before);
+
+        let mut bad = deck();
+        bad.home = "nowhere".into();
+        assert!(r.api.save_screen(&panels, panel_named("New"), bad).is_err());
+        assert_eq!(panels.get(), panel_named("Old"));
+
+        let saved = r
+            .api
+            .save_screen(&panels, panel_named("New"), deck())
+            .unwrap();
+        assert_eq!((saved.panel, saved.deck), (panel_named("New"), deck()));
+        assert_eq!(
+            (panels.get(), r.api.get_deck()),
+            (panel_named("New"), deck())
+        );
+    }
+
+    #[test]
+    fn save_screen_pushes_only_what_changed() {
+        let r = rig();
+        let panels = PanelStore::in_memory(panel_named("Old"));
+        let (mut decks, mut pages) = (r.api.deck.subscribe(), panels.subscribe());
+        let mut pushed = |panel, deck| {
+            r.api.save_screen(&panels, panel, deck).unwrap();
+            (decks.try_recv().is_ok(), pages.try_recv().is_ok())
+        };
+        let first = default_deck(TargetOs::Windows);
+        let other = || deck_of(vec![button("t", Face::None, text("hi"))]);
+        assert_eq!(pushed(panel_named("Old"), first.clone()), (false, false));
+        assert_eq!(pushed(panel_named("New"), first), (false, true));
+        assert_eq!(pushed(panel_named("New"), other()), (true, false));
+        assert_eq!(pushed(panel_named("Both"), deck_of(vec![])), (true, true));
+    }
+
+    #[test]
+    fn save_screen_says_when_only_the_buttons_were_saved() {
+        let r = rig();
+        let dir = r.dir.join("gone");
+        std::fs::create_dir(&dir).unwrap();
+        let panels =
+            PanelStore::load_or_create(dir.join("panel.json"), || panel_named("Old")).unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+        std::fs::write(&dir, "in the way").unwrap();
+        let deck = deck_of(vec![]);
+
+        let err = r
+            .api
+            .save_screen(&panels, panel_named("New"), deck.clone())
+            .unwrap_err();
+        assert!(err.starts_with("The buttons are saved, but not the pages"));
+        assert_eq!((panels.get(), r.api.get_deck()), (panel_named("Old"), deck));
     }
 
     // -- save_deck

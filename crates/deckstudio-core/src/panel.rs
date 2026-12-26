@@ -323,7 +323,7 @@ const CATALOG: [WidgetSpec; 15] = [
     spec("speaker", "Speaker", "Media", (3, 2), (2, 1), Some(plugins::PHONE_AUDIO),
         "Plays this computer's sound on the phone; tap to turn on or off."),
     spec("deck", "Button grid", "Controls", (12, 6), (2, 1), None,
-        "One page of your buttons."),
+        "One of your button sets."),
 ];
 
 /// Every widget type, in the order they are offered.
