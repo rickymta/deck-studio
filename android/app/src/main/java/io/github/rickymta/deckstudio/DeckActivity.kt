@@ -229,6 +229,15 @@ class DeckActivity : Activity() {
         override fun startMicrophone() = turnOn(Microphone)
         override fun stopMicrophone() = Microphone.stop()
 
+        override fun disconnect() {
+            // They have their own connections and would go on without this screen.
+            // Now, not in onDestroy: until then the computer could turn one on again.
+            generation++
+            conn?.close()
+            stopSideLinks()
+            finish() // the screen below only connects on a tap
+        }
+
         override fun onOpenChanged(open: Boolean) {
             if (Build.VERSION.SDK_INT < 33) return
             val callback = closeHub as OnBackInvokedCallback
@@ -272,11 +281,7 @@ class DeckActivity : Activity() {
                 val reminders = ReminderStore.of(this@DeckActivity)
                 if (reminders.agentId() != agentId) Reminders.forget(this@DeckActivity)
                 // These are still with the computer it was paired with; they are one tap away again.
-                runOnUiThread {
-                    Speaker.stop()
-                    Webcam.stop()
-                    Microphone.stop()
-                }
+                runOnUiThread { stopSideLinks() }
             }
         }
 
@@ -485,6 +490,12 @@ class DeckActivity : Activity() {
         if (isChangingConfigurations) return
         Webcam.onHidden(this)
         Microphone.onHidden(this)
+    }
+
+    private fun stopSideLinks() {
+        Speaker.stop()
+        Webcam.stop()
+        Microphone.stop()
     }
 
     /** Now, or as soon as this is in front and no permission dialog is open. */

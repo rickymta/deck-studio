@@ -274,6 +274,9 @@ the controls of the chosen one:
 - **Webcam** (with the Webcam plugin): start, stop, switch between front and back camera.
 - **Microphone** (with the Microphone plugin): start, stop.
 
+**Disconnect**, at the end, leaves the computer: speaker, webcam and microphone stop, and the phone goes back to its first
+screen. It stays paired: tap **Connect** there to come back.
+
 ## Phone as a speaker
 
 ![The Phones page with sample data](images/phones.png)

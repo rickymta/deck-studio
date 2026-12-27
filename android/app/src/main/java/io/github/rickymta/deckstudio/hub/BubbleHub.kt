@@ -30,7 +30,8 @@ import io.github.rickymta.deckstudio.webcam.WebcamStatus
 /**
  * One bubble above every page for the sound, the camera and the microphone, like the chat heads of a
  * messenger. Closed, it shows what is on, and does not fade while the camera or the microphone is.
- * A tap opens it: a round button for each, and below them the controls of the chosen one.
+ * A tap opens it: a round button for each, below them the controls of the chosen one, and at the end
+ * the way to leave the computer.
  */
 @SuppressLint("ViewConstructor")
 class BubbleHub(context: Context, private val actions: Actions) : LinearLayout(context) {
@@ -41,6 +42,9 @@ class BubbleHub(context: Context, private val actions: Actions) : LinearLayout(c
         fun flipCamera()
         fun startMicrophone()
         fun stopMicrophone()
+
+        /** Turns off everything above and leaves the computer until the user connects again. */
+        fun disconnect()
 
         /** The Back button closes it while it is open. */
         fun onOpenChanged(open: Boolean)
@@ -136,6 +140,11 @@ class BubbleHub(context: Context, private val actions: Actions) : LinearLayout(c
             stack.addView(p, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         }
         addView(stack, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(10) })
+        // Apart from the controls above it, so that it is not hit by mistake.
+        val line = View(context).apply { setBackgroundColor(DashTheme.LINE) }
+        addView(line, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(1)).apply { topMargin = dp(12) })
+        val disconnect = button { actions.disconnect() }.apply { setText(R.string.disconnect) }
+        addView(disconnect, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(BUTTON_DP)).apply { topMargin = dp(12) })
         visibility = View.GONE
     }
 

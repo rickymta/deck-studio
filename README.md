@@ -77,7 +77,8 @@ To-dos remind you on the computer and on the phone, and both warn you when the p
   [SoundStudio](https://github.com/rickymta/sound-studio) 0.0.3 or later you can also hear it straight in your headphones.
 
 On the phone all three are in one **bubble** that floats above every page, together with the phone's own volume. It shows what
-is on, and stays clearly visible for as long as the camera or the microphone is.
+is on, and stays clearly visible for as long as the camera or the microphone is. **Disconnect** in it leaves the computer; the
+phone stays paired.
 
 ### Arrange everything on the computer
 
