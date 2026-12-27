@@ -2,6 +2,18 @@
 
 Các thay đổi đáng chú ý của DeckStudio. File này do `pnpm release` cập nhật.
 
+## v0.0.9 - 2026-12-27
+
+Thay đổi từ v0.0.8.
+
+- **App điện thoại có nút Disconnect** ở cuối bong bóng: loa, webcam và micro dừng, kết nối tới máy tính đóng lại. Ghép nối vẫn
+  giữ; bấm **Connect** để vào lại.
+
+Lưu ý:
+
+- App máy tính không có gì mới ngoài số phiên bản.
+- APK chưa có khoá ký cố định, nên Android có thể bắt gỡ app cũ trước khi cài; khi đó cần ghép nối lại.
+
 ## v0.0.8 - 2026-12-26
 
 Thay đổi từ v0.0.7.
