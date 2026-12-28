@@ -1,6 +1,7 @@
 # Driver micro ảo của DeckStudio
 
-Ngày 2026-12-28. Chờ duyệt. Hướng "driver kernel riêng" và "chỉ Windows" do người dùng chọn.
+Ngày 2026-12-28. Đã duyệt. Hướng "driver kernel riêng" và "chỉ Windows" do người dùng chọn. Không có công ty đứng tên để ký, nên
+chỉ làm tới hết phần kiểm thử trong máy ảo (bước 1–5); bước 6 chờ.
 
 ## Để làm gì
 
