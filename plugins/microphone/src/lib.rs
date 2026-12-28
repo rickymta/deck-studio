@@ -4,6 +4,8 @@
 pub mod app;
 pub mod buffer;
 pub mod link;
+#[cfg(windows)]
+pub mod names;
 pub mod outputs;
 pub mod phone;
 pub mod playback;

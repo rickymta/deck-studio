@@ -54,13 +54,15 @@ pub fn serve<W: Write>(
     if let Some(e) = error {
         eprintln!("microphone settings could not be read, the defaults are used: {e}");
     }
+    // Each has its own: the clocks of the two ends differ.
     let playback = Arc::<Playback>::default();
-    let mut app = App::new(data_dir, settings, playback.clone());
+    let for_link = Arc::<Playback>::default();
+    let mut app = App::new(data_dir, settings, playback.clone(), for_link.clone());
     // Short: when this thread is slow, DeckStudio notices it at stdin.
     let (events, incoming) = sync_channel(64);
     let (play, wanted) = channel();
     let sending = Arc::<AtomicBool>::default();
-    let (to, from, wanted_now) = (events.clone(), playback.clone(), sending.clone());
+    let (to, from, wanted_now) = (events.clone(), for_link, sending.clone());
     thread::spawn(move || {
         hurry();
         link::run(&from, &wanted_now, connect, |linked| {

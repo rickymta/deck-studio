@@ -2,6 +2,9 @@
 
 use serde::Serialize;
 
+/// What programs call the end they record of a cable that is only there for the phone.
+pub const MICROPHONE: &str = "DeckStudio Microphone";
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Output {
     pub id: String,
@@ -9,6 +12,11 @@ pub struct Output {
     /// Other programs can record what is played there, and nobody hears it.
     #[serde(rename = "virtual")]
     pub cable: bool,
+    /// What programs call the end of the cable they record, if it was found.
+    pub recording: Option<String>,
+    /// The ordinary VB-CABLE, through which SoundStudio sends all sound of the computer.
+    #[serde(skip)]
+    pub ordinary: bool,
 }
 
 impl Output {
@@ -21,8 +29,27 @@ impl Output {
             s.contains("vb-audio") && s.contains("cable")
         };
         let cable = vb_cable(driver) || vb_cable(&name);
-        Self { id, name, cable }
+        let ordinary = |s: &str| s.to_lowercase().contains("vb-audio virtual cable");
+        let ordinary = ordinary(driver) || ordinary(&name);
+        Self {
+            id,
+            name,
+            cable,
+            recording: None,
+            ordinary,
+        }
     }
+
+    /// Whether the phone has this cable for itself, so that it can be named after it.
+    pub fn own(&self) -> bool {
+        self.cable && !self.ordinary
+    }
+}
+
+/// Whether a recording end still has the name its maker gave it, such as "CABLE-A Output".
+pub fn factory_name(name: &str) -> bool {
+    let name = name.to_lowercase();
+    name.contains("cable") && name.contains("output")
 }
 
 /// The output to play to: the chosen one, if it is there, or else a virtual cable. Never an
@@ -81,6 +108,28 @@ mod tests {
         ] {
             assert_eq!(output(name, driver).cable, cable, "{name}");
         }
+    }
+
+    #[test]
+    fn knows_the_cable_that_soundstudio_uses() {
+        for (name, driver, own) in [
+            ("CABLE Input (VB-Audio Virtual Cable)", "", false),
+            ("SoundStudio", "VB-Audio Virtual Cable", false),
+            ("CABLE In 16ch", "2- VB-Audio Virtual Cable", false),
+            ("CABLE-A Input", "VB-Audio Cable A", true),
+            ("Hi-Fi Cable Input", "VB-Audio Hi-Fi Cable", true),
+            ("Speakers", "Realtek", false),
+        ] {
+            assert_eq!(output(name, driver).own(), own, "{name}");
+        }
+    }
+
+    #[test]
+    fn a_name_that_the_user_chose_stays() {
+        assert!(factory_name("CABLE-A Output"));
+        assert!(factory_name("Hi-Fi Cable Output"));
+        assert!(!factory_name(MICROPHONE));
+        assert!(!factory_name("My phone"));
     }
 
     #[test]

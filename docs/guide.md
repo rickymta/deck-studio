@@ -328,7 +328,12 @@ when the cable is missing.
   the phone.
 - Do not use one phone as speaker and microphone at the same time without headphones: the microphone picks up the speaker.
 - With [SoundStudio](https://github.com/rickymta/sound-studio), choose the phone under **Xuyên âm** there: the phone then
-  goes straight into your headphones, apart from the music. While it is chosen there, other programs do not hear the phone.
+  goes straight into your headphones, apart from the music. SoundStudio sends the music through VB-CABLE, so other programs do
+  not hear the phone there.
+- For calls while SoundStudio runs, install a **second** virtual cable, such as
+  [VB-CABLE A+B](https://vb-audio.com/Cable/), and choose its input under **Microphone settings → Send the sound to**. The
+  phone then goes to both, and other programs show the cable as **DeckStudio Microphone**. SoundStudio 0.0.4 or later leaves
+  that cable alone.
 - If the computer is silent after installing the cable, Windows has made it the output: choose your speakers again.
 
 ## Features and plugins

@@ -47,6 +47,7 @@ pub struct App {
     data_dir: PathBuf,
     settings: Settings,
     playback: Arc<Playback>,
+    for_link: Arc<Playback>,
     voice: Voice,
     /// Or why they are not known; `None` until Windows has answered.
     outputs: Option<Result<Vec<Output>, String>>,
@@ -59,19 +60,26 @@ pub struct App {
     leaving: HashMap<u32, Instant>,
     level: u8,
     playing_to: Option<String>,
-    /// SoundStudio takes the phone, so the output gets nothing.
+    /// SoundStudio takes the phone, so the cable that it uses itself gets nothing.
     linked: bool,
     told: Option<Value>,
     out: Vec<Out>,
 }
 
 impl App {
-    pub fn new(data_dir: PathBuf, settings: Settings, playback: Arc<Playback>) -> Self {
+    /// `for_link` is what SoundStudio gets.
+    pub fn new(
+        data_dir: PathBuf,
+        settings: Settings,
+        playback: Arc<Playback>,
+        for_link: Arc<Playback>,
+    ) -> Self {
         Self {
             data_dir,
             voice: Voice::new(settings.factor()),
             settings,
             playback,
+            for_link,
             outputs: None,
             output_error: None,
             phone_error: None,
@@ -99,6 +107,12 @@ impl App {
         self.linked = linked;
     }
 
+    /// Where the sound goes, besides SoundStudio.
+    fn playable(&self) -> Option<&Output> {
+        // In the cable of SoundStudio the phone would be mixed in with the music.
+        self.output().filter(|o| !self.linked || o.own())
+    }
+
     fn output(&self) -> Option<&Output> {
         let outputs = self.outputs.as_ref()?.as_ref().ok()?;
         choose(outputs, self.settings.output.as_deref())
@@ -106,10 +120,9 @@ impl App {
 
     /// Why no sound arrives where it should.
     fn error(&self) -> Option<&str> {
-        if self.linked {
-            return self.phone_error;
-        }
+        // SoundStudio gets the phone without any output.
         let unlisted = self.outputs.as_ref().and_then(|o| o.as_ref().err());
+        let unlisted = unlisted.filter(|_| !self.linked);
         let missing = self.settings.output.is_some() && self.output().is_none();
         self.phone_error
             .or(unlisted.map(String::as_str))
@@ -119,9 +132,7 @@ impl App {
 
     /// What is to be sent now, and the new state if it changed.
     pub fn take_out(&mut self) -> Vec<Out> {
-        let play_to = (self.sending() && !self.linked)
-            .then(|| self.output())
-            .flatten();
+        let play_to = self.sending().then(|| self.playable()).flatten();
         let play_to = play_to.map(|o| o.id.clone());
         if play_to != self.playing_to {
             self.playing_to.clone_from(&play_to);
@@ -131,7 +142,7 @@ impl App {
         if let Some(outputs) = &self.outputs {
             let state = json!({
                 "outputs": outputs.as_deref().unwrap_or_default(),
-                "output": self.output(),
+                "output": self.playable(),
                 "error": self.error(),
                 "soundStudio": self.linked,
                 "source": self.sender.as_ref().map(|(_, sender)| {
@@ -243,6 +254,7 @@ impl App {
     fn take_sender(&mut self) -> Option<(u32, Sender)> {
         let sender = self.sender.take()?;
         self.playback.clear();
+        self.for_link.clear();
         self.voice = Voice::new(self.settings.factor());
         self.level = 0;
         Some(sender)
@@ -273,11 +285,13 @@ impl App {
             Some(FromPhone::Sound { at, mut samples }) if sender.ready => {
                 sender.heard = Some(now);
                 let skipped = sender.next.map_or(0, |next| at.saturating_sub(next));
-                self.playback
-                    .skipped(skipped.min(1_000_000) as usize * MS / 1000);
+                let skipped = skipped.min(1_000_000) as usize * MS / 1000;
                 sender.next = Some(at.saturating_add((samples.len() * 1000 / MS) as u64));
                 self.voice.process(&mut samples);
-                self.playback.push(&samples);
+                for to in [&self.playback, &self.for_link] {
+                    to.skipped(skipped);
+                    to.push(&samples);
+                }
             }
             _ => {}
         }
@@ -355,7 +369,12 @@ mod tests {
     fn test() -> Test {
         let dir = tempfile::tempdir().unwrap();
         let playback = Arc::<Playback>::default();
-        let mut app = App::new(dir.path().to_owned(), Settings::default(), playback.clone());
+        let mut app = App::new(
+            dir.path().to_owned(),
+            Settings::default(),
+            playback.clone(),
+            Arc::default(),
+        );
         assert_eq!(app.take_out(), []);
         app.set_outputs(Ok(vec![speakers(), cable()]));
         app.take_out();
@@ -476,6 +495,36 @@ mod tests {
     }
 
     #[test]
+    fn a_cable_of_its_own_gets_the_phone_besides_soundstudio() {
+        let mut t = test();
+        let own = Output::new(
+            "a".to_owned(),
+            "CABLE-A Input".to_owned(),
+            "VB-Audio Cable A",
+        );
+        t.app.set_outputs(Ok(vec![speakers(), cable(), own]));
+        t.set(|s| s.output = Some("a".to_owned()));
+        t.open(1, "a");
+        assert!(t.out().1.contains(&play("a")));
+        t.app.set_linked(true);
+        let (state, out) = t.out();
+        let state = state.unwrap();
+        assert_eq!(out, []);
+        assert_eq!(state["soundStudio"], true);
+        assert_eq!(state["output"]["id"], "a");
+        // Calls would be silent without it.
+        t.app.set_outputs(Ok(vec![speakers(), cable()]));
+        let (state, out) = t.out();
+        assert_eq!(out, [Out::Play(None)]);
+        assert_eq!(state.unwrap()["error"], CHOSEN_MISSING);
+        // Nor is a speaker that was chosen fed twice.
+        t.set(|s| s.output = Some("speakers".to_owned()));
+        let (state, out) = t.out();
+        assert_eq!(out, []);
+        assert_eq!(state.unwrap()["output"], Value::Null);
+    }
+
+    #[test]
     fn plays_the_phone_into_the_cable() {
         let mut t = test();
         assert_eq!(t.call("start", json!({"deviceId":"a"})), None);
@@ -489,10 +538,10 @@ mod tests {
             state.unwrap(),
             json!({
                 "outputs": [
-                    {"id":"speakers","name":"Speakers","virtual":false},
-                    {"id":"cable","name":"CABLE Input (VB-Audio Virtual Cable)","virtual":true},
+                    {"id":"speakers","name":"Speakers","virtual":false,"recording":null},
+                    {"id":"cable","name":"CABLE Input (VB-Audio Virtual Cable)","virtual":true,"recording":null},
                 ],
-                "output": {"id":"cable","name":"CABLE Input (VB-Audio Virtual Cable)","virtual":true},
+                "output": {"id":"cable","name":"CABLE Input (VB-Audio Virtual Cable)","virtual":true,"recording":null},
                 "error": null,
                 "soundStudio": false,
                 "source": {"deviceId":"a","name":"Phone a"},

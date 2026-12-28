@@ -10,6 +10,7 @@ use windows::core::w;
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{BufferSize, DeviceDirection, ErrorKind, StreamConfig};
 
+use crate::names::name_microphone;
 use crate::outputs::Output;
 use crate::playback::{Feed, Playback};
 use crate::player::{Outputs, Stream};
@@ -39,14 +40,30 @@ impl Outputs for WindowsOutputs {
     type Stream = OpenOutput;
 
     fn list(&mut self) -> Result<Vec<Output>, String> {
-        let outputs = self.devices()?.filter_map(|(id, device)| {
-            let about = device.description().ok()?;
-            (about.direction() == DeviceDirection::Output).then(|| {
-                let driver = about.driver().unwrap_or_default();
-                Output::new(id, about.name().to_owned(), driver)
+        let (mut outputs, mut inputs) = (Vec::new(), Vec::new());
+        for (id, device) in self.devices()? {
+            let Ok(about) = device.description() else {
+                continue;
+            };
+            let driver = about.driver().unwrap_or_default().to_owned();
+            let name = about.name().to_owned();
+            match about.direction() {
+                DeviceDirection::Output => outputs.push((Output::new(id, name, &driver), driver)),
+                DeviceDirection::Input => inputs.push((name, driver)),
+                _ => {}
+            }
+        }
+        // Both ends of a cable have the same driver.
+        let recording = |driver: &str| inputs.iter().find(|(_, d)| d == driver);
+        Ok(outputs
+            .into_iter()
+            .map(|(mut output, driver)| {
+                if output.cable && !driver.is_empty() {
+                    output.recording = recording(&driver).map(|(name, _)| name.clone());
+                }
+                output
             })
-        });
-        Ok(outputs.collect())
+            .collect())
     }
 
     fn open(&mut self, id: &str, playback: Arc<Playback>) -> Result<OpenOutput, String> {
@@ -55,6 +72,14 @@ impl Outputs for WindowsOutputs {
             .find(|(found, _)| found == id)
             .ok_or("The output is not connected.")?;
         let failed = |e: cpal::Error| format!("The output does not work: {e}");
+        if let Ok(about) = device.description()
+            && let Some(driver) = about.driver()
+            && Output::new(id.to_owned(), about.name().to_owned(), driver).own()
+            && let Err(e) = name_microphone(driver)
+        {
+            // Only the name: it works under the old one.
+            eprintln!("the microphone could not be named: {e}");
+        }
         // Exactly what the device mixes, so that Windows converts nothing.
         let format = device.default_output_config().map_err(failed)?;
         let config = StreamConfig {

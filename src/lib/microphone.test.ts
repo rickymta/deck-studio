@@ -60,6 +60,15 @@ describe('microphone', () => {
     expect(recordingName(cable)).toBe('CABLE Output')
     expect(named('CABLE In 16ch (VB-Audio Virtual Cable)')).toBe('CABLE Output')
     expect(named('CABLE-A Input (VB-Audio Cable A)')).toBe('CABLE-A Output')
+    const renamed = {
+      ...cable,
+      name: 'SoundStudio',
+      recording: 'CABLE Output (VB-Audio Virtual Cable)',
+    }
+    expect(recordingName(renamed)).toBe('CABLE Output')
+    expect(recordingName({ ...renamed, recording: 'DeckStudio Microphone' })).toBe(
+      'DeckStudio Microphone',
+    )
   })
 
   it('says when a cable is missing', () => {

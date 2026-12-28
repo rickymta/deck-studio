@@ -12,6 +12,8 @@ export interface Output {
   name: string
   /** A virtual cable: programs record what is played there, and nobody hears it. */
   virtual: boolean
+  /** What programs call the end they record. Missing in older plugins. */
+  recording?: string | null
 }
 
 export interface MicrophoneSettings {
@@ -34,7 +36,7 @@ export interface MicrophoneState {
   output: Output | null
   /** Why no sound arrives, if so. */
   error: string | null
-  /** The sound goes straight into SoundStudio, not to `output`. Missing in older plugins. */
+  /** SoundStudio takes the phone; `output` gets it as well if it is not null. Missing in older plugins. */
   soundStudio?: boolean
   source: MicrophoneSource | null
   /** 0–100. */
@@ -66,6 +68,7 @@ export function outputOptions(state: MicrophoneState): { value: string; label: s
 
 /** What other programs call the end of the cable they record. */
 export function recordingName(output: Output): string {
+  if (output.recording) return output.recording.replace(/ *\(.*$/, '')
   // "CABLE Input (VB-Audio Virtual Cable)"; the one with 16 channels is "CABLE In 16ch (…)".
   const name = output.name.replace(/ *\(.*$/, '')
   return name.replace(/ in(put)?\b.*$/i, '') + ' Output'
