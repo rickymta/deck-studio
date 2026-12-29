@@ -36,7 +36,8 @@ enough sound waiting although time had passed. c434364 fixed that.
 
 The final driver did not pass it either: 4,610 breaks, 98.8 % of the samples, 3,011 gaps reported by Windows, no crash. The writer was
 late 2,801 times, at worst by 1,625 ms, while the driver holds 25 ms. 3,815 of the breaks came in the last 23 minutes, after a second
-machine had started on the same computer. Six minutes in a row before that had none.
+machine had started on the same computer; a forgotten search took most of a processor core there for the last half hour, too.
+Six minutes in a row before that had none.
 
 The hour did not record what each break came from. `probe check` does so now: it compares every break with the times at which the sound
 had to run out, because the next write came more than 25 ms after the driver was last asked. On the busy computer, with the final
