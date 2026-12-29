@@ -2,6 +2,9 @@
 
 use serde::Serialize;
 
+/// The id of [`Output::driver`]. No device of Windows has one like it.
+pub const DRIVER: &str = "deckstudio-microphone";
+
 /// What programs call the end they record of a cable that is only there for the phone.
 pub const MICROPHONE: &str = "DeckStudio Microphone";
 
@@ -40,6 +43,17 @@ impl Output {
         }
     }
 
+    /// The microphone of DeckStudio's own driver.
+    pub fn driver() -> Self {
+        Self {
+            id: DRIVER.to_owned(),
+            name: MICROPHONE.to_owned(),
+            cable: true,
+            recording: Some(MICROPHONE.to_owned()),
+            ordinary: false,
+        }
+    }
+
     /// Whether the phone has this cable for itself, so that it can be named after it.
     pub fn own(&self) -> bool {
         self.cable && !self.ordinary
@@ -57,11 +71,12 @@ pub fn factory_name(name: &str) -> bool {
 pub fn choose<'a>(outputs: &'a [Output], chosen: Option<&str>) -> Option<&'a Output> {
     match chosen {
         Some(id) => outputs.iter().find(|o| o.id == id),
-        // VB-CABLE itself comes before the cables that are sold, and its ordinary input
+        // The driver is made for this. VB-CABLE itself comes before the cables that are sold, and its ordinary input
         // before the one with 16 channels.
         None => outputs.iter().filter(|o| o.cable).min_by_key(|o| {
             let name = o.name.to_lowercase();
             (
+                o.id != DRIVER,
                 !name.starts_with("cable input"),
                 name.contains("16"),
                 name,
@@ -142,6 +157,10 @@ mod tests {
         assert_eq!(choose(&all, None), Some(&cable));
         assert_eq!(choose(&all[..1], None), None);
         assert_eq!(choose(&all, Some(&speakers.id)), Some(&speakers));
+        let with_driver = [cable.clone(), speakers.clone(), Output::driver()];
+        assert_eq!(choose(&with_driver, None), Some(&Output::driver()));
+        assert_eq!(choose(&with_driver, Some(&cable.id)), Some(&cable));
+        assert!(Output::driver().own());
         // The chosen one is gone: silence, not another one.
         assert_eq!(choose(&all, Some("gone")), None);
         assert_eq!(choose(&[many.clone(), speakers], None), Some(&many));

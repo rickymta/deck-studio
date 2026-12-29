@@ -126,6 +126,7 @@ fn main_loop(
             Ok(Event::Host(Frame::Message(message))) => app.host(message, now),
             Ok(Event::Host(Frame::Data { stream, bytes })) => app.data(stream, &bytes, now),
             Ok(Event::Player(News::Outputs(outputs))) => app.set_outputs(outputs),
+            Ok(Event::Player(News::Problem(problem))) => app.set_problem(problem),
             Ok(Event::Player(News::Playing(id, result))) => app.set_playing(&id, result),
             Ok(Event::Linked(linked)) => app.set_linked(linked),
             Ok(Event::End) | Err(RecvTimeoutError::Disconnected) => return Ok(()),

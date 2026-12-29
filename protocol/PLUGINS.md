@@ -140,8 +140,9 @@ little-endian.
 | `stop` | `{}` | |
 | `settings` | `{output, gain, muted, noiseSuppression}` | saved; all fields required. `output` is a device id or `null` for the virtual cable that was found, `gain` is in percent, 0–400 |
 
-`state`: `{outputs: [{id, name, virtual, recording}], output: null | {id, name, virtual, recording}, error: string | null, soundStudio: boolean,
+`state`: `{outputs: [{id, name, virtual, recording}], output: null | {id, name, virtual, recording}, error: string | null, driverError: string | null, soundStudio: boolean,
 source: null | {deviceId, name}, level: 0–100, settings}`. `recording` is what programs call the end of the
 cable they record, or `null`; a cable other than VB-CABLE is named “DeckStudio Microphone” there when the phone first plays into
-it, unless the user has renamed it. `soundStudio` says that the sound goes straight there; `output` is then `null` unless it gets
+it, unless the user has renamed it. `driverError` is why
+DeckStudio's own microphone is not among `outputs` although it is installed. `soundStudio` says that the sound goes straight there; `output` is then `null` unless it gets
 the sound as well. It is also `null` when no virtual cable is installed and none was chosen. `level` is the loudness now, sent at most 10 times a second and only while sound arrives.

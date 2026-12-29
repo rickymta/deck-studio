@@ -1194,6 +1194,7 @@ dependencies = [
  "static_vcruntime",
  "tempfile",
  "windows 0.101.0",
+ "windows-core 0.101.0",
 ]
 
 [[package]]
@@ -1202,6 +1203,7 @@ version = "0.0.9"
 dependencies = [
  "serde",
  "serde_json",
+ "windows 0.101.0",
 ]
 
 [[package]]

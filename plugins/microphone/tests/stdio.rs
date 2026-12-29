@@ -352,7 +352,7 @@ fn the_manifest_fits() {
     assert_eq!(manifest.version, env!("CARGO_PKG_VERSION"));
     assert_eq!(manifest.protocol, PROTOCOL);
     assert_eq!(manifest.program, "deckstudio-microphone.exe");
-    assert!(!manifest.setup);
+    assert!(manifest.setup);
 }
 
 #[track_caller]

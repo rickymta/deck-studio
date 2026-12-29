@@ -51,6 +51,8 @@ pub struct App {
     voice: Voice,
     /// Or why they are not known; `None` until Windows has answered.
     outputs: Option<Result<Vec<Output>, String>>,
+    /// Why DeckStudio's own microphone is not among them although it should be.
+    problem: Option<String>,
     /// Why the output does not work.
     output_error: Option<String>,
     phone_error: Option<&'static str>,
@@ -81,6 +83,7 @@ impl App {
             playback,
             for_link,
             outputs: None,
+            problem: None,
             output_error: None,
             phone_error: None,
             sender: None,
@@ -144,6 +147,7 @@ impl App {
                 "outputs": outputs.as_deref().unwrap_or_default(),
                 "output": self.playable(),
                 "error": self.error(),
+                "driverError": self.problem,
                 "soundStudio": self.linked,
                 "source": self.sender.as_ref().map(|(_, sender)| {
                     json!({ "deviceId": sender.device_id, "name": sender.name })
@@ -300,6 +304,10 @@ impl App {
     /// The outputs there are now, or why Windows does not say.
     pub fn set_outputs(&mut self, outputs: Result<Vec<Output>, String>) {
         self.outputs = Some(outputs);
+    }
+
+    pub fn set_problem(&mut self, problem: Option<String>) {
+        self.problem = problem;
     }
 
     /// Whether the output with this id plays.
@@ -543,6 +551,7 @@ mod tests {
                 ],
                 "output": {"id":"cable","name":"CABLE Input (VB-Audio Virtual Cable)","virtual":true,"recording":null},
                 "error": null,
+                "driverError": null,
                 "soundStudio": false,
                 "source": {"deviceId":"a","name":"Phone a"},
                 "level": 0,

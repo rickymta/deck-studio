@@ -10,26 +10,34 @@ use windows::core::w;
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{BufferSize, DeviceDirection, ErrorKind, StreamConfig};
 
+use crate::driver::Player;
 use crate::names::name_microphone;
-use crate::outputs::Output;
+use crate::outputs::{DRIVER, Output};
 use crate::playback::{Feed, Playback};
 use crate::player::{Outputs, Stream};
+use crate::win_driver::Driver;
 
 /// Windows asks for sound every 10 ms; without that for so long, the device is gone.
 const SILENT: Duration = Duration::from_secs(2);
 
-pub struct WindowsOutputs(cpal::Host);
+pub struct WindowsOutputs {
+    host: cpal::Host,
+    problem: Option<String>,
+}
 
 impl Default for WindowsOutputs {
     fn default() -> Self {
-        Self(cpal::default_host())
+        Self {
+            host: cpal::default_host(),
+            problem: None,
+        }
     }
 }
 
 impl WindowsOutputs {
     fn devices(&self) -> Result<impl Iterator<Item = (String, cpal::Device)>, String> {
         let devices = self
-            .0
+            .host
             .devices()
             .map_err(|e| format!("Windows does not list its sound devices: {e}"))?;
         Ok(devices.filter_map(|device| Some((device.id().ok()?.id().to_owned(), device))))
@@ -53,6 +61,12 @@ impl Outputs for WindowsOutputs {
                 _ => {}
             }
         }
+        self.problem = None;
+        match Driver::find() {
+            Some(Ok(_)) => outputs.push((Output::driver(), String::new())),
+            Some(Err(e)) => self.problem = Some(e),
+            None => {}
+        }
         // Both ends of a cable have the same driver.
         let recording = |driver: &str| inputs.iter().find(|(_, d)| d == driver);
         Ok(outputs
@@ -67,6 +81,10 @@ impl Outputs for WindowsOutputs {
     }
 
     fn open(&mut self, id: &str, playback: Arc<Playback>) -> Result<OpenOutput, String> {
+        if id == DRIVER {
+            let driver = Driver::find().ok_or("The output is not connected.")??;
+            return Ok(OpenOutput::Driver(Player::start(driver, playback)));
+        }
         let (_, device) = self
             .devices()?
             .find(|(found, _)| found == id)
@@ -110,10 +128,14 @@ impl Outputs for WindowsOutputs {
             )
             .map_err(failed)?;
         stream.play().map_err(failed)?;
-        Ok(OpenOutput {
+        Ok(OpenOutput::Device {
             _stream: stream,
             health,
         })
+    }
+
+    fn problem(&mut self) -> Option<String> {
+        self.problem.clone()
     }
 }
 
@@ -127,7 +149,7 @@ pub(crate) fn hurry() {
     }
 }
 
-struct Health {
+pub struct Health {
     opened: Instant,
     /// When the device last wanted sound, in ms after `opened`.
     asked: AtomicU64,
@@ -149,19 +171,26 @@ impl Health {
     }
 }
 
-pub struct OpenOutput {
-    _stream: cpal::Stream,
-    health: Arc<Health>,
+pub enum OpenOutput {
+    Device {
+        _stream: cpal::Stream,
+        health: Arc<Health>,
+    },
+    Driver(Player),
 }
 
 impl Stream for OpenOutput {
     fn failure(&self) -> Option<String> {
-        let error = self.health.error.lock();
+        let health = match self {
+            Self::Device { health, .. } => health,
+            Self::Driver(player) => return player.failure(),
+        };
+        let error = health.error.lock();
         if let Some(e) = &*error.unwrap_or_else(PoisonError::into_inner) {
             return Some(e.clone());
         }
-        let asked = Duration::from_millis(self.health.asked.load(Ordering::Relaxed));
-        let silent = self.health.opened.elapsed().saturating_sub(asked) > SILENT;
+        let asked = Duration::from_millis(health.asked.load(Ordering::Relaxed));
+        let silent = health.opened.elapsed().saturating_sub(asked) > SILENT;
         silent.then(|| "it does not want any sound".to_owned())
     }
 }

@@ -36,6 +36,8 @@ export interface MicrophoneState {
   output: Output | null
   /** Why no sound arrives, if so. */
   error: string | null
+  /** Why DeckStudio's own microphone is not among `outputs` although it should be. Missing in older plugins. */
+  driverError?: string | null
   /** SoundStudio takes the phone; `output` gets it as well if it is not null. Missing in older plugins. */
   soundStudio?: boolean
   source: MicrophoneSource | null
