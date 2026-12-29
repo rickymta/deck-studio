@@ -27,7 +27,7 @@ use windows::Win32::Media::Audio::{
 use windows::Win32::System::Com::{
     CLSCTX_ALL, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx, CoTaskMemFree,
 };
-use windows::core::{GUID, HRESULT, HSTRING, IUnknown, PCWSTR, interface, w};
+use windows::core::{BOOL, GUID, HRESULT, HSTRING, IUnknown, PCWSTR, interface, w};
 
 use crate::win_driver::Driver;
 
@@ -107,9 +107,11 @@ fn add(inf: &Path) -> io::Result<()> {
     }
     let inf = HSTRING::from(inf.as_os_str());
     let hardware = HSTRING::from(HARDWARE);
+    let mut restart = BOOL::default();
     // SAFETY: plain call with valid arguments.
     let added = unsafe {
-        UpdateDriverForPlugAndPlayDevicesW(None, &hardware, &inf, INSTALLFLAG_FORCE, None)
+        let restart = Some(&raw mut restart);
+        UpdateDriverForPlugAndPlayDevicesW(None, &hardware, &inf, INSTALLFLAG_FORCE, restart)
     };
     if let Err(e) = added {
         if old.is_empty() {
@@ -122,23 +124,34 @@ fn add(inf: &Path) -> io::Result<()> {
     for package in old.iter().filter(|old| !new.contains(old)) {
         forget(package)?;
     }
+    say_restart(restart);
     Ok(())
+}
+
+/// Without a place for the answer Windows asks the user itself, and waits.
+fn say_restart(needed: BOOL) {
+    if needed.as_bool() {
+        eprintln!("The microphone is in use. Restart the computer to finish the change.");
+    }
 }
 
 fn remove() -> io::Result<()> {
     let packages = packages()?;
     let devices = Devices::ours()?;
     for device in devices.each()? {
+        let mut restart = BOOL::default();
         // SAFETY: the device belongs to the list, which is alive.
         unsafe {
+            let restart = Some(&raw mut restart);
             DiUninstallDevice(
                 HWND::default(),
                 devices.0,
                 &device,
                 Default::default(),
-                None,
+                restart,
             )
         }?;
+        say_restart(restart);
     }
     for package in packages {
         forget(&package)?;

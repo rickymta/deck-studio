@@ -11,8 +11,8 @@ $ErrorActionPreference = 'Stop'
 $plugin = "$PSScriptRoot\deckstudio-microphone.exe"
 $probe = "$PSScriptRoot\probe.exe"
 
-function Get-Ours { @(Get-PnpDevice -ErrorAction SilentlyContinue | Where-Object HardwareID -Contains 'ROOT\DeckStudioMicrophone') }
-function Get-Packages { @(Get-ChildItem C:\Windows\INF\oem*.inf | Where-Object { Select-String -Quiet -SimpleMatch DeckStudioMicrophone $_ }) }
+function Get-Ours { Get-PnpDevice -ErrorAction SilentlyContinue | Where-Object HardwareID -Contains 'ROOT\DeckStudioMicrophone' }
+function Get-Packages { Get-ChildItem C:\Windows\INF\oem*.inf | Where-Object { Select-String -Quiet -SimpleMatch DeckStudioMicrophone $_ } }
 function Invoke-Program([string]$Program, [string[]]$Arguments) {
     $ErrorActionPreference = 'Continue'
     & $Program @Arguments 2>&1 | ForEach-Object { "$_" }
@@ -28,11 +28,11 @@ if ($Verifier) {
 }
 for ($i = 1; $i -le $Install; ++$i) {
     Invoke-Program $plugin '--install'
-    $ours = Get-Ours
+    $ours = @(Get-Ours)
     if ($ours.Count -ne 1 -or $ours[0].Status -ne 'OK') { throw "Time ${i}: $($ours.Count) devices, $($ours.Status)" }
     Invoke-Program $plugin '--uninstall'
-    if ((Get-Ours).Count) { throw "Time ${i}: the device is still there" }
-    if ((Get-Packages).Count) { throw "Time ${i}: the package is still there" }
+    if (@(Get-Ours).Count) { throw "Time ${i}: the device is still there" }
+    if (@(Get-Packages).Count) { throw "Time ${i}: the package is still there" }
 }
 if ($Install) { "$Install times installed and removed" }
 if ($Cycle) { Invoke-Program $probe 'cycle', $Cycle }
