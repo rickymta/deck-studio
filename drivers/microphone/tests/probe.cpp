@@ -121,12 +121,25 @@ void Hurry() {
     timeBeginPeriod(1);
 }
 
+// How often the writer, which wants to run every 10 ms, was held up for longer than the sound that waits.
+// Then the sound breaks whatever the driver does.
+struct Lateness {
+    unsigned times = 0;
+    double worst = 0;
+};
+Lateness g_late;
+
 // As the plugin does it: whatever is missing to the level, every 10 ms.
 void Feed(const std::atomic<bool>& end, double hertz) {
     Hurry();
     HANDLE driver = OpenDriver();
     uint64_t at = 0;
+    double before = Now();
     while (!end) {
+        const double now = Now();
+        if (now - before > static_cast<double>(kLevel) / 48000) ++g_late.times;
+        g_late.worst = std::max(g_late.worst, now - before);
+        before = now;
         const DSMIC_STATUS status = Status(driver);
         if (status.recording && status.pending < kLevel) {
             std::vector<int16_t> samples(kLevel - status.pending);
@@ -307,13 +320,19 @@ int Judge(const Recording& recording, double seconds, double hertz) {
     const size_t from = static_cast<size_t>(start - x.begin()) + 4800;
     std::printf("the tone begins after %.1f ms\n", 1000.0 * static_cast<double>(start - x.begin()) / recording.rate);
     unsigned breaks = 0;
+    std::vector<unsigned> minutes;
     for (size_t i = from; i + 1 < x.size(); ++i) {
         if (std::abs(x[i + 1] - turn * x[i] + x[i - 1]) > 0.002) {
             if (breaks++ < 5) std::printf("broken at %.3f s\n", static_cast<double>(i) / recording.rate);
+            const size_t minute = static_cast<size_t>(static_cast<double>(i) / recording.rate / 60);
+            if (minutes.size() <= minute) minutes.resize(minute + 1);
+            ++minutes[minute];
             i += 3;
         }
     }
-    std::printf("%u breaks in the tone\n", breaks);
+    std::printf("%u breaks in the tone", breaks);
+    for (unsigned count : minutes) std::printf(" %u", count);
+    std::printf("\n");
     if (breaks) Fail("the tone is not whole");
     return 0;
 }
@@ -324,6 +343,7 @@ int Check(double seconds, double hertz, bool exclusive) {
     const Recording recording = Record(seconds, exclusive);
     end = true;
     feeder.join();
+    std::printf("the writer was late %u times, at worst %.0f ms\n", g_late.times, 1000 * g_late.worst);
     return Judge(recording, seconds, hertz);
 }
 

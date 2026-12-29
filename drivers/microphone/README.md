@@ -31,4 +31,7 @@ drivers\microphone\vm\new-vm.ps1 -WindowsIso <iso> -Folder D:\DeckStudio-VM
 drivers\microphone\vm\in-vm.ps1 -Restore clean -Run 'Get-PnpDevice -Class Media'
 ```
 
-Sign the driver for it with `build.ps1 -Pfx D:\DeckStudio-VM\test.pfx -PfxPassword (gc D:\DeckStudio-VM\password.txt)`.
+`tests/endurance.ps1`, `tests/browser.ps1` and `tests/sleep.ps1` run there; `RESULTS.md` has what came out.
+
+The plugin installs the driver when the three files of `out\package` lie beside `deckstudio-microphone.exe`.
+Sign the driver for the machine with `build.ps1 -Pfx D:\DeckStudio-VM\test.pfx -PfxPassword (gc D:\DeckStudio-VM\password.txt)`.

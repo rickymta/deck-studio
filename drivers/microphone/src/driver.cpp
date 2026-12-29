@@ -4,7 +4,7 @@
 //
 // PortCls does most of the work. This driver gives it two filters, "wave" with the stream and
 // "topology" with the microphone itself, and copies the waiting sound into the buffer of Windows
-// whenever Windows asks how far the recording is. So it needs no timer, thread or interrupt.
+// whenever Windows asks how far the recording is, or the writer how much waits. So it needs no timer, thread or interrupt.
 
 #define PUT_GUIDS_HERE
 #include <initguid.h>
@@ -193,17 +193,29 @@ bool IsOurFormat(const KSDATAFORMAT* format) {
 
 }  // namespace
 
+class WaveStream;
+
+// Locks are taken in this order: miniport, stream, sound.
 class WaveMiniport : public IMiniportWaveRT, public CUnknown {
 public:
     DECLARE_STD_UNKNOWN();
-    explicit WaveMiniport(PUNKNOWN outer) : CUnknown(outer) { sound_.Init(); }
+    explicit WaveMiniport(PUNKNOWN outer) : CUnknown(outer), stream_(nullptr) {
+        KeInitializeSpinLock(&lock_);
+        sound_.Init();
+    }
     ~WaveMiniport() {}
     IMP_IMiniportWaveRT;
 
     Sound& sound() { return sound_; }
+    DSMIC_STATUS Status();
+    void Add(WaveStream* stream);
+    void Remove(WaveStream* stream);
 
 private:
     Sound sound_;
+    KSPIN_LOCK lock_;
+    // Not counted: it removes itself.
+    WaveStream* stream_;
 };
 
 // One recording. The audio engine of Windows makes one for all programs together.
@@ -215,12 +227,21 @@ public:
         KeInitializeSpinLock(&lock_);
         miniport_->AddRef();
         Rewind();
+        miniport_->Add(this);
     }
     ~WaveStream() {
+        miniport_->Remove(this);
         miniport_->sound().Record(false);
         miniport_->Release();
     }
     IMP_IMiniportWaveRTStream;
+
+    void Follow() {
+        KLOCK_QUEUE_HANDLE locked;
+        KeAcquireInStackQueuedSpinLock(&lock_, &locked);
+        CatchUp();
+        KeReleaseInStackQueuedSpinLock(&locked);
+    }
 
 private:
     void Rewind() {
@@ -244,6 +265,30 @@ private:
     // Frames that are in the buffer, since the stream was stopped.
     ULONGLONG done_;
 };
+
+void WaveMiniport::Add(WaveStream* stream) {
+    KLOCK_QUEUE_HANDLE locked;
+    KeAcquireInStackQueuedSpinLock(&lock_, &locked);
+    stream_ = stream;
+    KeReleaseInStackQueuedSpinLock(&locked);
+}
+
+void WaveMiniport::Remove(WaveStream* stream) {
+    KLOCK_QUEUE_HANDLE locked;
+    KeAcquireInStackQueuedSpinLock(&lock_, &locked);
+    if (stream_ == stream) stream_ = nullptr;
+    KeReleaseInStackQueuedSpinLock(&locked);
+}
+
+// The recording goes on while Windows does not ask, as with a real microphone. If it did not, the writer
+// would see enough sound waiting, and there would be too little when Windows asks late.
+DSMIC_STATUS WaveMiniport::Status() {
+    KLOCK_QUEUE_HANDLE locked;
+    KeAcquireInStackQueuedSpinLock(&lock_, &locked);
+    if (stream_) stream_->Follow();
+    KeReleaseInStackQueuedSpinLock(&locked);
+    return sound_.Status();
+}
 
 // Puts what was recorded since the last call into the buffer.
 void WaveStream::CatchUp() {
@@ -406,7 +451,7 @@ NTSTATUS SoundProperty(PPCPROPERTY_REQUEST request) {
         request->ValueSize = sizeof(ULONG);
         return STATUS_SUCCESS;
     }
-    Sound& sound = static_cast<WaveMiniport*>(reinterpret_cast<PMINIPORTWAVERT>(request->MajorTarget))->sound();
+    WaveMiniport* miniport = static_cast<WaveMiniport*>(reinterpret_cast<PMINIPORTWAVERT>(request->MajorTarget));
     switch (request->PropertyItem->Id) {
         case DSMIC_PROPERTY_STATUS:
             if (!(request->Verb & KSPROPERTY_TYPE_GET)) break;
@@ -415,7 +460,7 @@ NTSTATUS SoundProperty(PPCPROPERTY_REQUEST request) {
                 return STATUS_BUFFER_OVERFLOW;
             }
             if (request->ValueSize < sizeof(DSMIC_STATUS)) return STATUS_BUFFER_TOO_SMALL;
-            *static_cast<DSMIC_STATUS*>(request->Value) = sound.Status();
+            *static_cast<DSMIC_STATUS*>(request->Value) = miniport->Status();
             request->ValueSize = sizeof(DSMIC_STATUS);
             return STATUS_SUCCESS;
         case DSMIC_PROPERTY_WRITE:
@@ -424,7 +469,7 @@ NTSTATUS SoundProperty(PPCPROPERTY_REQUEST request) {
                 request->ValueSize > DSMIC_MAX_WRITE_BYTES || !request->Value) {
                 return STATUS_INVALID_PARAMETER;
             }
-            sound.Write(static_cast<const int16_t*>(request->Value), request->ValueSize / kBytesPerFrame);
+            miniport->sound().Write(static_cast<const int16_t*>(request->Value), request->ValueSize / kBytesPerFrame);
             return STATUS_SUCCESS;
     }
     return STATUS_INVALID_DEVICE_REQUEST;
