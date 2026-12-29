@@ -20,6 +20,11 @@ pub trait Outputs {
 
     fn list(&mut self) -> Result<Vec<Output>, String>;
     fn open(&mut self, id: &str, playback: Arc<Playback>) -> Result<Self::Stream, String>;
+
+    /// Why the microphone of DeckStudio's own driver is not in the list although it should be.
+    fn problem(&mut self) -> Option<String> {
+        None
+    }
 }
 
 pub trait Stream {
@@ -29,6 +34,8 @@ pub trait Stream {
 
 pub enum News {
     Outputs(Result<Vec<Output>, String>),
+    /// See [`Outputs::problem`].
+    Problem(Option<String>),
     /// Whether the output with this id plays.
     Playing(String, Result<(), String>),
 }
@@ -42,6 +49,7 @@ pub fn run<O: Outputs>(
 ) {
     let mut open: Option<(String, Option<O::Stream>)> = None;
     let mut listed = None;
+    let mut problem = None;
     let mut list_at = Instant::now();
     loop {
         if Instant::now() >= list_at {
@@ -49,6 +57,11 @@ pub fn run<O: Outputs>(
             if listed.as_ref() != Some(&list) {
                 listed = Some(list.clone());
                 tell(News::Outputs(list));
+            }
+            let now = outputs.problem();
+            if now != problem {
+                problem.clone_from(&now);
+                tell(News::Problem(now));
             }
             list_at = Instant::now() + LIST;
         }

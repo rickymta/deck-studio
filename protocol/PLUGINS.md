@@ -128,10 +128,11 @@ little-endian.
 
 - The phone drops sound instead of sending it late: never more than 200 ms wait to be sent.
 - The plugin plays the sound into an output device that programs see as a microphone (VB-CABLE: it plays
-  into "CABLE Input", programs record "CABLE Output"). It never picks an ordinary speaker by itself.
+  into "CABLE Input", programs record "CABLE Output"; SoundStudio and the user can rename both). It never picks an ordinary speaker by itself.
 - While [SoundStudio](https://github.com/rickymta/sound-studio) wants the phone, it has the named pipe
-  `\\.\pipe\SoundStudio-phone` open. The plugin then writes there instead of playing: 8 bytes `DSMIC1\0\0`, then
-  16-bit samples, little-endian, one channel at 48 kHz, 10 ms at a time. When the pipe closes, it plays again.
+  `\\.\pipe\SoundStudio-phone` open. The plugin then writes there, and plays only into a virtual cable other than the ordinary VB-CABLE, which
+  carries the music of SoundStudio: 8 bytes `DSMIC1\0\0`, then
+  16-bit samples, little-endian, one channel at 48 kHz, 10 ms at a time. When the pipe closes, it plays as before.
 
 | `method` | `params` | |
 |---|---|---|
@@ -139,7 +140,9 @@ little-endian.
 | `stop` | `{}` | |
 | `settings` | `{output, gain, muted, noiseSuppression}` | saved; all fields required. `output` is a device id or `null` for the virtual cable that was found, `gain` is in percent, 0–400 |
 
-`state`: `{outputs: [{id, name, virtual}], output: null | {id, name, virtual}, error: string | null, soundStudio: boolean,
-source: null | {deviceId, name}, level: 0–100, settings}`. `soundStudio` says that the sound goes straight there and
-not to `output`. `output` is `null` when no virtual cable is installed and none
-was chosen. `level` is the loudness now, sent at most 10 times a second and only while sound arrives.
+`state`: `{outputs: [{id, name, virtual, recording}], output: null | {id, name, virtual, recording}, error: string | null, driverError: string | null, soundStudio: boolean,
+source: null | {deviceId, name}, level: 0–100, settings}`. `recording` is what programs now call the end of the
+cable they record, without the name of its driver, or `null`; a cable other than VB-CABLE is named “DeckStudio Microphone” there when the phone first plays into
+it, unless the user has renamed it. `driverError` is why
+DeckStudio's own microphone is not among `outputs` although it is installed. `soundStudio` says that the sound goes straight there; `output` is then `null` unless it gets
+the sound as well. It is also `null` when no virtual cable is installed and none was chosen. `level` is the loudness now, sent at most 10 times a second and only while sound arrives.

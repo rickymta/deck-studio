@@ -3,7 +3,10 @@
 
 pub mod app;
 pub mod buffer;
+pub mod driver;
 pub mod link;
+#[cfg(windows)]
+pub mod names;
 pub mod outputs;
 pub mod phone;
 pub mod playback;
@@ -11,9 +14,13 @@ pub mod player;
 pub mod resample;
 pub mod run;
 pub mod settings;
+#[cfg(windows)]
+pub mod setup;
 pub mod voice;
 #[cfg(windows)]
 pub mod win;
+#[cfg(windows)]
+pub mod win_driver;
 
 /// Makes this thread one that handles sound: other programs that are busy do not hold it up.
 pub fn hurry() {

@@ -44,6 +44,7 @@ export default function MicrophoneSettings({ state, settings, onChange }: Props)
           className="max-w-full"
         />
       </Field>
+      {state.driverError && <p className="text-sm text-warn">{state.driverError}</p>}
       {!state.soundStudio && state.output && !state.output.virtual && (
         <p className="text-sm text-warn">
           This does not look like a virtual cable. Other programs may not be able to record it, and

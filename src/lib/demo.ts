@@ -7,6 +7,7 @@ import { version } from '../../package.json'
 import type { AlertSettings, PlaceView, SavedPlace, Todo, WeatherMessage } from './dashboard'
 import type { ButtonDef, DeckConfig, Preset } from './deck'
 import type { ObsLists, ObsSettings, ObsStatus } from './obsApi'
+import type { Cable } from './microphone'
 import type { DeviceView, PairingView } from './pairing'
 import type { PhoneAudio, TabBrowser } from './phoneAudio'
 import type { Plugin } from './plugins'
@@ -708,9 +709,17 @@ const WEBCAM_READY = {
   } as object,
 }
 
-const CABLE = { id: 'cable', name: 'CABLE Input (VB-Audio Virtual Cable)', virtual: true }
+const CABLE = {
+  id: 'cable',
+  name: 'CABLE Input (VB-Audio Virtual Cable)',
+  virtual: true,
+  recording: 'CABLE Output',
+}
 const MICROPHONE_READY = {
-  outputs: [CABLE, { id: 'speakers', name: 'Speakers (Realtek Audio)', virtual: false }],
+  outputs: [
+    CABLE,
+    { id: 'speakers', name: 'Speakers (Realtek Audio)', virtual: false, recording: null },
+  ],
   output: CABLE,
   error: null,
   source: null as null | object,
@@ -802,6 +811,7 @@ export function createDemo(
     settingsError: null,
   }
   let autostart = true
+  let cable: Cable = 'bundled'
   const plugins = samplePlugins()
   let previewAuto = true
   const pluginOf = (id: string): Plugin => {
@@ -948,6 +958,11 @@ export function createDemo(
       return change({ source: phone ? { ...phone, width: 1280, height: 720, fps: 30 } : null })
     },
     open_link: unavailable,
+    cable: () => cable,
+    install_cable: () => {
+      cable = 'restart'
+      return null
+    },
     show_webcam_preview: unavailable,
     webcam_preview_auto: () => previewAuto,
     set_webcam_preview_auto: ({ on }: { on: boolean }) => {

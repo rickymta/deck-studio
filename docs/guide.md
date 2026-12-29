@@ -318,17 +318,25 @@ camera.
 
 ## Phone as a microphone
 
-Needs Windows, the **Microphone** plugin and the free [VB-CABLE](https://vb-audio.com/Cable/) driver by VB-Audio, which is not
-part of DeckStudio: Windows programs can only record a phone through such a virtual cable. **Phones** says so
-when the cable is missing.
+Needs Windows, the **Microphone** plugin and [VB-CABLE](https://vb-audio.com/Cable/) by VB-Audio ([www.vb-cable.com](https://www.vb-cable.com)):
+Windows programs can only record a phone through such a virtual cable. VB-CABLE is a donationware, all participations are welcome.
+
+- The Windows installer brings VB-CABLE and asks whether to install it. Later, **Install VB-CABLE** in **Phones** does the same
+  when the cable is missing. Windows asks for administrator rights; restart the computer afterwards.
+- Uninstalling DeckStudio leaves VB-CABLE, because other programs may use it. Remove it in Windows under **Settings → Apps**.
 
 - Turn on **Microphone** at the phone in **Phones**, or start it from the bubble on the phone. In your other programs choose the microphone
-  **CABLE Output**.
+  that **Phones** names: **CABLE Output**, unless you or SoundStudio have renamed it.
 - Mute, volume (0–400 %) and noise reduction are in **Phones**, at the phone and under **Microphone settings**. How much the noise reduction does depends on
   the phone.
 - Do not use one phone as speaker and microphone at the same time without headphones: the microphone picks up the speaker.
 - With [SoundStudio](https://github.com/rickymta/sound-studio), choose the phone under **Xuyên âm** there: the phone then
-  goes straight into your headphones, apart from the music. While it is chosen there, other programs do not hear the phone.
+  goes straight into your headphones, apart from the music. SoundStudio sends the music through VB-CABLE, so other programs do
+  not hear the phone there.
+- For calls while SoundStudio runs, install a **second** virtual cable, such as
+  [VB-CABLE A+B](https://vb-audio.com/Cable/), and choose its input under **Microphone settings → Send the sound to**. The
+  phone then goes to both, and other programs show the cable as **DeckStudio Microphone**. SoundStudio 0.0.4 or later leaves
+  that cable alone.
 - If the computer is silent after installing the cable, Windows has made it the output: choose your speakers again.
 
 ## Features and plugins

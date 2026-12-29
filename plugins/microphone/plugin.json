@@ -4,5 +4,5 @@
   "version": "0.0.9",
   "protocol": 1,
   "program": "deckstudio-microphone.exe",
-  "setup": false
+  "setup": true
 }

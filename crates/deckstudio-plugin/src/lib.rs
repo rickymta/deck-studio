@@ -4,6 +4,9 @@
 //! A frame is `length: u32 LE` (of what follows), `kind: u8`, then either a JSON message (kind 0)
 //! or `stream: u32 LE` and raw bytes to or from a phone (kind 1).
 
+#[cfg(windows)]
+pub mod win_setup;
+
 use std::io::{self, ErrorKind, Read, Write};
 
 use serde::de::DeserializeOwned;

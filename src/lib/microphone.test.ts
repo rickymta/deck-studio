@@ -13,8 +13,14 @@ const cable: Output = {
   id: 'cable',
   name: 'CABLE Input (VB-Audio Virtual Cable)',
   virtual: true,
+  recording: null,
 }
-const speakers: Output = { id: 'speakers', name: 'Speakers (Realtek)', virtual: false }
+const speakers: Output = {
+  id: 'speakers',
+  name: 'Speakers (Realtek)',
+  virtual: false,
+  recording: null,
+}
 
 const state: MicrophoneState = {
   outputs: [speakers, cable],
@@ -60,6 +66,10 @@ describe('microphone', () => {
     expect(recordingName(cable)).toBe('CABLE Output')
     expect(named('CABLE In 16ch (VB-Audio Virtual Cable)')).toBe('CABLE Output')
     expect(named('CABLE-A Input (VB-Audio Cable A)')).toBe('CABLE-A Output')
+    // SoundStudio and the user rename both ends.
+    for (const recording of ['SoundStudio Output', 'DeckStudio Microphone']) {
+      expect(recordingName({ ...cable, name: 'SoundStudio', recording })).toBe(recording)
+    }
   })
 
   it('says when a cable is missing', () => {

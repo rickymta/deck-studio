@@ -79,6 +79,25 @@ jobs:
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo test --workspace --no-fail-fast
 
+  # Only built and analysed: the runner does not install it (see drivers/microphone/README.md).
+  microphone-driver:
+    name: Microphone driver
+    # A release has no driver in it, so it does not wait for this.
+    if: inputs.ref == ''
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: powershell
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ inputs.ref }}
+      - run: drivers/microphone/get-wdk.ps1
+      - run: drivers/microphone/build.ps1 -Test
+      - run: drivers/microphone/build.ps1 -Analyze
+      - run: drivers/microphone/build.ps1 -Probe
+      - run: drivers/microphone/build.ps1
+
   android:
     name: Android
     runs-on: ubuntu-latest

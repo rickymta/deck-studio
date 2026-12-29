@@ -7,7 +7,8 @@ license.workspace = true
 rust-version.workspace = true
 authors.workspace = true
 
-# `unsafe_code` is `deny` (not `forbid`) here: only one function in `src/win.rs` opts in.
+# `unsafe_code` is `deny` (not `forbid`) here: only one function in `src/win.rs`, and
+# `src/names.rs`, `src/setup.rs` and `src/win_driver.rs`, opt in.
 [lints.rust]
 unsafe_code = "deny"
 
@@ -22,7 +23,23 @@ serde_json.workspace = true
 [target.'cfg(windows)'.dependencies]
 # The version that `rodio` brings in.
 cpal = "0.18"
-windows = { workspace = true, features = ["Win32_System_Threading"] }
+windows = { workspace = true, features = [
+    "Win32_Devices_DeviceAndDriverInstallation",
+    "Win32_Devices_FunctionDiscovery",
+    "Win32_Foundation",
+    "Win32_Devices_Properties",
+    "Win32_Media_Audio",
+    "Win32_System_Com",
+    "Win32_System_Com_StructuredStorage",
+    "Win32_System_Diagnostics_Debug",
+    "Win32_System_IO",
+    "Win32_System_SystemInformation",
+    "Win32_System_Threading",
+    "Win32_System_Variant",
+    "Win32_UI_Shell_PropertiesSystem",
+] }
+# For the macro that declares COM interfaces.
+windows-core = "0.101"
 
 [build-dependencies]
 static_vcruntime = "3"

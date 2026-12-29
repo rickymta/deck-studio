@@ -24,6 +24,8 @@ struct Fake(Arc<Mutex<Device>>);
 #[derive(Default)]
 struct Device {
     there: bool,
+    /// Not VB-CABLE itself, which SoundStudio uses.
+    own: bool,
     /// Counts up when it is pulled out: what was open then is broken.
     life: u32,
     heard: Vec<f32>,
@@ -59,9 +61,16 @@ impl Outputs for Fake {
     type Stream = Open;
 
     fn list(&mut self) -> Result<Vec<Output>, String> {
-        let name = "CABLE Input (VB-Audio Virtual Cable)".to_owned();
-        let there = self.0.lock().unwrap().there;
-        let cable = || Output::new("cable".to_owned(), name, "");
+        let device = self.0.lock().unwrap();
+        let (there, name) = (
+            device.there,
+            if device.own {
+                "CABLE-A Input (VB-Audio Cable A)"
+            } else {
+                "CABLE Input (VB-Audio Virtual Cable)"
+            },
+        );
+        let cable = || Output::new("cable".to_owned(), name.to_owned(), "");
         Ok(there.then(cable).into_iter().collect())
     }
 
@@ -120,8 +129,11 @@ fn start() -> Host {
 }
 
 fn start_beside(connect: impl FnMut() -> Option<PipeWriter> + Send + 'static) -> Host {
+    start_with(Fake::default(), connect)
+}
+
+fn start_with(fake: Fake, connect: impl FnMut() -> Option<PipeWriter> + Send + 'static) -> Host {
     let dir = tempfile::tempdir().unwrap();
-    let fake = Fake::default();
     fake.plug(true);
     let ((input, to), (from, output)) = (pipe().unwrap(), pipe().unwrap());
     let outputs = fake.clone();
@@ -283,6 +295,39 @@ fn soundstudio_gets_the_phone_instead_of_the_cable() {
 }
 
 #[test]
+fn soundstudio_and_a_cable_of_its_own_both_get_the_phone() {
+    let (mut from, to) = pipe().unwrap();
+    let mut way = Some(to);
+    let fake = Fake::default();
+    fake.0.lock().unwrap().own = true;
+    let mut host = start_with(fake, move || way.take());
+    host.open_phone();
+    let heard = thread::spawn(move || {
+        let mut heard = vec![0; HELLO.len() + 2 * 48_000];
+        from.read_exact(&mut heard).unwrap();
+        heard
+    });
+    host.talk(Duration::from_millis(700));
+    host.until(|state| state["soundStudio"] == true);
+    host.fake.loudest();
+    host.talk(Duration::from_millis(500));
+    // All of it, not every other piece.
+    let cable = std::mem::take(&mut host.fake.0.lock().unwrap().heard);
+    let full = cable.iter().filter(|x| (**x - 0.5).abs() < 0.01).count();
+    assert!(full * 10 > cable.len() * 8, "{full} of {}", cable.len());
+    assert_eq!(host.state["output"]["id"], "cable");
+    host.talk(Duration::from_millis(500));
+
+    let heard = heard.join().unwrap();
+    let samples = heard[HELLO.len()..].chunks(2);
+    let full = samples
+        .filter(|b| (f32::from(i16::from_le_bytes([b[0], b[1]])) / 32_768.0 - 0.5).abs() < 0.01)
+        .count();
+    assert!(full > 40_000, "only {full} of 48000 samples arrived");
+    host.end();
+}
+
+#[test]
 fn ends_when_it_is_told_to() {
     let mut host = start();
     host.send(&HostMessage::Shutdown {});
@@ -307,7 +352,7 @@ fn the_manifest_fits() {
     assert_eq!(manifest.version, env!("CARGO_PKG_VERSION"));
     assert_eq!(manifest.protocol, PROTOCOL);
     assert_eq!(manifest.program, "deckstudio-microphone.exe");
-    assert!(!manifest.setup);
+    assert!(manifest.setup);
 }
 
 #[track_caller]

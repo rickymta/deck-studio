@@ -273,7 +273,14 @@ jobs:
       - name: Get the APK to ship with the desktop app
         run: |
           gh release download "$TAG" --pattern "DeckStudio_${VERSION}_android.apk" --output src-tauri/deckstudio.apk --clobber
-          echo '{"bundle":{"resources":["deckstudio.apk"]}}' > src-tauri/tauri.apk.conf.json
+          # Dạng map để Tauri gộp với resources của tauri.cable.conf.json; dạng mảng thì cái sau đè cái trước.
+          echo '{"bundle":{"resources":{"deckstudio.apk":"deckstudio.apk"}}}' > src-tauri/tauri.apk.conf.json
+
+      # Tải từ vb-audio.com. Tải lỗi hoặc sai mã SHA-256 thì job này đỏ và release vẫn là draft.
+      - name: Get VB-CABLE to ship with the Windows app
+        if: runner.os == 'Windows'
+        run: |
+          node scripts/bundle-cable.mjs || { echo "::error::Không lấy được gói VB-CABLE đã kiểm (xem mục VB-CABLE trong docs/release.md)."; exit 1; }
 
       - name: Get the hashes of the plugins to embed
         env:
@@ -315,6 +322,7 @@ jobs:
           fi
           echo "BUNDLES=$bundles" >> "$GITHUB_ENV"
           args=(--target "${{ matrix.target }}" --bundles "$bundles" --config src-tauri/tauri.apk.conf.json)
+          if [ "${{ runner.os }}" = Windows ]; then args+=(--config src-tauri/tauri.cable.conf.json); fi
           if [ -n "${TAURI_SIGN_CONFIG:-}" ]; then args+=(--config "$TAURI_SIGN_CONFIG"); fi
           pnpm tauri build "${args[@]}"
 

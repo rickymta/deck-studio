@@ -122,7 +122,11 @@ Windows is the main platform. The phone app needs Android 5.0 or later; there is
 | Phone as microphone (plugin)                     | With VB-CABLE² | No    | No    |
 
 ¹ Now playing shows the song on Windows only. GPU readings need an NVIDIA card. A sensor that cannot be read shows "—".\
-² [VB-CABLE](https://vb-audio.com/Cable/) is a free driver by VB-Audio. DeckStudio tells you when you need it.
+² [VB-CABLE](https://vb-audio.com/Cable/) is a separate program by VB-Audio ([www.vb-cable.com](https://www.vb-cable.com)). The
+Windows installer brings it unchanged and asks before it installs it; you can also do it later in **Phones**. VB-CABLE is a
+donationware, all participations are welcome. **Companies and other organizations** that deploy it must buy licenses from VB-Audio,
+see their [terms](https://vb-audio.com/Services/licensing.htm). It stays when you uninstall DeckStudio, because other programs may
+use it.
 
 macOS and Linux have been tested much less than Windows.
 
@@ -152,7 +156,8 @@ macOS and Linux have been tested much less than Windows.
 4. **Make it yours.** Change the pages, widgets and buttons in **Phone screen**, then press **Save**.
 
 5. **Use the phone as webcam or microphone (optional).** Install **Webcam** or **Microphone** in **Phones**, then start it
-   there or from the bubble on the phone.
+   there or from the bubble on the phone. The microphone needs VB-CABLE²: say yes when the Windows installer offers it, or choose
+   **Install VB-CABLE** in **Phones**, then restart the computer.
 
 Every option is explained in the [guide](docs/guide.md).
 
@@ -207,4 +212,5 @@ More: [guide](docs/guide.md), [releases](docs/release.md) and [roadmap](docs/roa
 - Weather data by [Open-Meteo](https://open-meteo.com).
 
 DeckStudio is an independent project. It is not affiliated with or endorsed by Elgato, OBS, VB-Audio or the other products
-named here.
+named here. The Windows installer contains the original VB-CABLE package, Copyright V. Burel, under
+[the terms of VB-Audio](https://vb-audio.com/Services/licensing.htm); its license is in `vb-cable\readme.txt` in the folder of the app.

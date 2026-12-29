@@ -167,21 +167,21 @@ export default function PhoneCardView({
                       onChange={(muted) => onSound({ ...sound, muted })}
                     />
                   </div>
-                  {microphone.soundStudio ? (
+                  {microphone.soundStudio && (
                     <p className="mt-1">
-                      SoundStudio plays this phone in your headphones, apart from the music. Other
-                      programs do not hear it until you deselect the phone under “Xuyên âm” there.
+                      SoundStudio plays this phone in your headphones, apart from the music.
+                      {!microphone.output &&
+                        ' Other programs do not hear it. For calls at the same time, install a second virtual cable, such as VB-CABLE A+B, and choose it under Microphone settings. That needs SoundStudio 0.0.4 or later.'}
                     </p>
-                  ) : (
-                    microphone.output?.virtual && (
-                      <p className="mt-1">
-                        In Zoom, Lark, Zalo and other programs, choose the microphone{' '}
-                        <strong className="font-semibold">
-                          “{recordingName(microphone.output)}”
-                        </strong>
-                        .
-                      </p>
-                    )
+                  )}
+                  {microphone.output?.virtual && (
+                    <p className="mt-1">
+                      In Zoom, Lark, Zalo and other programs, choose the microphone{' '}
+                      <strong className="font-semibold">
+                        “{recordingName(microphone.output)}”
+                      </strong>
+                      .
+                    </p>
                   )}
                 </>
               )}
