@@ -12,6 +12,19 @@ rest of the plugin (mixing, drift, SoundStudio) stays as it is.
 
 **Spec:** `docs/superpowers/specs/2026-12-28-deckstudio-microphone-driver-design.md`
 
+## Changed while building
+
+- The driver is written small, in one file with the structure of the sample, instead of cutting the sample down: no WDF, timer,
+  DPC or notifications. The sound is copied when Windows asks for the position. So the untouched sample is not built (Task 1,
+  step 3), and there is no `common` or `adapter` file.
+- Tasks 3 and 4 were done together: the test program writes the tone, so the kernel has no `DSMIC_TONE`.
+- `tests/probe.cpp` (records, writes, measures, sends rubbish) replaces `record.ps1` and `feed.cpp`.
+- The test machine starts with BIOS, which asks for no key press, and has no network and no sound device. IBRS, STIBP and SSBD are
+  hidden from it: beside the hypervisor of Windows, VMware showed them on some processors only, and Windows stopped with 0x5D.
+- `get-wdk.ps1` downloads the kit, for CI and other computers.
+- The tests of the player are in `src/driver.rs`; the calls to Windows are in `src/win_driver.rs`.
+- Why the driver is not used is in its own field, `driverError`: the cable works, so it is no `error`.
+
 ## Global Constraints
 
 - Windows 11 x64 only. macOS and Linux builds and CI jobs do not change.

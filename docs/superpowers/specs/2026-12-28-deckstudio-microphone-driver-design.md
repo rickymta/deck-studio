@@ -37,8 +37,8 @@ bật Secure Boot, không ở chế độ thử.
 
 ### Driver (`drivers/microphone/`, C++, WDK)
 
-- Dựa trên `audio/simpleaudiosample` của Microsoft (giấy phép MS-PL: giữ thông báo bản quyền và giấy phép trong thư mục
-  đó). Bỏ loa, bộ phát tiếng thử và phần ghi ra tệp. Rust chưa có đủ phần cho PortCls nên dùng C++.
+- Viết gọn trong một tệp theo cấu trúc `audio/simpleaudiosample` của Microsoft (giấy phép MS-PL: giữ thông báo bản quyền và
+  giấy phép trong thư mục đó), không dùng WDF. Không có loa, bộ phát tiếng thử và phần ghi ra tệp. Rust chưa có đủ phần cho PortCls nên dùng C++.
 - Một thiết bị `ROOT\DeckStudioMicrophone`, một đầu thu WaveRT, một định dạng: 48 kHz, 16 bit, 1 kênh. Windows tự đổi cho
   từng app và tự cho nhiều app cùng thu.
 - Tên lấy từ INF, không đổi tên sau khi cài: đăng ký tên của chân cắm trong `MediaCategories`, loại chân là micro thường chứ
@@ -49,7 +49,8 @@ bật Secure Boot, không ở chế độ thử.
   khiển và không phải chen vào hàm xử lý của PortCls.
   - `WRITE`: tối đa 100 ms mẫu PCM, chép vào bộ đệm vòng 200 ms trong bộ nhớ không phân trang. Đầy thì bỏ phần cũ nhất.
   - `STATUS`: phiên bản giao tiếp, có app nào đang thu không, tổng số mẫu đã lấy, số mẫu đang chờ.
-- Bộ hẹn giờ của WaveRT chép từ bộ đệm vòng sang bộ đệm của Windows; thiếu thì điền im lặng. Bộ đệm được xoá khi một lượt thu
+- Mỗi lần Windows hỏi vị trí thu, driver chép từ bộ đệm vòng sang bộ đệm của Windows; thiếu thì điền im lặng. Không cần bộ hẹn
+  giờ. Bộ đệm được xoá khi một lượt thu
   bắt đầu để không phát tiếng cũ.
 - Mọi độ dài và định dạng từ ngoài vào đều được kiểm tra trong driver. Driver không đọc tệp, không mở mạng, không giữ con
   trỏ của chương trình người dùng.
