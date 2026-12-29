@@ -55,7 +55,7 @@ git push origin v0.0.1
    - `plugins` (song song với `android`): build và đóng zip các plugin tải về trên Windows x64, đăng vào
      draft, đưa danh sách SHA-256 sang job `build`. Xem [Plugin](#plugin).
    - `android`, rồi `build` (chờ APK để đóng gói kèm vào bộ cài, cho điện thoại tải thẳng từ máy tính, và
-     chờ `plugins` để nhúng SHA-256):
+     chờ `plugins` để nhúng SHA-256; bản Windows còn tải và kèm [VB-CABLE](#vb-cable)):
      macOS Apple Silicon (`.dmg`), macOS Intel (`.dmg`), Windows x64
      (`.msi`, `-setup.exe`), Linux x64 (`.deb`, `.rpm`, `.AppImage`, build trên Ubuntu 22.04 để glibc tương
      thích rộng) và APK Android. Hai bản macOS được tách thay vì universal vì universal biên dịch mọi crate
@@ -100,6 +100,37 @@ App chỉ cài plugin của **đúng version của nó**, và chỉ khi file t�
   $env:DECKSTUDIO_PLUGINS_DIR = "$PWD\plugin-files"
   pnpm tauri dev
   ```
+
+## VB-CABLE
+
+Bộ cài Windows (`.msi` và `-setup.exe`) kèm gói **VB-CABLE** nguyên gốc của VB-Audio, để dùng điện thoại làm micro mà không
+phải tải thêm. macOS, Linux và Android không có.
+
+- Được phép theo mục "VB-CABLE Distribution with another product" ở <https://vb-audio.com/Services/licensing.htm> (đọc ngày
+  2026-12-29): kèm nguyên trạng, và người dùng phải thấy nguồn gốc (www.vb-cable.com) cùng câu "VB-CABLE is a donationware, all
+  participations are welcome". Bộ cài, app và README đều ghi; đừng bỏ. **Không** được kèm VB-CABLE A+B hay C+D.
+- `scripts/bundle-cable.mjs` tải `VBCABLE_Driver_Pack46.zip` từ download.vb-audio.com lúc build, kiểm mã SHA-256 ghi trong
+  script, giải nén vào `src-tauri/vb-cable` rồi kiểm từng file theo `crates/deckstudio-cable/vb-cable.sha256`. Gói không nằm
+  trong git. VB-Audio không công bố mã; mã này là của file tải ngày 2026-12-29, có chữ ký hợp lệ (bộ cài: Vincent Burel, driver
+  Windows 10: Microsoft).
+- Tải lỗi hoặc sai mã thì job `build` của Windows đỏ và release vẫn là draft. Máy chủ của họ chậm hoặc nghẽn thì chạy lại job.
+  Họ ra gói mới thì tải về, kiểm chữ ký, thử trong máy ảo, rồi sửa mã trong script và danh sách
+  (`sha256sum *` trong thư mục đã giải nén). Gói mới bỏ hay đổi tên file nào thì `installer-hooks.nsh` phải xoá
+  file cũ đó khi cài đè, vì app từ chối thư mục có file lạ.
+- `src-tauri/tauri.cable.conf.json` thêm gói và `installer-hooks.nsh` vào bản build. Bộ cài `-setup.exe` hỏi khi máy chưa có
+  VB-CABLE, mặc định là No, và nhớ câu No. Cài im lặng (`/S`), thụ động (`/P`) hay cập nhật (`/UPDATE`) thì không hỏi, không
+  cài. Bản `.msi` không hỏi: người dùng bấm **Install VB-CABLE** trong **Phones**.
+- App chỉ chạy đúng `vb-cable\VBCABLE_Setup_x64.exe` cạnh nó, sau khi kiểm mọi file, và giữ các file mở để không ai sửa, xoá
+  hay đổi tên được cho tới khi cài xong. Còn lại: bản `-setup.exe` cài vào thư mục của người dùng, nên một chương trình khác
+  đang chạy dưới quyền người đó vẫn có thể thêm một file DLL lạ vào thư mục này đúng lúc Windows đang hỏi quyền.
+- Tham số `-i -h` của bộ cài VB-CABLE không có trong tài liệu của họ; xem [kết quả thử](verification/2026-12-29-vb-cable.md).
+
+Build bộ cài trên máy mình (PowerShell):
+
+```powershell
+node scripts/bundle-cable.mjs
+pnpm tauri build --bundles nsis --config src-tauri/tauri.cable.conf.json
+```
 
 ## Secret ký số (tuỳ chọn)
 

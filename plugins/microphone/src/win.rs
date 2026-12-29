@@ -10,7 +10,7 @@ use windows::core::w;
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{BufferSize, DeviceDirection, ErrorKind, StreamConfig};
 
-use crate::outputs::Output;
+use crate::outputs::{Output, short_name};
 use crate::playback::{Feed, Playback};
 use crate::player::{Outputs, Stream};
 
@@ -39,14 +39,31 @@ impl Outputs for WindowsOutputs {
     type Stream = OpenOutput;
 
     fn list(&mut self) -> Result<Vec<Output>, String> {
-        let outputs = self.devices()?.filter_map(|(id, device)| {
-            let about = device.description().ok()?;
-            (about.direction() == DeviceDirection::Output).then(|| {
-                let driver = about.driver().unwrap_or_default();
-                Output::new(id, about.name().to_owned(), driver)
+        let (mut outputs, mut inputs) = (Vec::new(), Vec::new());
+        for (id, device) in self.devices()? {
+            let Ok(about) = device.description() else {
+                continue;
+            };
+            let driver = about.driver().unwrap_or_default().to_owned();
+            let name = about.name().to_owned();
+            match about.direction() {
+                DeviceDirection::Output => outputs.push((Output::new(id, name, &driver), driver)),
+                DeviceDirection::Input => inputs.push((name, driver)),
+                _ => {}
+            }
+        }
+        // Both ends of a cable have the same driver.
+        let recording = |driver: &str| inputs.iter().find(|(_, d)| d == driver);
+        Ok(outputs
+            .into_iter()
+            .map(|(mut output, driver)| {
+                if output.cable && !driver.is_empty() {
+                    output.recording =
+                        recording(&driver).map(|(name, _)| short_name(name, &driver).to_owned());
+                }
+                output
             })
-        });
-        Ok(outputs.collect())
+            .collect())
     }
 
     fn open(&mut self, id: &str, playback: Arc<Playback>) -> Result<OpenOutput, String> {

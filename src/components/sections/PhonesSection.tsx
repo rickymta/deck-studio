@@ -1,5 +1,5 @@
-import { useState } from 'react'
-import type { MicrophoneState } from '../../lib/microphone'
+import { useCallback, useEffect, useState } from 'react'
+import { cableState, installCable, type Cable, type MicrophoneState } from '../../lib/microphone'
 import type { DeviceView } from '../../lib/pairing'
 import {
   FEATURES,
@@ -53,6 +53,18 @@ export default function PhonesSection({
   const webcam = runningState<WebcamState>('webcam', plugins)
   const microphone = runningState<MicrophoneState>('microphone', plugins)
 
+  const [cable, setCable] = useState<Cable | null>(null)
+  // The plugin finds the cable before its setup has ended.
+  const [installing, setInstalling] = useState(false)
+  // The page of VB-Audio always helps.
+  const checkCable = useCallback(
+    () =>
+      cableState()
+        .catch((): Cable => 'missing')
+        .then(setCable),
+    [],
+  )
+
   /** Runs a command, shows why it failed, and reads who listens again. */
   const run = async (command: Promise<unknown>) => {
     let ok = true
@@ -63,8 +75,12 @@ export default function PhonesSection({
       setProblem(String(e))
       ok = false
     }
-    await refresh()
+    await Promise.all([refresh(), checkCable()])
     return ok
+  }
+  const onInstallCable = () => {
+    setInstalling(true)
+    void run(installCable()).finally(() => setInstalling(false))
   }
   const [picture, setPicture] = usePluginSettings('webcam', webcam?.settings ?? null, run)
   const [sound, setSound] = usePluginSettings('microphone', microphone?.settings ?? null, run)
@@ -72,8 +88,17 @@ export default function PhonesSection({
   const status = Object.fromEntries(
     FEATURES.map((id) => [id, featureStatus(id, plugins, audio)]),
   ) as Record<FeatureId, FeatureStatus>
+  // Also when the plugin finds the cable, or no longer does.
+  const microphoneIs = status.microphone.kind
+  useEffect(() => {
+    if (microphoneIs === 'ready' || microphoneIs === 'needsCable') void checkCable()
+  }, [microphoneIs, checkCable])
   const ready = (id: FeatureId) => status[id].kind === 'ready'
-  const notices = FEATURES.filter((id) => !['ready', 'loading'].includes(status[id].kind))
+  const notices = FEATURES.filter(
+    (id) =>
+      !['ready', 'loading'].includes(status[id].kind) ||
+      (id === 'microphone' && ready(id) && (installing || cable === 'restart')),
+  )
   const cards = phoneCards(devices ?? [], ready('speaker') ? audio : null, webcam, microphone)
 
   return (
@@ -95,6 +120,9 @@ export default function PhonesSection({
               key={id}
               id={id}
               status={status[id]}
+              cable={cable}
+              installing={installing}
+              onInstallCable={onInstallCable}
               plugin={plugins?.find((p) => p.id === FEATURE_PLUGIN[id])}
               run={run}
             />

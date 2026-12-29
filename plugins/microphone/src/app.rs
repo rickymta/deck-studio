@@ -489,10 +489,10 @@ mod tests {
             state.unwrap(),
             json!({
                 "outputs": [
-                    {"id":"speakers","name":"Speakers","virtual":false},
-                    {"id":"cable","name":"CABLE Input (VB-Audio Virtual Cable)","virtual":true},
+                    {"id":"speakers","name":"Speakers","virtual":false,"recording":null},
+                    {"id":"cable","name":"CABLE Input (VB-Audio Virtual Cable)","virtual":true,"recording":null},
                 ],
-                "output": {"id":"cable","name":"CABLE Input (VB-Audio Virtual Cable)","virtual":true},
+                "output": {"id":"cable","name":"CABLE Input (VB-Audio Virtual Cable)","virtual":true,"recording":null},
                 "error": null,
                 "soundStudio": false,
                 "source": {"deviceId":"a","name":"Phone a"},

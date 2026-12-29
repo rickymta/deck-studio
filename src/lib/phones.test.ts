@@ -53,9 +53,9 @@ describe('featureStatus', () => {
       featureStatus('microphone', [plugin('microphone', { state })], null).kind
     expect(status(microphone)).toBe('needsCable')
     expect(status({ ...microphone, soundStudio: true })).toBe('ready')
-    expect(status({ ...microphone, output: { id: 'c', name: 'CABLE', virtual: true } })).toBe(
-      'ready',
-    )
+    expect(
+      status({ ...microphone, output: { id: 'c', name: 'CABLE', virtual: true, recording: null } }),
+    ).toBe('ready')
   })
 
   it('follows the speaker', () => {

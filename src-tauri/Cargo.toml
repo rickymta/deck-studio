@@ -15,6 +15,7 @@ tauri-build = { version = "2", features = [] }
 
 [dependencies]
 deckstudio-audio.workspace = true
+deckstudio-cable.workspace = true
 deckstudio-core.workspace = true
 deckstudio-input.workspace = true
 deckstudio-media.workspace = true

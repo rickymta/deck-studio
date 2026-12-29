@@ -37,6 +37,7 @@ use tokio::sync::broadcast::error::RecvError;
 
 mod alerts_task;
 mod browsers;
+mod cable_cmd;
 mod config_dir;
 mod dashboard_cmd;
 mod deck_cmd;
@@ -55,6 +56,7 @@ mod weather_task;
 mod webcam_preview;
 mod window_shown;
 
+pub use cable_cmd::answer_installer;
 use config_dir::config_dir;
 use deck_cmd::DeckApi;
 
@@ -680,6 +682,8 @@ pub fn run() {
             plugins_cmd::uninstall_plugin,
             plugins_cmd::enable_plugin,
             plugins_cmd::open_link,
+            cable_cmd::cable,
+            cable_cmd::install_cable,
             webcam_preview::show_webcam_preview,
             webcam_preview::webcam_preview_auto,
             webcam_preview::set_webcam_preview_auto,

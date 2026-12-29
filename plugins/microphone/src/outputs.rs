@@ -9,6 +9,11 @@ pub struct Output {
     /// Other programs can record what is played there, and nobody hears it.
     #[serde(rename = "virtual")]
     pub cable: bool,
+    /// What programs call the end of the cable they record, if it was found.
+    pub recording: Option<String>,
+    /// The ordinary VB-CABLE, whatever its ends are called: SoundStudio renames them.
+    #[serde(skip)]
+    pub ordinary: bool,
 }
 
 impl Output {
@@ -21,8 +26,21 @@ impl Output {
             s.contains("vb-audio") && s.contains("cable")
         };
         let cable = vb_cable(driver) || vb_cable(&name);
-        Self { id, name, cable }
+        let ordinary = |s: &str| s.to_lowercase().contains("vb-audio virtual cable");
+        let ordinary = ordinary(driver) || ordinary(&name);
+        Self {
+            id,
+            name,
+            cable,
+            recording: None,
+            ordinary,
+        }
     }
+}
+
+/// The name of a device without the name of its driver, which Windows adds in brackets.
+pub fn short_name<'a>(name: &'a str, driver: &str) -> &'a str {
+    name.strip_suffix(&format!(" ({driver})")).unwrap_or(name)
 }
 
 /// The output to play to: the chosen one, if it is there, or else a virtual cable. Never an
@@ -30,16 +48,12 @@ impl Output {
 pub fn choose<'a>(outputs: &'a [Output], chosen: Option<&str>) -> Option<&'a Output> {
     match chosen {
         Some(id) => outputs.iter().find(|o| o.id == id),
-        // VB-CABLE itself comes before the cables that are sold, and its ordinary input
-        // before the one with 16 channels.
+        // Not the end with 16 channels if there is another, and VB-CABLE itself before the
+        // cables that are sold.
         None => outputs.iter().filter(|o| o.cable).min_by_key(|o| {
             let name = o.name.to_lowercase();
-            (
-                !name.starts_with("cable input"),
-                name.contains("16"),
-                name,
-                &o.id,
-            )
+            let many = name.replace(' ', "").contains("16ch");
+            (many, !o.ordinary, name, &o.id)
         }),
     }
 }
@@ -80,6 +94,33 @@ mod tests {
             ),
         ] {
             assert_eq!(output(name, driver).cable, cable, "{name}");
+        }
+    }
+
+    #[test]
+    fn finds_vb_cable_under_the_names_soundstudio_gives_it() {
+        const DRIVER: &str = "VB-Audio Virtual Cable";
+        let many = output("CABLE In 16 Ch (VB-Audio Virtual Cable)", DRIVER);
+        let a = output("CABLE-A Input (VB-Audio Cable A)", "VB-Audio Cable A");
+        for name in ["SoundStudio (VB-Audio Virtual Cable)", "Zz"] {
+            let cable = output(name, DRIVER);
+            let all = [many.clone(), a.clone(), cable.clone()];
+            assert_eq!(choose(&all, None), Some(&cable), "{name}");
+        }
+    }
+
+    #[test]
+    fn only_the_driver_is_cut_from_a_name() {
+        const DRIVER: &str = "VB-Audio Virtual Cable";
+        for (name, short) in [
+            ("CABLE Output (VB-Audio Virtual Cable)", "CABLE Output"),
+            (
+                "SoundStudio Nhạc (không phải micro) (VB-Audio Virtual Cable)",
+                "SoundStudio Nhạc (không phải micro)",
+            ),
+            ("Phone (mine)", "Phone (mine)"),
+        ] {
+            assert_eq!(short_name(name, DRIVER), short);
         }
     }
 

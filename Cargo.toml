@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/deckstudio-audio", "crates/deckstudio-core", "crates/deckstudio-input", "crates/deckstudio-media", "crates/deckstudio-plugin", "crates/deckstudio-sensors", "crates/deckstudio-sound", "crates/deckstudio-weather", "plugins/microphone", "plugins/webcam", "plugins/webcam-source", "src-tauri"]
+members = ["crates/deckstudio-audio", "crates/deckstudio-cable", "crates/deckstudio-core", "crates/deckstudio-input", "crates/deckstudio-media", "crates/deckstudio-plugin", "crates/deckstudio-sensors", "crates/deckstudio-sound", "crates/deckstudio-weather", "plugins/microphone", "plugins/webcam", "plugins/webcam-source", "src-tauri"]
 resolver = "3"
 
 [workspace.package]
@@ -11,6 +11,7 @@ authors = ["DeckStudio contributors"]
 
 [workspace.dependencies]
 deckstudio-audio = { path = "crates/deckstudio-audio" }
+deckstudio-cable = { path = "crates/deckstudio-cable" }
 deckstudio-core = { path = "crates/deckstudio-core" }
 deckstudio-input = { path = "crates/deckstudio-input" }
 deckstudio-media = { path = "crates/deckstudio-media" }
