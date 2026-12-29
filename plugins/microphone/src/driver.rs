@@ -18,7 +18,7 @@ const MAX_WRITE: usize = 100 * MS;
 /// How often the driver is asked.
 const POLL: Duration = Duration::from_millis(10);
 
-pub const MISSING: &str = "The DeckStudio microphone is not installed. To try again, remove the Microphone plugin and install it once more. Until then a virtual cable is needed.";
+pub const MISSING: &str = "The DeckStudio microphone is not installed. Restart the computer first. If that does not help, remove the Microphone plugin and install it once more. Until then a virtual cable is needed.";
 pub const OTHER_VERSION: &str = "The DeckStudio microphone belongs to another version. Remove the Microphone plugin and install it again.";
 
 /// `DSMIC_STATUS`

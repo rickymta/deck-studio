@@ -20,7 +20,7 @@ use windows::Win32::Devices::DeviceAndDriverInstallation::{
 };
 use windows::Win32::Devices::FunctionDiscovery::PKEY_DeviceInterface_FriendlyName;
 use windows::Win32::Devices::Properties::{DEVPKEY_Device_DriverInfPath, DEVPROPTYPE};
-use windows::Win32::Foundation::HWND;
+use windows::Win32::Foundation::{ERROR_NOT_FOUND, HWND};
 use windows::Win32::Media::Audio::{
     DEVICE_STATE_ACTIVE, ERole, IMMDevice, IMMDeviceEnumerator, MMDeviceEnumerator, eCapture,
     eCommunications, eConsole, eMultimedia,
@@ -199,14 +199,22 @@ fn add() -> io::Result<bool> {
         let _ = remove();
         return added.map(|()| false);
     }
-    // Also after a failed change: the old one is in use then.
+    // Also after a failed change: the old one is in use then. What stays does no harm, and the next
+    // change or removal tries again.
+    if let Err(e) = forget_unused() {
+        eprintln!("An older version of the driver could not be removed: {e}");
+    }
+    added.map(|()| restart.as_bool())
+}
+
+fn forget_unused() -> io::Result<()> {
     let used = used_packages()?;
     if !used.is_empty() {
         for package in packages()?.iter().filter(|p| !used.contains(p)) {
             forget(package)?;
         }
     }
-    added.map(|()| restart.as_bool())
+    Ok(())
 }
 
 /// Removes the device and every version of the driver, and says whether that needs a restart.
@@ -255,7 +263,8 @@ fn packages() -> io::Result<Vec<String>> {
         let name = entry.file_name().to_string_lossy().to_lowercase();
         if name.starts_with("oem")
             && name.ends_with(".inf")
-            && is_ours(&std::fs::read(entry.path())?)
+            // One of somebody else that cannot be read must not keep the user from removing the plugin.
+            && std::fs::read(entry.path()).is_ok_and(|inf| is_ours(&inf))
         {
             packages.push(name);
         }
@@ -483,8 +492,13 @@ impl Defaults {
             } else {
                 Some(before.id.clone())
             };
-            // Without the driver there is nothing to put back.
-            let Some(wanted) = wanted else { continue };
+            let Some(wanted) = wanted else {
+                // Without the driver there is nothing to put back; with it, Windows needs a moment.
+                if Driver::find().is_some() {
+                    return Err(ERROR_NOT_FOUND.to_hresult().into());
+                }
+                continue;
+            };
             if now
                 .0
                 .iter()
