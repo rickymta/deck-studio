@@ -20,3 +20,7 @@ android/.idea/
 *.jks
 *.keystore
 /drivers/**/out/
+
+# VB-CABLE, fetched by scripts/bundle-cable.mjs
+/src-tauri/vb-cable/
+/src-tauri/vb-cable.zip

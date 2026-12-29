@@ -12,7 +12,7 @@ use cpal::{BufferSize, DeviceDirection, ErrorKind, StreamConfig};
 
 use crate::driver::{MISSING, Player};
 use crate::names::name_microphone;
-use crate::outputs::{DRIVER, Output};
+use crate::outputs::{DRIVER, Output, short_name};
 use crate::playback::{Feed, Playback};
 use crate::player::{Outputs, Stream};
 use crate::setup::comes_with_driver;
@@ -76,7 +76,8 @@ impl Outputs for WindowsOutputs {
             .into_iter()
             .map(|(mut output, driver)| {
                 if output.cable && !driver.is_empty() {
-                    output.recording = recording(&driver).map(|(name, _)| name.clone());
+                    output.recording =
+                        recording(&driver).map(|(name, _)| short_name(name, &driver).to_owned());
                 }
                 output
             })

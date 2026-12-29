@@ -1,0 +1,6 @@
+{
+  "bundle": {
+    "resources": { "vb-cable/": "vb-cable/" },
+    "windows": { "nsis": { "installerHooks": "installer-hooks.nsh" } }
+  }
+}

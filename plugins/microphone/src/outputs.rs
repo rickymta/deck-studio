@@ -17,7 +17,8 @@ pub struct Output {
     pub cable: bool,
     /// What programs call the end of the cable they record, if it was found.
     pub recording: Option<String>,
-    /// The ordinary VB-CABLE, through which SoundStudio sends all sound of the computer.
+    /// The ordinary VB-CABLE, through which SoundStudio sends all sound of the computer. That app
+    /// renames both of its ends.
     #[serde(skip)]
     pub ordinary: bool,
 }
@@ -66,22 +67,22 @@ pub fn factory_name(name: &str) -> bool {
     name.contains("cable") && name.contains("output")
 }
 
+/// The name of a device without the name of its driver, which Windows adds in brackets.
+pub fn short_name<'a>(name: &'a str, driver: &str) -> &'a str {
+    name.strip_suffix(&format!(" ({driver})")).unwrap_or(name)
+}
+
 /// The output to play to: the chosen one, if it is there, or else a virtual cable. Never an
 /// ordinary speaker that nobody chose: the phone would hear itself.
 pub fn choose<'a>(outputs: &'a [Output], chosen: Option<&str>) -> Option<&'a Output> {
     match chosen {
         Some(id) => outputs.iter().find(|o| o.id == id),
-        // The driver is made for this. VB-CABLE itself comes before the cables that are sold, and its ordinary input
-        // before the one with 16 channels.
+        // The driver is made for this. Not the end with 16 channels if there is another, and
+        // VB-CABLE itself before the cables that are sold.
         None => outputs.iter().filter(|o| o.cable).min_by_key(|o| {
             let name = o.name.to_lowercase();
-            (
-                o.id != DRIVER,
-                !name.starts_with("cable input"),
-                name.contains("16"),
-                name,
-                &o.id,
-            )
+            let many = name.replace(' ', "").contains("16ch");
+            (o.id != DRIVER, many, !o.ordinary, name, &o.id)
         }),
     }
 }
@@ -140,11 +141,38 @@ mod tests {
     }
 
     #[test]
+    fn finds_vb_cable_under_the_names_soundstudio_gives_it() {
+        const DRIVER: &str = "VB-Audio Virtual Cable";
+        let many = output("CABLE In 16 Ch (VB-Audio Virtual Cable)", DRIVER);
+        let a = output("CABLE-A Input (VB-Audio Cable A)", "VB-Audio Cable A");
+        for name in ["SoundStudio (VB-Audio Virtual Cable)", "Zz"] {
+            let cable = output(name, DRIVER);
+            let all = [many.clone(), a.clone(), cable.clone()];
+            assert_eq!(choose(&all, None), Some(&cable), "{name}");
+        }
+    }
+
+    #[test]
     fn a_name_that_the_user_chose_stays() {
         assert!(factory_name("CABLE-A Output"));
         assert!(factory_name("Hi-Fi Cable Output"));
         assert!(!factory_name(MICROPHONE));
         assert!(!factory_name("My phone"));
+    }
+
+    #[test]
+    fn only_the_driver_is_cut_from_a_name() {
+        const DRIVER: &str = "VB-Audio Virtual Cable";
+        for (name, short) in [
+            ("CABLE Output (VB-Audio Virtual Cable)", "CABLE Output"),
+            (
+                "SoundStudio (không phải micro) (VB-Audio Virtual Cable)",
+                "SoundStudio (không phải micro)",
+            ),
+            ("Phone (mine)", "Phone (mine)"),
+        ] {
+            assert_eq!(short_name(name, DRIVER), short);
+        }
     }
 
     #[test]
