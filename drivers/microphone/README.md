@@ -7,7 +7,7 @@ Not signed by Microsoft yet, so it runs in test machines only and is not part of
 - `src/driver.cpp`: the driver, on PortCls and WaveRT; parts are from Microsoft's Simple Audio Sample (`LICENSE`)
 - `src/ring.h`: the waiting sound, without anything of the kernel, so that `tests/ring_test.cpp` tests it
 - `src/interface.h`: how sound gets in; `plugins/microphone/src/win_driver.rs` is the other side
-- `tests/probe.cpp`: records, writes, measures and misbehaves in the test machine
+- `tests/probe.cpp`: records, writes, measures and misbehaves in the test machine; `probe self` checks its own judgement anywhere
 
 ## Build
 

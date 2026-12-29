@@ -23,6 +23,10 @@ rest of the plugin (mixing, drift, SoundStudio) stays as it is.
   hidden from it: beside the hypervisor of Windows, VMware showed them on some processors only, and Windows stopped with 0x5D.
 - `get-wdk.ps1` downloads the kit, for CI and other computers.
 - The tests of the player are in `src/driver.rs`; the calls to Windows are in `src/win_driver.rs`.
+- The files of the driver lie beside the plugin's program, not in a folder: DeckStudio unpacks no folders.
+- `--uninstall` fails when the driver stays, as with the webcam: DeckStudio then keeps the plugin, and the user can try again.
+- That a restart is needed is only written to the log: DeckStudio shows nothing after a setup that worked.
+- An unchanged driver is not installed again, because Windows would give the microphone a new id.
 - Why the driver is not used is in its own field, `driverError`: the cable works, so it is no `error`.
 
 ## Global Constraints

@@ -64,7 +64,8 @@ bật Secure Boot, không ở chế độ thử.
   bù lệch đồng hồ dùng lại được. Mỗi lượt thu dùng một `Feed` mới. Không ai thu thì không ghi.
 - `Output::own()` đúng với đầu ra này, nên phần tách tiếng khi có SoundStudio dùng lại nguyên vẹn.
 - `--install` / `--uninstall` theo cách plugin Webcam đang làm: xin quyền quản trị, thêm gói driver, tạo thiết bị; cài đè bản
-  cũ được; đòi khởi động lại thì báo cho người dùng. `plugin.json` đổi sang `"setup": true`.
+  cũ được (driver không đổi thì không cài lại, vì Windows sẽ cấp mã micro mới và app gọi quên lựa chọn); đòi khởi động lại thì ghi
+  vào nhật ký. Gỡ không được thì báo lỗi và giữ plugin để thử lại. `plugin.json` đổi sang `"setup": true`.
 - Driver không cài được, hoặc người dùng từ chối quyền quản trị, thì `--install` vẫn trả về thành công: nếu không, DeckStudio gỡ
   luôn cả plugin. Khi chạy, plugin thấy thiếu driver thì dùng cáp ảo và nêu lý do.
 - Plugin từ chối driver khác phiên bản giao tiếp và dùng cáp ảo.

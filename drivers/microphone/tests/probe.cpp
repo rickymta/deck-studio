@@ -5,7 +5,8 @@
 //   probe default                           makes ours the default
 //   probe feed <seconds> <hertz>            writes a tone of amplitude 0.5, topped up to 25 ms
 //   probe record <seconds> <hertz> [exclusive]   records the tone, or silence with 0
-//   probe check <seconds> <hertz>           both at once
+//   probe check <seconds> <hertz>           both at once, and says what each break came from (not when exclusive)
+//   probe self                              checks how breaks are explained, without the driver
 //   probe delay <seconds>                   how long a step takes from the writer to the recorder
 //   probe rubbish <calls>                   property calls of every wrong size
 //   probe buffers                           streams with buffers of every size, also huge ones
@@ -128,6 +129,11 @@ struct Lateness {
     double worst = 0;
 };
 Lateness g_late;
+// When the driver had nothing left to give, because the next write came too late.
+struct Span {
+    double from, to;
+};
+std::vector<Span> g_empty;
 
 // As the plugin does it: whatever is missing to the level, every 10 ms.
 void Feed(const std::atomic<bool>& end, double hertz) {
@@ -135,16 +141,22 @@ void Feed(const std::atomic<bool>& end, double hertz) {
     HANDLE driver = OpenDriver();
     uint64_t at = 0;
     double before = Now();
+    double lasts = 0;  // until when there is enough sound, 0 before the first write
     while (!end) {
         const double now = Now();
         if (now - before > static_cast<double>(kLevel) / 48000) ++g_late.times;
         g_late.worst = std::max(g_late.worst, now - before);
         before = now;
+        const double asked = Now();
         const DSMIC_STATUS status = Status(driver);
+        if (!status.recording) lasts = 0;
         if (status.recording && status.pending < kLevel) {
             std::vector<int16_t> samples(kLevel - status.pending);
             for (auto& sample : samples) sample = static_cast<int16_t>(std::lround(16384 * std::sin(2 * kPi * hertz * static_cast<double>(at++ % 48000) / 48000)));
             Write(driver, samples);
+            const double done = Now();
+            if (lasts != 0 && done > lasts) g_empty.push_back({lasts, done});
+            lasts = asked + static_cast<double>(kLevel) / 48000;
         }
         Sleep(10);
     }
@@ -236,11 +248,18 @@ IMMDevice* OurMicrophone() {
     Fail("there is no DeckStudio Microphone");
 }
 
+struct Packet {
+    size_t at;    // its first sample
+    double time;  // when that was recorded
+    bool gap;     // Windows says that sound is missing before it
+};
+
 struct Recording {
     std::vector<float> samples;  // the first channel
     double rate = 0;
     double began = 0;
     unsigned gaps = 0;  // as Windows reports them
+    std::vector<Packet> packets;
     std::vector<float> seconds;  // the peak of each, -1 if Windows itself says that it is silent
 };
 
@@ -274,10 +293,13 @@ Recording Record(double seconds, bool exclusive, DWORD patience = 2000) {
             BYTE* data = nullptr;
             UINT32 frames = 0;
             DWORD flags = 0;
-            const HRESULT got = capture->GetBuffer(&data, &frames, &flags, nullptr, nullptr);
+            UINT64 time = 0;
+            const HRESULT got = capture->GetBuffer(&data, &frames, &flags, nullptr, &time);
             if (got == AUDCLNT_S_BUFFER_EMPTY) break;
             Ok(got, "sound");
-            if (!first && (flags & AUDCLNT_BUFFERFLAGS_DATA_DISCONTINUITY)) ++result.gaps;
+            const bool gap = !first && (flags & AUDCLNT_BUFFERFLAGS_DATA_DISCONTINUITY);
+            if (gap) ++result.gaps;
+            result.packets.push_back({result.samples.size(), static_cast<double>(time) / 1e7, gap});
             first = false;
             const size_t second = result.samples.size() / 48000;
             if (result.seconds.size() <= second) result.seconds.resize(second + 1, -1);
@@ -300,8 +322,25 @@ Recording Record(double seconds, bool exclusive, DWORD patience = 2000) {
     return result;
 }
 
+enum Cause { kLateWriter, kLostByWindows, kUnexplained };
+
+// What the break at this sample came from. 3 ms are allowed between the clocks of the writer and of Windows.
+Cause Explain(const Recording& recording, size_t sample, const std::vector<Span>& empty) {
+    const auto next = std::upper_bound(recording.packets.begin(), recording.packets.end(), sample,
+                                       [](size_t at, const Packet& packet) { return at < packet.at; });
+    if (next == recording.packets.begin()) return kUnexplained;
+    const Packet& packet = *(next - 1);
+    const double time = packet.time + static_cast<double>(sample - packet.at) / recording.rate;
+    for (const Span& span : empty) {
+        if (time >= span.from - 0.003 && time <= span.to + 0.003) return kLateWriter;
+    }
+    if (packet.gap && sample - packet.at < 4) return kLostByWindows;
+    return kUnexplained;
+}
+
 // A clean tone obeys x[n+1] = 2 cos(w) x[n] - x[n-1]; a lost or repeated sample does not.
-int Judge(const Recording& recording, double seconds, double hertz) {
+// With the times at which the driver had nothing to give, it also says what the breaks came from.
+int Judge(const Recording& recording, double seconds, double hertz, const std::vector<Span>* empty = nullptr) {
     const auto& x = recording.samples;
     float peak = 0;
     for (float sample : x) peak = std::max(peak, std::abs(sample));
@@ -320,10 +359,15 @@ int Judge(const Recording& recording, double seconds, double hertz) {
     const size_t from = static_cast<size_t>(start - x.begin()) + 4800;
     std::printf("the tone begins after %.1f ms\n", 1000.0 * static_cast<double>(start - x.begin()) / recording.rate);
     unsigned breaks = 0;
+    unsigned causes[3] = {};
     std::vector<unsigned> minutes;
     for (size_t i = from; i + 1 < x.size(); ++i) {
         if (std::abs(x[i + 1] - turn * x[i] + x[i - 1]) > 0.002) {
-            if (breaks++ < 5) std::printf("broken at %.3f s\n", static_cast<double>(i) / recording.rate);
+            const bool strange = empty && Explain(recording, i + 1, *empty) == kUnexplained;
+            if (empty) ++causes[Explain(recording, i + 1, *empty)];
+            if (breaks++ < 5 || (strange && causes[kUnexplained] <= 20)) {
+                std::printf("broken at %.3f s%s\n", static_cast<double>(i) / recording.rate, strange ? ", unexplained" : "");
+            }
             const size_t minute = static_cast<size_t>(static_cast<double>(i) / recording.rate / 60);
             if (minutes.size() <= minute) minutes.resize(minute + 1);
             ++minutes[minute];
@@ -333,6 +377,12 @@ int Judge(const Recording& recording, double seconds, double hertz) {
     std::printf("%u breaks in the tone", breaks);
     for (unsigned count : minutes) std::printf(" %u", count);
     std::printf("\n");
+    if (breaks && empty) {
+        double length = 0;
+        for (const Span& span : *empty) length += span.to - span.from + 0.006;
+        std::printf("%u from the late writer, %u lost by Windows, %u unexplained; the writer was too late %zu times, %.1f s together\n",
+                    causes[kLateWriter], causes[kLostByWindows], causes[kUnexplained], empty->size(), length);
+    }
     if (breaks) Fail("the tone is not whole");
     return 0;
 }
@@ -344,7 +394,32 @@ int Check(double seconds, double hertz, bool exclusive) {
     end = true;
     feeder.join();
     std::printf("the writer was late %u times, at worst %.0f ms\n", g_late.times, 1000 * g_late.worst);
-    return Judge(recording, seconds, hertz);
+    // The times of the packets did not fit the writer's when tried with an exclusive recording.
+    return Judge(recording, seconds, hertz, exclusive ? nullptr : &g_empty);
+}
+
+int Self() {
+    Recording recording;
+    recording.rate = 48000;
+    // Packets of 10 ms; sound is missing before the one at 0.5 s.
+    for (size_t at = 0; at < 48000; at += 480) recording.packets.push_back({at, 100 + static_cast<double>(at) / 48000, at == 24000});
+    const std::vector<Span> empty = {{100.2, 100.21}};
+    const struct {
+        size_t sample;
+        Cause cause;
+    } cases[] = {
+        {9600, kLateWriter},     {10080, kLateWriter},    // both ends of the silence
+        {9400, kUnexplained},    {10300, kUnexplained},   // 4 ms before and after it
+        {24000, kLostByWindows}, {24010, kUnexplained},   // where that packet begins, and inside it
+        {24480, kUnexplained},   {40000, kUnexplained},   // a packet with nothing missing, and far from everything
+    };
+    for (const auto& one : cases) {
+        if (Explain(recording, one.sample, empty) == one.cause) continue;
+        std::printf("sample %zu\n", one.sample);
+        Fail("the break has another cause");
+    }
+    std::puts("every break has the right cause");
+    return 0;
 }
 
 // Something else sends the computer to sleep meanwhile. Whoever records hears the tone again afterwards,
@@ -543,6 +618,7 @@ int main(int argc, char** argv) {
     const double a = argc > 2 ? std::atof(argv[2]) : 0;
     const double b = argc > 3 ? std::atof(argv[3]) : 0;
     const bool exclusive = argc > 4 && std::string(argv[4]) == "exclusive";
+    if (what == "self") return Self();
     if (what == "list") return List();
     if (what == "default") return MakeDefault();
     if (what == "feed") {
@@ -560,6 +636,6 @@ int main(int argc, char** argv) {
     if (what == "sleep") return Sleeping(a);
     if (what == "buffers") return Buffers();
     if (what == "cycle") return Cycle(static_cast<int>(a));
-    std::puts("list | default | feed | record | check | delay | rubbish | buffers | cycle | sleep");
+    std::puts("list | default | feed | record | check | delay | rubbish | buffers | cycle | sleep | self");
     return 2;
 }
