@@ -67,7 +67,7 @@ describe('microphone', () => {
     expect(named('CABLE In 16ch (VB-Audio Virtual Cable)')).toBe('CABLE Output')
     expect(named('CABLE-A Input (VB-Audio Cable A)')).toBe('CABLE-A Output')
     // SoundStudio and the user rename both ends.
-    for (const recording of ['SoundStudio (không phải micro)', 'DeckStudio Microphone']) {
+    for (const recording of ['SoundStudio Output', 'DeckStudio Microphone']) {
       expect(recordingName({ ...cable, name: 'SoundStudio', recording })).toBe(recording)
     }
   })

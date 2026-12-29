@@ -171,7 +171,7 @@ export default function PhoneCardView({
                     <p className="mt-1">
                       SoundStudio plays this phone in your headphones, apart from the music.
                       {!microphone.output &&
-                        ' Other programs do not hear it. For calls at the same time, install a second virtual cable, such as VB-CABLE A+B, and choose it under Microphone settings.'}
+                        ' Other programs do not hear it. For calls at the same time, install a second virtual cable, such as VB-CABLE A+B, and choose it under Microphone settings. That needs SoundStudio 0.0.4 or later.'}
                     </p>
                   )}
                   {microphone.output?.virtual && (

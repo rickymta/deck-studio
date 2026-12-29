@@ -13,7 +13,7 @@
     ${If} $0 == "1"
     ${AndIf} $1 <> 1
       ; VB-Audio asks for the origin and "donationware" to be shown.
-      MessageBox MB_YESNO|MB_ICONQUESTION|MB_DEFBUTTON2 "Do you want to use a phone as a microphone?$\r$\n$\r$\nThat needs VB-CABLE, a virtual audio cable, which this computer does not have. VB-CABLE is a separate program by VB-Audio (www.vb-cable.com) and comes with DeckStudio unchanged. VB-CABLE is a donationware, all participations are welcome.$\r$\n$\r$\nInstall VB-CABLE now? Windows will ask for administrator rights, and the computer has to be restarted afterwards. Everything else in DeckStudio works without it." IDYES cable_wanted
+      MessageBox MB_YESNO|MB_ICONQUESTION|MB_DEFBUTTON2 "Do you want to use a phone as a microphone?$\r$\n$\r$\nThat needs VB-CABLE, a virtual audio cable, which this computer does not have. VB-CABLE is a separate program by VB-Audio (www.vb-cable.com) and comes with DeckStudio unchanged. VB-CABLE is a donationware, all participations are welcome.$\r$\n$\r$\nInstall VB-CABLE now? Windows will ask for administrator rights, and the computer has to be restarted afterwards. If you hear nothing then, choose your speakers again in the sound settings of Windows.$\r$\n$\r$\nInstalling it means that you accept the license of VB-Audio, vb-cable\readme.txt in the folder of DeckStudio. Everything else in DeckStudio works without it." IDYES cable_wanted
       WriteRegDWORD HKCU "${MANUPRODUCTKEY}" "VbCableDeclined" 1
       Goto cable_done
       cable_wanted:

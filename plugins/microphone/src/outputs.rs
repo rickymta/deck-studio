@@ -166,8 +166,8 @@ mod tests {
         for (name, short) in [
             ("CABLE Output (VB-Audio Virtual Cable)", "CABLE Output"),
             (
-                "SoundStudio (không phải micro) (VB-Audio Virtual Cable)",
-                "SoundStudio (không phải micro)",
+                "SoundStudio Output (VB-Audio Virtual Cable)",
+                "SoundStudio Output",
             ),
             ("Phone (mine)", "Phone (mine)"),
         ] {

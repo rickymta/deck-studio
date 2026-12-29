@@ -10,7 +10,8 @@ Các thay đổi đáng chú ý của DeckStudio. File này do `pnpm release` c�
 - Gỡ DeckStudio thì VB-CABLE vẫn ở lại, vì chương trình khác có thể đang dùng.
 - Micro điện thoại nhận ra VB-CABLE dù SoundStudio hay bạn đã đổi tên nó, và chỉ đúng tên micro cần chọn trong chương trình khác.
 - Máy có thêm một cáp ảo thứ hai, như VB-CABLE A+B, thì điện thoại vẫn làm micro cho cuộc gọi trong khi SoundStudio đang dùng nó để
-  xuyên âm. Đầu thu của cáp đó mang tên **DeckStudio Microphone**.
+  xuyên âm. Phải tự chọn cáp đó trong phần cài đặt Microphone, và cần SoundStudio từ v0.0.4. Đầu thu của cáp đó mang tên
+  **DeckStudio Microphone**.
 - Mã nguồn có thêm driver micro riêng cho Windows (`drivers/microphone`). Driver chưa có chữ ký của Microsoft nên chỉ chạy trong máy
   thử, và **không** nằm trong bản phát hành.
 

@@ -134,7 +134,7 @@ function CableNotice({
     <>
       needs VB-CABLE: other programs can only record a phone through a virtual cable. It is a
       separate program by VB-Audio (www.vb-cable.com). VB-CABLE is a donationware, all
-      participations are welcome.
+      participations are welcome. Installing it means that you accept its license.
     </>
   )
   switch (cable) {
