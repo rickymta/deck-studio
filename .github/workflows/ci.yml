@@ -82,6 +82,8 @@ jobs:
   # Only built and analysed: the runner does not install it (see drivers/microphone/README.md).
   microphone-driver:
     name: Microphone driver
+    # A release has no driver in it, so it does not wait for this.
+    if: inputs.ref == ''
     runs-on: windows-latest
     defaults:
       run:

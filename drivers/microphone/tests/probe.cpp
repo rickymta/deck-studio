@@ -2,12 +2,15 @@
 // properties. Every command ends with 0 only if what it checks holds.
 //
 //   probe list                              the microphones; * marks the default
+//   probe default                           makes ours the default
 //   probe feed <seconds> <hertz>            writes a tone of amplitude 0.5, topped up to 25 ms
 //   probe record <seconds> <hertz> [exclusive]   records the tone, or silence with 0
 //   probe check <seconds> <hertz>           both at once
 //   probe delay <seconds>                   how long a step takes from the writer to the recorder
 //   probe rubbish <calls>                   property calls of every wrong size
+//   probe buffers                           streams with buffers of every size, also huge ones
 //   probe cycle <times>                     opens and closes the recording while a tone is written
+//   probe sleep <seconds>                   records on while the computer sleeps and wakes (sleep.ps1)
 #define NOMINMAX
 #include <windows.h>
 #include <initguid.h>
@@ -135,6 +138,13 @@ void Feed(const std::atomic<bool>& end, double hertz) {
     CloseHandle(driver);
 }
 
+// Without the time that the computer slept.
+ULONGLONG AwakeMs() {
+    ULONGLONG time = 0;
+    QueryUnbiasedInterruptTime(&time);
+    return time / 10'000;
+}
+
 // --- Recording ---
 
 IMMDeviceEnumerator* Devices() {
@@ -174,6 +184,32 @@ int List() {
     return 0;
 }
 
+// Windows has no documented way; its own settings use this.
+struct __declspec(uuid("f8679f50-850a-41cf-9c72-430f290290c8")) IPolicyConfig : IUnknown {
+    virtual HRESULT STDMETHODCALLTYPE Unused0() = 0;
+    virtual HRESULT STDMETHODCALLTYPE Unused1() = 0;
+    virtual HRESULT STDMETHODCALLTYPE Unused2() = 0;
+    virtual HRESULT STDMETHODCALLTYPE Unused3() = 0;
+    virtual HRESULT STDMETHODCALLTYPE Unused4() = 0;
+    virtual HRESULT STDMETHODCALLTYPE Unused5() = 0;
+    virtual HRESULT STDMETHODCALLTYPE Unused6() = 0;
+    virtual HRESULT STDMETHODCALLTYPE Unused7() = 0;
+    virtual HRESULT STDMETHODCALLTYPE Unused8() = 0;
+    virtual HRESULT STDMETHODCALLTYPE Unused9() = 0;
+    virtual HRESULT STDMETHODCALLTYPE SetDefaultEndpoint(PCWSTR id, ERole role) = 0;
+};
+struct __declspec(uuid("870af99c-171d-4f9e-af0d-e63df40c2bc9")) PolicyConfig;
+
+IMMDevice* OurMicrophone();
+int MakeDefault() {
+    LPWSTR id = nullptr;
+    Ok(OurMicrophone()->GetId(&id), "id");
+    IPolicyConfig* config = nullptr;
+    Ok(CoCreateInstance(__uuidof(PolicyConfig), nullptr, CLSCTX_ALL, IID_PPV_ARGS(&config)), "policy");
+    for (const ERole role : {eConsole, eMultimedia, eCommunications}) Ok(config->SetDefaultEndpoint(id, role), "default");
+    return List();
+}
+
 IMMDevice* OurMicrophone() {
     IMMDeviceCollection* list = nullptr;
     Ok(Devices()->EnumAudioEndpoints(eCapture, DEVICE_STATE_ACTIVE, &list), "microphones");
@@ -192,9 +228,10 @@ struct Recording {
     double rate = 0;
     double began = 0;
     unsigned gaps = 0;  // as Windows reports them
+    std::vector<float> seconds;  // the peak of each, -1 if Windows itself says that it is silent
 };
 
-Recording Record(double seconds, bool exclusive) {
+Recording Record(double seconds, bool exclusive, DWORD patience = 2000) {
     Recording result;
     Hurry();
     IMMDevice* device = OurMicrophone();
@@ -219,7 +256,7 @@ Recording Record(double seconds, bool exclusive) {
     bool first = true;
     while (Now() - result.began < seconds) {
         if (exclusive) Sleep(5);
-        else if (WaitForSingleObject(ready, 2000) != WAIT_OBJECT_0) Fail("Windows records nothing");
+        else if (WaitForSingleObject(ready, patience) != WAIT_OBJECT_0) Fail("Windows records nothing");
         for (;;) {
             BYTE* data = nullptr;
             UINT32 frames = 0;
@@ -229,12 +266,15 @@ Recording Record(double seconds, bool exclusive) {
             Ok(got, "sound");
             if (!first && (flags & AUDCLNT_BUFFERFLAGS_DATA_DISCONTINUITY)) ++result.gaps;
             first = false;
+            const size_t second = result.samples.size() / 48000;
+            if (result.seconds.size() <= second) result.seconds.resize(second + 1, -1);
             for (UINT32 i = 0; i < frames; ++i) {
                 float sample = 0;
                 if (flags & AUDCLNT_BUFFERFLAGS_SILENT) sample = 0;
                 else if (format->wBitsPerSample == 16) sample = static_cast<float>(reinterpret_cast<int16_t*>(data)[i * format->nChannels]) / 32768;
                 else sample = reinterpret_cast<float*>(data)[i * format->nChannels];
                 result.samples.push_back(sample);
+                if (!(flags & AUDCLNT_BUFFERFLAGS_SILENT)) result.seconds[second] = std::max(result.seconds[second], std::abs(sample));
             }
             Ok(capture->ReleaseBuffer(frames), "release");
         }
@@ -285,6 +325,39 @@ int Check(double seconds, double hertz, bool exclusive) {
     end = true;
     feeder.join();
     return Judge(recording, seconds, hertz);
+}
+
+// Something else sends the computer to sleep meanwhile. Whoever records hears the tone again afterwards,
+// without opening the microphone once more.
+int Sleeping(double seconds) {
+    std::atomic<bool> end{false};
+    std::thread feeder([&] { Feed(end, 1000); });
+    const double began = Now();
+    const ULONGLONG awake = AwakeMs();
+    // What the driver says shortly before the end.
+    std::thread watcher([&] {
+        while (Now() - began < seconds - 1) Sleep(100);
+        HANDLE driver = OpenDriver();
+        const DSMIC_STATUS status = Status(driver);
+        std::printf("recording %u, pending %u, dropped %u, consumed %llu\n", status.recording, status.pending, status.dropped, status.consumed);
+        CloseHandle(driver);
+    });
+    Recording recording = Record(seconds, false, 120'000);
+    watcher.join();
+    for (float peak : recording.seconds) std::printf("%.2f ", peak);
+    std::printf("\n");
+    const Recording fresh = Record(2, false);
+    std::printf("opened again: ");
+    for (float peak : fresh.seconds) std::printf("%.2f ", peak);
+    std::printf("\n");
+    end = true;
+    feeder.join();
+    const double slept = Now() - began - static_cast<double>(AwakeMs() - awake) / 1000;
+    std::printf("slept for %.1f s\n", slept);
+    if (slept < 2) Fail("the computer did not sleep");
+    const size_t last = std::min<size_t>(recording.samples.size(), 3 * 48000);
+    recording.samples.erase(recording.samples.begin(), recording.samples.end() - static_cast<ptrdiff_t>(last));
+    return Judge(recording, 3, 1000);
 }
 
 // Writes silence and now and then a click, and finds both ends of its way.
@@ -380,6 +453,55 @@ int Rubbish(int calls) {
     return 0;
 }
 
+// Asks for buffers without the audio engine, as any program may. The driver chooses the size; a huge one
+// must neither take the memory of the computer nor be written past its end.
+int Buffers() {
+    struct {
+        KSPIN_CONNECT connect;
+        KSDATAFORMAT_WAVEFORMATEX format;
+    } pin{};
+    pin.connect.Interface = {KSINTERFACESETID_Standard, KSINTERFACE_STANDARD_LOOPED_STREAMING, 0};
+    pin.connect.Medium = {KSMEDIUMSETID_Standard, KSMEDIUM_TYPE_ANYINSTANCE, 0};
+    pin.connect.PinId = 1;
+    pin.connect.Priority = {KSPRIORITY_NORMAL, 1};
+    pin.format.DataFormat.FormatSize = sizeof(pin.format);
+    pin.format.DataFormat.SampleSize = 2;
+    pin.format.DataFormat.MajorFormat = KSDATAFORMAT_TYPE_AUDIO;
+    pin.format.DataFormat.SubFormat = KSDATAFORMAT_SUBTYPE_PCM;
+    pin.format.DataFormat.Specifier = KSDATAFORMAT_SPECIFIER_WAVEFORMATEX;
+    pin.format.WaveFormatEx = {WAVE_FORMAT_PCM, 1, 48000, 96000, 2, 16, 0};
+    int wrong = 0;
+    for (const ULONG size : {0ul, 1ul, 2ul, 960ul, 4095ul, 196'608ul, 196'609ul, 1ul << 24, 1ul << 30, 0x7FFF'FFFFul, 0xC000'0000ul,
+                             0xFFFF'E000ul, 0xFFFF'EFFEul, 0xFFFF'FFFFul}) {
+        HANDLE driver = OpenDriver();
+        HANDLE stream = nullptr;
+        const DWORD error = KsCreatePin(driver, &pin.connect, GENERIC_READ, &stream);
+        if (error != ERROR_SUCCESS) Fail("no stream", static_cast<long>(error));
+        KSRTAUDIO_BUFFER_PROPERTY property{};
+        property.Property.Set = KSPROPSETID_RtAudio;
+        property.Property.Id = KSPROPERTY_RTAUDIO_BUFFER;
+        property.Property.Flags = KSPROPERTY_TYPE_GET;
+        property.RequestedBufferSize = size;
+        KSRTAUDIO_BUFFER buffer{};
+        DWORD returned = 0;
+        const BOOL done = DeviceIoControl(stream, IOCTL_KS_PROPERTY, &property, sizeof(property), &buffer, sizeof(buffer), &returned, nullptr);
+        std::printf("asked for %10lu bytes: ", size);
+        if (done) std::printf("got %lu\n", buffer.ActualBufferSize);
+        else std::printf("refused (%lu)\n", GetLastError());
+        std::fflush(stdout);
+        if (done && (buffer.ActualBufferSize == 0 || buffer.ActualBufferSize > 196'608)) ++wrong;
+        if (done) {
+            // All of it is there and silent.
+            const auto* bytes = static_cast<const uint8_t*>(buffer.BufferAddress);
+            if (std::any_of(bytes, bytes + buffer.ActualBufferSize, [](uint8_t b) { return b != 0; })) Fail("it is not silent");
+        }
+        CloseHandle(stream);
+        CloseHandle(driver);
+    }
+    if (wrong) Fail("buffers of a wrong size", wrong);
+    return 0;
+}
+
 int Cycle(int times) {
     std::atomic<bool> end{false};
     std::thread feeder([&] { Feed(end, 440); });
@@ -402,6 +524,7 @@ int main(int argc, char** argv) {
     const double b = argc > 3 ? std::atof(argv[3]) : 0;
     const bool exclusive = argc > 4 && std::string(argv[4]) == "exclusive";
     if (what == "list") return List();
+    if (what == "default") return MakeDefault();
     if (what == "feed") {
         std::atomic<bool> end{false};
         std::thread feeder([&] { Feed(end, b); });
@@ -414,7 +537,9 @@ int main(int argc, char** argv) {
     if (what == "check") return Check(a, b, exclusive);
     if (what == "delay") return Delay(a);
     if (what == "rubbish") return Rubbish(static_cast<int>(a));
+    if (what == "sleep") return Sleeping(a);
+    if (what == "buffers") return Buffers();
     if (what == "cycle") return Cycle(static_cast<int>(a));
-    std::puts("list | feed | record | check | delay | rubbish | cycle");
+    std::puts("list | default | feed | record | check | delay | rubbish | buffers | cycle | sleep");
     return 2;
 }

@@ -24,6 +24,8 @@ namespace {
 constexpr ULONG kTag = 'cMSD';
 constexpr ULONG kRate = 48000;
 constexpr ULONG kBytesPerFrame = sizeof(int16_t);
+// Two seconds, in whole pages. Any program may ask for a buffer, and it is filled with locks held.
+constexpr ULONG kMaxBuffer = 48 * PAGE_SIZE;
 
 enum WavePin : ULONG { kWaveBridge, kWaveHost };
 enum TopologyPin : ULONG { kMicrophone, kTopologyBridge };
@@ -302,12 +304,18 @@ STDMETHODIMP_(NTSTATUS) WaveStream::GetPosition(PKSAUDIO_POSITION position) {
 
 STDMETHODIMP_(NTSTATUS) WaveStream::AllocateAudioBuffer(ULONG size, PMDL* mdl, ULONG* actual, ULONG* offset,
                                                         MEMORY_CACHING_TYPE* cache) {
+    size = min(size, kMaxBuffer);
     size -= size % kBytesPerFrame;
     if (size == 0) return STATUS_INVALID_PARAMETER;
     PHYSICAL_ADDRESS highest;
     highest.QuadPart = MAXULONG;
     PMDL pages = port_->AllocatePagesForMdl(highest, size);
     if (!pages) return STATUS_INSUFFICIENT_RESOURCES;
+    // Windows may give fewer pages than it was asked for.
+    if (MmGetMdlByteCount(pages) < size) {
+        port_->FreePagesFromMdl(pages);
+        return STATUS_INSUFFICIENT_RESOURCES;
+    }
     PVOID memory = port_->MapAllocatedPages(pages, MmCached);
     if (!memory) {
         port_->FreePagesFromMdl(pages);

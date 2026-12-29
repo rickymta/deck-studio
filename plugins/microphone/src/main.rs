@@ -21,7 +21,11 @@ fn run() -> Result<(), String> {
         None => {}
         Some("--install") => return deckstudio_microphone::setup::install(),
         Some("--uninstall") => return deckstudio_microphone::setup::uninstall(),
-        Some(other) => return Err(format!("unknown argument {other}")),
+        Some(other) => {
+            // Ends the program if it is meant.
+            deckstudio_microphone::setup::administrator(other);
+            return Err(format!("unknown argument {other}"));
+        }
     }
     // Half a plugin is worse than none: DeckStudio starts one that has ended again.
     let print = std::panic::take_hook();

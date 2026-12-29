@@ -40,6 +40,18 @@ pub fn elevated() -> io::Result<bool> {
 
 /// Runs this program again with `argument`; Windows asks the user first.
 pub fn as_administrator(argument: &str) -> io::Result<()> {
+    match exit_code_as_administrator(argument)? {
+        0 => Ok(()),
+        // Its messages are lost; the state is not.
+        code => Err(io::Error::other(format!(
+            "the program that makes the change ended with {}",
+            HRESULT(code as i32)
+        ))),
+    }
+}
+
+/// Like [`as_administrator`], for a program whose exit code says more than whether it worked.
+pub fn exit_code_as_administrator(argument: &str) -> io::Result<u32> {
     let program = HSTRING::from(std::env::current_exe()?.as_os_str());
     let argument = HSTRING::from(argument);
     let mut info = SHELLEXECUTEINFOW {
@@ -52,7 +64,7 @@ pub fn as_administrator(argument: &str) -> io::Result<()> {
         ..Default::default()
     };
     // SAFETY: the strings live until the end; the process handle is closed once.
-    let code = unsafe {
+    unsafe {
         let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
         if let Err(e) = ShellExecuteExW(&mut info) {
             return Err(if e.code() == ERROR_CANCELLED.to_hresult() {
@@ -69,14 +81,6 @@ pub fn as_administrator(argument: &str) -> io::Result<()> {
         if !ended {
             return Err(io::Error::last_os_error());
         }
-        code
-    };
-    match code {
-        0 => Ok(()),
-        // Its messages are lost; the state is not.
-        code => Err(io::Error::other(format!(
-            "the program that makes the change ended with {}",
-            HRESULT(code as i32)
-        ))),
+        Ok(code)
     }
 }

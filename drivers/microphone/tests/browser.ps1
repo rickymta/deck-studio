@@ -63,7 +63,8 @@ try {
     $edgeHears = $result | ConvertFrom-Json
     if ($loudest -lt 7000 -or $edgeHears.error -or [Math]::Abs($edgeHears.hertz - 440) -gt 3 -or [Math]::Abs($edgeHears.dB + 25.6) -gt 2) { throw 'The tone is missing.' }
 } finally {
-    $web.Stop()
+    $web.Close()
+    $pipe.Dispose()
     Stop-Process $phone -ErrorAction SilentlyContinue
     Stop-Process $edge -ErrorAction SilentlyContinue
 }

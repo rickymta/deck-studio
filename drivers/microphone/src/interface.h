@@ -18,6 +18,7 @@ enum DSMIC_PROPERTY {
 // 100 ms.
 #define DSMIC_MAX_WRITE_BYTES 9600
 
+// Other versions of the driver keep this size, so that every program can read the version.
 typedef struct _DSMIC_STATUS {
     unsigned int version;
     // Whether a program records now. What is written while none does is thrown away.

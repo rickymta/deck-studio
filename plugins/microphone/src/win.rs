@@ -10,11 +10,12 @@ use windows::core::w;
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{BufferSize, DeviceDirection, ErrorKind, StreamConfig};
 
-use crate::driver::Player;
+use crate::driver::{MISSING, Player};
 use crate::names::name_microphone;
 use crate::outputs::{DRIVER, Output};
 use crate::playback::{Feed, Playback};
 use crate::player::{Outputs, Stream};
+use crate::setup::comes_with_driver;
 use crate::win_driver::Driver;
 
 /// Windows asks for sound every 10 ms; without that for so long, the device is gone.
@@ -65,6 +66,8 @@ impl Outputs for WindowsOutputs {
         match Driver::find() {
             Some(Ok(_)) => outputs.push((Output::driver(), String::new())),
             Some(Err(e)) => self.problem = Some(e),
+            // A release without it says nothing.
+            None if comes_with_driver() => self.problem = Some(MISSING.to_owned()),
             None => {}
         }
         // Both ends of a cable have the same driver.

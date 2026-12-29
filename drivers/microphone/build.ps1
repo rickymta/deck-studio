@@ -48,7 +48,7 @@ if ($Test -or $Probe) {
     if ($Probe) {
         # Runs beside the driver in the test machine.
         Invoke-Tool $cl @('/nologo', '/std:c++17', '/EHsc', '/W4', '/WX', '/O2', '/MT', "/I$PSScriptRoot\src", "/Fo$obj\",
-            "/Fe$Out\probe.exe", "$PSScriptRoot\tests\probe.cpp", '/link', 'ole32.lib', 'setupapi.lib', 'winmm.lib')
+            "/Fe$Out\probe.exe", "$PSScriptRoot\tests\probe.cpp", '/link', 'ole32.lib', 'setupapi.lib', 'winmm.lib', 'ksuser.lib')
         return
     }
     # The address sanitizer's library is found next to the compiler.

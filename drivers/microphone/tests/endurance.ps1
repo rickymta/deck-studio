@@ -1,5 +1,5 @@
 <#
-Runs in the test machine, beside probe.exe, deckstudio-microphone.exe and driver\. Ends with 1 if anything is wrong.
+Runs in the test machine, beside probe.exe, deckstudio-microphone.exe and the files of the driver. Ends with 1 if anything is wrong.
 
   endurance.ps1 -Verifier          checks the driver much more strictly from the next start on
   endurance.ps1 -Install 200       installs and removes the driver so many times
