@@ -1088,7 +1088,7 @@ dependencies = [
 
 [[package]]
 name = "deckstudio-audio"
-version = "0.0.9"
+version = "0.0.10"
 dependencies = [
  "rodio",
  "thiserror 2.0.21",
@@ -1098,7 +1098,7 @@ dependencies = [
 
 [[package]]
 name = "deckstudio-cable"
-version = "0.0.9"
+version = "0.0.10"
 dependencies = [
  "sha2 0.11.3",
  "tempfile",
@@ -1107,7 +1107,7 @@ dependencies = [
 
 [[package]]
 name = "deckstudio-core"
-version = "0.0.9"
+version = "0.0.10"
 dependencies = [
  "aes-gcm",
  "axum",
@@ -1139,7 +1139,7 @@ dependencies = [
 
 [[package]]
 name = "deckstudio-desktop"
-version = "0.0.9"
+version = "0.0.10"
 dependencies = [
  "base64 0.23.1",
  "chrono",
@@ -1177,7 +1177,7 @@ dependencies = [
 
 [[package]]
 name = "deckstudio-input"
-version = "0.0.9"
+version = "0.0.10"
 dependencies = [
  "deckstudio-core",
  "enigo",
@@ -1186,7 +1186,7 @@ dependencies = [
 
 [[package]]
 name = "deckstudio-media"
-version = "0.0.9"
+version = "0.0.10"
 dependencies = [
  "thiserror 2.0.21",
  "tracing",
@@ -1195,7 +1195,7 @@ dependencies = [
 
 [[package]]
 name = "deckstudio-microphone"
-version = "0.0.9"
+version = "0.0.10"
 dependencies = [
  "cpal",
  "deckstudio-plugin",
@@ -1209,7 +1209,7 @@ dependencies = [
 
 [[package]]
 name = "deckstudio-plugin"
-version = "0.0.9"
+version = "0.0.10"
 dependencies = [
  "serde",
  "serde_json",
@@ -1218,7 +1218,7 @@ dependencies = [
 
 [[package]]
 name = "deckstudio-sensors"
-version = "0.0.9"
+version = "0.0.10"
 dependencies = [
  "deckstudio-core",
  "nvml-wrapper",
@@ -1229,7 +1229,7 @@ dependencies = [
 
 [[package]]
 name = "deckstudio-sound"
-version = "0.0.9"
+version = "0.0.10"
 dependencies = [
  "rodio",
  "sha2 0.11.3",
@@ -1240,7 +1240,7 @@ dependencies = [
 
 [[package]]
 name = "deckstudio-weather"
-version = "0.0.9"
+version = "0.0.10"
 dependencies = [
  "deckstudio-core",
  "reqwest",
@@ -1253,7 +1253,7 @@ dependencies = [
 
 [[package]]
 name = "deckstudio-webcam"
-version = "0.0.9"
+version = "0.0.10"
 dependencies = [
  "base64 0.23.1",
  "deckstudio-plugin",
@@ -1269,7 +1269,7 @@ dependencies = [
 
 [[package]]
 name = "deckstudio-webcam-source"
-version = "0.0.9"
+version = "0.0.10"
 dependencies = [
  "static_vcruntime",
  "windows 0.101.0",

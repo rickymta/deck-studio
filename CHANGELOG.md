@@ -2,7 +2,9 @@
 
 Các thay đổi đáng chú ý của DeckStudio. File này do `pnpm release` cập nhật.
 
-## Chưa phát hành
+## v0.0.10 - 2026-12-30
+
+Thay đổi từ v0.0.9.
 
 - Bộ cài Windows kèm sẵn **VB-CABLE** nguyên gốc của VB-Audio (www.vb-cable.com, donationware), không phải tải thêm để dùng điện
   thoại làm micro. Máy chưa có thì bộ cài hỏi; trả lời No thì không cài và không hỏi lại. Cài im lặng không bao giờ cài driver.
@@ -14,6 +16,13 @@ Các thay đổi đáng chú ý của DeckStudio. File này do `pnpm release` c�
   **DeckStudio Microphone**.
 - Mã nguồn có thêm driver micro riêng cho Windows (`drivers/microphone`). Driver chưa có chữ ký của Microsoft nên chỉ chạy trong máy
   thử, và **không** nằm trong bản phát hành.
+
+Lưu ý:
+
+- Triển khai VB-CABLE trong công ty hay tổ chức thì phải mua giấy phép của VB-Audio: <https://vb-audio.com/Services/licensing.htm>.
+- App điện thoại không có gì mới ngoài số phiên bản. APK chưa có khoá ký cố định, nên Android có thể bắt gỡ app cũ trước khi cài;
+  khi đó cần ghép nối lại.
+- File cài và plugin chưa được ký số, Windows và macOS có thể cảnh báo khi mở.
 
 ## v0.0.9 - 2026-12-27
 
