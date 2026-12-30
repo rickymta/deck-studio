@@ -47,7 +47,12 @@ the driver could explain. That makes the late writer the likely cause of the hou
 In 10 s of exclusive recording at the same time there were 8 breaks, in 4 pairs, and the writer was too late 4 times. The probe cannot match
 the two there, so their cause is open.
 
-**No hour without a break has been recorded yet.** It is to be repeated on a calm computer.
+Five minutes on a calmer computer (2026-12-30, final driver, verifier off): 100.0 % of the samples, 6 breaks at three moments, no crash.
+The writer was too late at exactly three moments, at worst by 31 ms, and `probe check` puts all 6 breaks there: none lost by Windows,
+none unexplained.
+
+**No long recording without a break exists yet**, and the hour was not repeated. What is left comes from a writer that is late by more than the
+25 ms the driver holds, which a machine without a virtual processor may not show; that is not tried.
 
 ## Known
 
